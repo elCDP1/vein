@@ -893,6 +893,36 @@ sc = s2.send(b'\x11', 0.3)
 code = s2.finish()
 check('paste: recovery discard exits 0', code == 0 and open(p, 'rb').read() == b'base\n', (code, open(p, 'rb').read()))
 
+# 28. Pasted control characters are sanitized
+p = os.path.join(TMP, 'paste-controls.txt')
+s = Session([p])
+s.drain(0.7)
+payload = b'\x1b[200~a\x00\x1b\x01\x7f\tb\r\nc\xc2\x9bd\x1b[201~'
+sc = s.send(payload, 0.5)
+check('controls: paste keeps text, tab and one line break', 'a' in sc.row(1) and 'b' in sc.row(1) and 'cd' in sc.row(2), (repr(sc.row(1)), repr(sc.row(2)), repr(sc.text()[:300])))
+sc = s.send(b'\x13', 0.4)
+check('controls: save review shows sanitized text', 'Review changes' in sc.text() and '+ a' in sc.text() and 'b' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send('Y', 0.5)
+s.drain(0.2)
+raw = open(p, 'rb').read()
+check('controls: saved file has no NUL, ESC, DEL or C1', raw == b'a\tb\ncd', raw)
+check('controls: no control bytes in saved file', all(b >= 32 or b in (9, 10) for b in raw), raw)
+sc = s.send(b'\x11', 0.3)
+code = s.finish()
+check('controls: exits 0 and restores terminal', code == 0 and restored(s.raw()), code)
+
+s = Session([])
+s.drain(0.7)
+sc = s.send(b'\x13', 0.4)
+check('controls: save as prompt open', 'Save as:' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'\x1b[200~safe\x00\x1b.txt\x1b[201~', 0.5)
+check('controls: prompt paste keeps only safe text', 'Save as: safe.txt' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'\x1b', 0.4)
+sc = s.send(b'\x11', 0.3)
+sc = s.send('N', 0.4)
+code = s.finish()
+check('controls: unnamed exits 0', code == 0, code)
+
 # Summary
 failed = [r for r in results if not r[1]]
 print(f'\nTOTAL {len(results)} passed {len(results)-len(failed)} failed {len(failed)}')
