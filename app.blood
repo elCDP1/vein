@@ -405,6 +405,26 @@ pub fn App.should_quit(a: App) -> bool {
     a.quit_now
 }
 
+/// Shows a persistent warning when the recovery journal cannot be written,
+/// and clears it after a later write succeeds. Returns true if the message
+/// changed.
+pub fn App.report_journal(mut a: App, ok: bool, err: str) -> bool {
+    if ok {
+        if a.message.starts_with("Recovery unavailable") {
+            a.message = "Recovery available"
+            a.message_is_error = false
+            return true
+        }
+        return false
+    }
+    if !a.message.starts_with("Recovery unavailable") {
+        a.message = "Recovery unavailable: ${err}"
+        a.message_is_error = true
+        return true
+    }
+    false
+}
+
 pub fn App.finish_save(mut a: App, ok: bool, err: str) {
     if ok {
         a.editor.mark_saved()
