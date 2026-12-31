@@ -826,6 +826,73 @@ s.send(b'\x11', 0.3)
 code = s.finish()
 check('warn: mixed file exit 0 and restored', code == 0 and restored(s.raw()), code)
 
+# 27. Paste is routed by active mode
+p = os.path.join(TMP, 'paste-dialogs.txt')
+open(p, 'wb').write(b'base\n')
+s = Session([p])
+s.drain(0.7)
+s.send('X', 0.3)
+sc = s.send(b'\x13', 0.4)
+check('paste: save review open', 'Review changes' in sc.text() and '+ Xbase' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send(b'\x1b[200~EVIL\x1b[201~', 0.5)
+check('paste: review ignores paste', 'Review changes' in sc.text() and '+ Xbase' in sc.text() and 'EVIL' not in sc.text(), repr(sc.text()[-600:]))
+sc = s.send(b'\x1b', 0.4)
+check('paste: review cancel leaves document and disk', 'Save cancelled' in sc.row(23) and open(p, 'rb').read() == b'base\n' and 'X' in sc.row(1) and 'base' in sc.row(1), (repr(sc.row(1)), repr(sc.row(23))))
+open(p, 'wb').write(b'from disk\n')
+sc = s.send(b'\x13', 0.4)
+check('paste: external dialog open', 'File changed on disk' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send(b'\x1b[200~EVIL\x1b[201~', 0.5)
+check('paste: external dialog ignores paste', 'File changed on disk' in sc.text() and 'EVIL' not in sc.text() and '+ from disk' in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'\x1b', 0.4)
+check('paste: external cancel leaves disk and buffer', 'Save cancelled' in sc.row(23) and open(p, 'rb').read() == b'from disk\n' and 'X' in sc.row(1) and 'base' in sc.row(1), (open(p, 'rb').read(), repr(sc.row(1))))
+sc = s.send(b'\x10', 0.4)
+sc = s.send(b'\x1b[200~undo\x1b[201~', 0.5)
+check('paste: palette receives paste in search', 'undo▏' in sc.text(), repr(sc.text()))
+sc = s.send(b'\x1b', 0.4)
+check('paste: palette paste did not change document', 'X' in sc.row(1) and 'base' in sc.row(1), repr(sc.row(1)))
+sc = s.send(b'\x06', 0.4)
+sc = s.send(b'\x1b[200~from\x1b[201~', 0.5)
+check('paste: find receives paste in query', 'Find: from' in sc.row(23) and 'X' in sc.row(1) and 'base' in sc.row(1), (repr(sc.row(23)), repr(sc.row(1))))
+sc = s.send(b'\x1b', 0.4)
+sc = s.send(b'\x1bs', 0.4)
+sc = s.send(b'\x1b[200~.bak\x1b[201~', 0.5)
+check('paste: save as receives paste in prompt', 'Save as:' in sc.row(23) and '.bak' in sc.row(23) and 'X' in sc.row(1) and 'base' in sc.row(1), repr(sc.row(23)))
+sc = s.send(b'\x1b', 0.4)
+sc = s.send(b'\x11', 0.4)
+sc = s.send('N', 0.5)
+code = s.finish()
+check('paste: exits 0 and restores terminal', code == 0 and restored(s.raw()), code)
+
+p = os.path.join(TMP, 'paste-recover.txt')
+open(p, 'wb').write(b'base\n')
+state = os.path.join(TMP, 'state-paste')
+env = {'VEIN_STATE_DIR': state}
+s = Session([p], env=env)
+s.drain(0.7)
+s.send('X', 0.4)
+for _ in range(30):
+    if glob.glob(os.path.join(state, 'journal-*.txt')):
+        break
+    time.sleep(0.05)
+os.kill(s.pid, signal.SIGKILL)
+try:
+    os.waitpid(s.pid, 0)
+except ChildProcessError:
+    pass
+try:
+    os.close(s.fd)
+except OSError:
+    pass
+s2 = Session([p], env=env)
+sc = s2.drain(0.8)
+check('paste: recovery dialog offered', 'Unsaved changes found' in sc.text(), repr(sc.text()[-300:]))
+sc = s2.send(b'\x1b[200~EVIL\x1b[201~', 0.5)
+check('paste: recovery ignores paste', 'Unsaved changes found' in sc.text() and 'EVIL' not in sc.text() and 'base' in sc.row(1), repr(sc.text()[-400:]))
+sc = s2.send('D', 0.5)
+sc = s2.send(b'\x11', 0.3)
+code = s2.finish()
+check('paste: recovery discard exits 0', code == 0 and open(p, 'rb').read() == b'base\n', (code, open(p, 'rb').read()))
+
 # Summary
 failed = [r for r in results if not r[1]]
 print(f'\nTOTAL {len(results)} passed {len(results)-len(failed)} failed {len(failed)}')
