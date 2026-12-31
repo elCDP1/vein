@@ -10,6 +10,8 @@ pub enum Msg {
 pub enum Mode {
     Edit,
     ConfirmQuit,
+    SaveAs,
+    Find,
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -27,8 +29,12 @@ pub struct App {
     pub width: u64,
     pub height: u64,
     pub scroll_top: u64,
+    pub scroll_left: u64,
     pub message: str,
     pub message_is_error: bool,
+    pub prompt: str,
+    pub find_query: str,
+    pub find_fresh: bool,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -41,8 +47,12 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         width: if cols > 0u64 { cols } else { 80u64 },
         height: if rows > 0u64 { rows } else { 24u64 },
         scroll_top: 0u64,
+        scroll_left: 0u64,
         message: "",
         message_is_error: false,
+        prompt: "",
+        find_query: "",
+        find_fresh: true,
         quit_after_save: false,
         quit_now: false,
     }
@@ -67,6 +77,16 @@ pub fn App.set_size(mut a: App, cols: u64, rows: u64) {
     a.height = if rows > 0u64 { rows } else { 1u64 }
 }
 
+priv fn num_digits(n: u64) -> u64 {
+    let x: u64 = if n == 0u64 { 1u64 } else { n }
+    let d = 0u64
+    while x > 0u64 {
+        d += 1u64
+        x /= 10u64
+    }
+    d
+}
+
 pub fn App.ensure_visible(mut a: App) {
     let rows: u64 = App.text_rows(a)
     let row: u64 = a.editor.cursor.row
@@ -78,6 +98,25 @@ pub fn App.ensure_visible(mut a: App) {
     let last_row: u64 = a.editor.line_count() - 1u64
     if a.scroll_top > last_row {
         a.scroll_top = last_row
+    }
+    let line: str = a.editor.line_str(row)
+    let prefix: u64 = if App.is_basic(a) {
+        0u64
+    } else if a.width >= 60u64 {
+        num_digits(a.editor.line_count()) + 2u64
+    } else {
+        0u64
+    }
+    let view_cols: u64 = if a.width > prefix { a.width - prefix } else { 1u64 }
+    let cursor_cell: u64 = ui.tokens.str_width_with(line[0..a.editor.cursor.col], ui.tokens.WidthMethod.Wcwidth)
+    if cursor_cell < a.scroll_left {
+        a.scroll_left = cursor_cell
+    } else if cursor_cell + 1u64 > a.scroll_left + view_cols {
+        a.scroll_left = cursor_cell + 1u64 - view_cols
+    }
+    let line_cells: u64 = ui.tokens.str_width_with(line, ui.tokens.WidthMethod.Wcwidth)
+    if line_cells + 1u64 <= view_cols {
+        a.scroll_left = 0u64
     }
 }
 
@@ -117,6 +156,27 @@ priv fn editable_scalar(code: u32) -> bool {
     true
 }
 
+priv fn command_mask() -> u8 {
+    terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META
+}
+
+priv fn append_code(mut s: str, code: u32) {
+    if editable_scalar(code) {
+        s.push(std.text.from_scalar(code))
+    }
+}
+
+priv fn drop_last_scalar(mut s: str) {
+    if s.len() == 0u64 {
+        return
+    }
+    let i: u64 = s.len() - 1u64
+    while i > 0u64 && !s.is_char_boundary(i) {
+        i -= 1u64
+    }
+    s = s[0..i].clone()
+}
+
 pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
     if ev is terminal.Event.Resize { cols, rows, .. } {
         let nc: u64 = if cols > 0u32 { cols.to_u64() } else { a.width }
@@ -126,7 +186,7 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         return Effect.Redraw
     }
     if ev is terminal.Event.Paste { span } {
-        if a.mode is .ConfirmQuit {
+        if a.mode is .ConfirmQuit || a.mode is .SaveAs || a.mode is .Find {
             return Effect.None
         }
         let off: u64 = span.off.to_u64()
@@ -149,18 +209,25 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if a.mode is .ConfirmQuit {
             return App.handle_confirm(mut a, ev)
         }
+        if a.mode is .SaveAs {
+            return App.handle_save_as(mut a, ev, code, mods)
+        }
+        if a.mode is .Find {
+            return App.handle_find(mut a, ev, code, mods)
+        }
         return App.handle_edit(mut a, ev, code, mods)
     }
     Effect.None
 }
 
 priv fn App.handle_confirm(mut a: App, ev: terminal.Event) -> Effect {
-    if letter_chord('s', ev) {
+    if letter_chord('y', ev) {
         a.mode = Mode.Edit
         a.message = ""
         if a.path.len() == 0u64 {
-            a.message = "No file name: cannot save"
-            a.message_is_error = true
+            a.mode = Mode.SaveAs
+            a.prompt = ""
+            a.quit_after_save = true
             return Effect.Redraw
         }
         a.quit_after_save = true
@@ -174,6 +241,103 @@ priv fn App.handle_confirm(mut a: App, ev: terminal.Event) -> Effect {
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
         a.message = ""
+        a.quit_after_save = false
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
+priv fn App.handle_save_as(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.prompt = ""
+        a.quit_after_save = false
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        let name: str = a.prompt.trim()
+        if name.len() == 0u64 {
+            a.message = "No file name: cannot save"
+            a.message_is_error = true
+            return Effect.Redraw
+        }
+        a.path = name.clone()
+        a.mode = Mode.Edit
+        a.prompt = ""
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Save
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
+        drop_last_scalar(mut a.prompt)
+        a.message = ""
+        return Effect.Redraw
+    }
+    if (mods & command_mask()) != 0u8 {
+        return Effect.None
+    }
+    if editable_scalar(code) {
+        append_code(mut a.prompt, code)
+        a.message = ""
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
+priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, terminal.MOD_SHIFT), ev) {
+        if a.find_query.len() == 0u64 {
+            return Effect.None
+        }
+        let query: str = a.find_query.clone()
+        let backward: bool = (mods & terminal.MOD_SHIFT) != 0u8
+        let found: bool = if backward {
+            if a.find_fresh {
+                a.editor.find_backward(query, false)
+            } else {
+                a.editor.find_backward(query, true)
+            }
+        } else {
+            if a.find_fresh {
+                a.editor.find_forward(query, false)
+            } else {
+                a.editor.find_forward(query, true)
+            }
+        }
+        if found {
+            a.find_fresh = false
+            a.message = ""
+            a.message_is_error = false
+            App.ensure_visible(mut a)
+        } else {
+            a.message = "Not found"
+            a.message_is_error = true
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
+        drop_last_scalar(mut a.find_query)
+        a.find_fresh = true
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if (mods & command_mask()) != 0u8 {
+        return Effect.None
+    }
+    if editable_scalar(code) {
+        append_code(mut a.find_query, code)
+        a.find_fresh = true
+        a.message = ""
+        a.message_is_error = false
         return Effect.Redraw
     }
     Effect.None
@@ -189,10 +353,28 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         return Effect.Quit
     }
     a.message = ""
+    if tui.matches_chord(tui.chord('f', terminal.MOD_CTRL), ev) {
+        a.mode = Mode.Find
+        a.find_query = ""
+        a.find_fresh = true
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord('s', terminal.MOD_ALT), ev) {
+        a.mode = Mode.SaveAs
+        a.prompt = a.path.clone()
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
     if tui.matches_chord(tui.chord('s', terminal.MOD_CTRL), ev) {
         if a.path.len() == 0u64 {
-            a.message = "No file name: open a file to save"
-            a.message_is_error = true
+            a.mode = Mode.SaveAs
+            a.prompt = ""
+            a.quit_after_save = false
+            a.message = ""
+            a.message_is_error = false
             return Effect.Redraw
         }
         a.quit_after_save = false
@@ -208,8 +390,7 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
-    let mask: u8 = terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META
-    if (mods & mask) != 0u8 {
+    if (mods & command_mask()) != 0u8 {
         return Effect.None
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {

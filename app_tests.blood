@@ -52,13 +52,43 @@ test "ctrl+s requests save; finish_save updates dirty state and message" {
     assert !a.should_quit()
 }
 
-test "unnamed buffer refuses save with a message" {
+test "unnamed buffer saves through the save as prompt" {
     let a: App = App.new("", "abc", 80u64, 24u64)
     assert press(mut a, 'x', 0u8) == Effect.Redraw
     assert press(mut a, 's', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.SaveAs
+    assert a.editor.is_dirty()
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
     assert a.message_is_error
     assert a.message.contains("No file name")
-    assert a.editor.is_dirty()
+    for ch in "notes.txt".chars() {
+        let code: u32 = ch
+        assert press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert a.mode is Mode.SaveAs
+    assert press(mut a, 'z', 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Save
+    assert a.mode is Mode.Edit
+    assert a.path == "notes.txt"
+    App.finish_save(mut a, true, "")
+    assert !a.editor.is_dirty()
+}
+
+test "alt+s opens save as with the current path and escape cancels" {
+    let a: App = App.new("old.txt", "abc", 80u64, 24u64)
+    assert press(mut a, 's', terminal.MOD_ALT) == Effect.Redraw
+    assert a.mode is Mode.SaveAs
+    assert a.prompt == "old.txt"
+    assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert press(mut a, '2', 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Save
+    assert a.path == "old.tx2"
+    let b: App = App.new("keep.txt", "abc", 80u64, 24u64)
+    assert press(mut b, 's', terminal.MOD_ALT) == Effect.Redraw
+    assert press(mut b, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert b.mode is Mode.Edit
+    assert b.path == "keep.txt"
 }
 
 test "ctrl+q and ctrl+c quit when clean" {
@@ -81,20 +111,93 @@ test "dirty quit asks, escape cancels and n discards" {
     assert a.should_quit()
 }
 
-test "dirty quit with s saves then quits only when save succeeds" {
+test "dirty quit with y saves then quits only when save succeeds" {
     let a: App = App.new("f.txt", "abc", 80u64, 24u64)
     assert press(mut a, 'x', 0u8) == Effect.Redraw
     assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
-    assert press(mut a, 's', 0u8) == Effect.Save
+    assert press(mut a, 's', 0u8) == Effect.None
+    assert a.mode is Mode.ConfirmQuit
+    assert press(mut a, 'y', 0u8) == Effect.Save
     assert !a.should_quit()
     App.finish_save(mut a, false, "disk full")
     assert !a.should_quit()
     assert a.mode is Mode.Edit
     assert a.message_is_error
     assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
-    assert press(mut a, 's', 0u8) == Effect.Save
+    assert press(mut a, 'y', 0u8) == Effect.Save
     App.finish_save(mut a, true, "")
     assert a.should_quit()
+}
+
+test "dirty unnamed quit asks for a path, then saves and quits" {
+    let a: App = App.new("", "abc", 80u64, 24u64)
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert press(mut a, 'y', 0u8) == Effect.Redraw
+    assert a.mode is Mode.SaveAs
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert press(mut a, 'y', 0u8) == Effect.Redraw
+    for ch in "out.txt".chars() {
+        let code: u32 = ch
+        assert press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Save
+    App.finish_save(mut a, true, "")
+    assert a.should_quit()
+}
+
+test "find mode moves to matches, wraps, goes back and reports missing text" {
+    let a: App = App.new("f.txt", "one two one\ntwo one", 80u64, 24u64)
+    assert press(mut a, 'f', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.Find
+    for ch in "one".chars() {
+        let code: u32 = ch
+        assert press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.editor.position() == (1u64, 1u64)
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.editor.position() == (1u64, 9u64)
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.editor.position() == (2u64, 5u64)
+    assert press(mut a, terminal.KEY_ENTER, terminal.MOD_SHIFT) == Effect.Redraw
+    assert a.editor.position() == (1u64, 9u64)
+    assert press(mut a, terminal.KEY_ENTER, terminal.MOD_SHIFT) == Effect.Redraw
+    assert a.editor.position() == (1u64, 1u64)
+    assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert a.find_query == "on"
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.editor.position() == (1u64, 1u64)
+    assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert press(mut a, 'z', 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.message == "Not found"
+    assert a.message_is_error
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.message == ""
+}
+
+test "horizontal scroll follows the cursor and resets at line start" {
+    let line: str = std.text.repeat("a", 100u64)
+    let a: App = App.new("f.txt", line, 40u64, 12u64)
+    assert !App.is_basic(a)
+    assert a.scroll_left == 0u64
+    assert press(mut a, terminal.KEY_END, 0u8) == Effect.Redraw
+    assert a.editor.cursor.col == 100u64
+    assert a.scroll_left > 0u64
+    assert a.scroll_left == 61u64
+    assert press(mut a, terminal.KEY_HOME, 0u8) == Effect.Redraw
+    assert a.scroll_left == 0u64
+    let b: App = App.new("f.txt", std.text.repeat("a", 100u64), 80u64, 24u64)
+    assert press(mut b, terminal.KEY_END, 0u8) == Effect.Redraw
+    assert b.scroll_left == 24u64
+    let ev: terminal.Event = terminal.Event.Resize { cols: 200u32, rows: 24u32, width: 0u32, height: 0u32, inband: false }
+    assert App.handle_event(mut b, ev, []) == Effect.Redraw
+    assert b.scroll_left == 0u64
 }
 
 test "undo and redo shortcuts work and keep the cursor visible" {

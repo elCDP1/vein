@@ -462,3 +462,152 @@ pub fn Editor.page_down(mut e: Editor, rows: u64) {
 pub fn Editor.scalar_len(e: Editor, row: u64) -> u64 {
     scalar_count(Buffer.line(e.buffer, row))
 }
+
+priv fn find_from_opt(line: str, needle: str, from: u64) -> Option<u64> {
+    if needle.len() == 0u64 || from > line.len() || from + needle.len() > line.len() {
+        return Option<u64>.None
+    }
+    try {
+        let pos: u64 = std.text.find_from(line, needle, from)?
+        Option<u64>.Some { value: pos }
+    } catch {
+        NotFound { .. } => Option<u64>.None,
+    }
+}
+
+priv fn last_occurrence(line: str, needle: str, max_start: u64, inclusive: bool) -> Option<u64> {
+    if needle.len() == 0u64 || needle.len() > line.len() {
+        return Option<u64>.None
+    }
+    let limit: u64 = if max_start > line.len() { line.len() } else { max_start }
+    let best: Option<u64> = Option<u64>.None
+    let pos: u64 = 0u64
+    while pos <= limit && pos + needle.len() <= line.len() {
+        match find_from_opt(line, needle, pos) {
+            Option.None => return best,
+            Option.Some { value: found } => {
+                let ok: bool = if inclusive { found <= limit } else { found < limit }
+                if !ok {
+                    return best
+                }
+                best = Option<u64>.Some { value: found }
+                pos = next_col(line, found)
+                if pos <= found {
+                    return best
+                }
+            },
+        }
+    }
+    best
+}
+
+priv fn set_find(mut e: Editor, row: u64, col: u64) {
+    e.cursor = Cursor { row, col }
+    e.goal = Option<u64>.None
+}
+
+/// Moves the cursor to the next plain-text match of `needle`, wrapping around
+/// the end of the buffer. With `skip_current`, the match at the cursor is skipped.
+pub fn Editor.find_forward(mut e: Editor, needle: str, skip_current: bool) -> bool {
+    if needle.len() == 0u64 {
+        return false
+    }
+    let count: u64 = e.buffer.lines.len()
+    let start_row: u64 = e.cursor.row
+    let first: str = e.buffer.lines[start_row].clone()
+    let start_col: u64 = if skip_current { next_col(first, e.cursor.col) } else { e.cursor.col }
+    match find_from_opt(first, needle, start_col) {
+        Option.Some { value: pos } => {
+            set_find(mut e, start_row, pos)
+            return true
+        },
+        Option.None => (),
+    }
+    let row: u64 = start_row + 1u64
+    while row < count {
+        let line: str = e.buffer.lines[row].clone()
+        match find_from_opt(line, needle, 0u64) {
+            Option.Some { value: pos } => {
+                set_find(mut e, row, pos)
+                return true
+            },
+            Option.None => (),
+        }
+        row += 1u64
+    }
+    let back: u64 = 0u64
+    while back < start_row {
+        let line: str = e.buffer.lines[back].clone()
+        match find_from_opt(line, needle, 0u64) {
+            Option.Some { value: pos } => {
+                set_find(mut e, back, pos)
+                return true
+            },
+            Option.None => (),
+        }
+        back += 1u64
+    }
+    match find_from_opt(first, needle, 0u64) {
+        Option.Some { value: pos } => {
+            set_find(mut e, start_row, pos)
+            return true
+        },
+        Option.None => (),
+    }
+    false
+}
+
+/// Moves the cursor to the previous plain-text match of `needle`, wrapping
+/// around the start of the buffer. With `skip_current`, the match at the cursor
+/// is skipped.
+pub fn Editor.find_backward(mut e: Editor, needle: str, skip_current: bool) -> bool {
+    if needle.len() == 0u64 {
+        return false
+    }
+    let count: u64 = e.buffer.lines.len()
+    let start_row: u64 = e.cursor.row
+    let first: str = e.buffer.lines[start_row].clone()
+    match last_occurrence(first, needle, e.cursor.col, !skip_current) {
+        Option.Some { value: pos } => {
+            set_find(mut e, start_row, pos)
+            return true
+        },
+        Option.None => (),
+    }
+    let row: u64 = start_row
+    let remaining: u64 = start_row
+    while remaining > 0u64 {
+        row -= 1u64
+        remaining -= 1u64
+        let line: str = e.buffer.lines[row].clone()
+        match last_occurrence(line, needle, line.len(), true) {
+            Option.Some { value: pos } => {
+                set_find(mut e, row, pos)
+                return true
+            },
+            Option.None => (),
+        }
+    }
+    let wrap_row: u64 = count
+    let wrap_left: u64 = count - start_row - 1u64
+    while wrap_left > 0u64 {
+        wrap_row -= 1u64
+        wrap_left -= 1u64
+        let line: str = e.buffer.lines[wrap_row].clone()
+        match last_occurrence(line, needle, line.len(), true) {
+            Option.Some { value: pos } => {
+                set_find(mut e, wrap_row, pos)
+                return true
+            },
+            Option.None => (),
+        }
+    }
+    match last_occurrence(first, needle, first.len(), true) {
+        Option.Some { value: pos } => {
+            set_find(mut e, start_row, pos)
+            return true
+        },
+        Option.None => (),
+    }
+    false
+}

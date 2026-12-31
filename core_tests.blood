@@ -233,3 +233,35 @@ test "long single line edits work at the end" {
     assert e.backspace()
     assert e.text().len() == 100_000u64
 }
+
+test "find moves across lines, wraps and skips the current match" {
+    let e: Editor = Editor.new("alpha beta alpha\ngamma alpha\nbeta")
+    assert e.find_forward("alpha", false)
+    assert e.position() == (1u64, 1u64)
+    assert e.find_forward("alpha", true)
+    assert e.position() == (1u64, 12u64)
+    assert e.find_forward("alpha", true)
+    assert e.position() == (2u64, 7u64)
+    assert e.find_forward("alpha", true)
+    assert e.position() == (1u64, 1u64)
+    assert e.find_backward("alpha", true)
+    assert e.position() == (2u64, 7u64)
+    assert e.find_backward("alpha", true)
+    assert e.position() == (1u64, 12u64)
+    assert e.find_backward("alpha", false)
+    assert e.position() == (1u64, 12u64)
+    assert !e.find_forward("missing", false)
+    assert !e.find_forward("", false)
+    assert !e.find_backward("", false)
+    assert !e.find_backward("missing", false)
+}
+
+test "find handles utf-8 needles and scalar positions" {
+    let e: Editor = Editor.new("ñandú\n漢字")
+    assert e.find_forward("ú", false)
+    assert e.position() == (1u64, 5u64)
+    assert e.find_forward("字", true)
+    assert e.position() == (2u64, 2u64)
+    assert e.find_backward("ñ", true)
+    assert e.position() == (1u64, 1u64)
+}
