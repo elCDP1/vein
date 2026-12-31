@@ -464,6 +464,44 @@ test "save review confirms with y or enter and cancels with n or escape" {
     assert a.editor.text() == "xold"
 }
 
+test "save target rechecks disk state before authorizing a write" {
+    let a: App = App.new("f.txt", "base", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "base")
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    App.show_save_review(mut a)
+    assert App.confirm_save_target(mut a, true, "base")
+    assert a.mode is Mode.SaveReview
+    App.show_save_review(mut a)
+    assert !App.confirm_save_target(mut a, true, "new disk")
+    assert a.mode is Mode.ExternalChange
+    assert a.external_text == "new disk"
+    assert App.confirm_save_target(mut a, true, "new disk")
+    App.show_external_change(mut a, true, "disk v1")
+    assert !App.confirm_save_target(mut a, true, "disk v2")
+    assert a.mode is Mode.ExternalChange
+    assert a.external_text == "disk v2"
+    assert App.confirm_save_target(mut a, true, "disk v2")
+    let b: App = App.new("new.txt", "", 80u64, 24u64)
+    App.set_disk_state(mut b, false, "")
+    App.show_save_review(mut b)
+    assert !App.confirm_save_target(mut b, true, "appeared")
+    assert b.mode is Mode.ExternalChange
+    assert b.external_exists
+    assert b.external_text == "appeared"
+}
+
+test "cancelling review or external dialog clears pending quit" {
+    let a: App = App.new("f.txt", "base", 80u64, 24u64)
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert press(mut a, 'y', 0u8) == Effect.Save
+    App.show_save_review(mut a)
+    assert press(mut a, 'n', 0u8) == Effect.Redraw
+    App.show_external_change(mut a, true, "other")
+    App.finish_save(mut a, true, "")
+    assert !a.should_quit()
+}
+
 test "dangerous characters set warnings on load and refresh after edits" {
     let a: App = App.new("f.txt", "a​b", 80u64, 24u64)
     assert a.warnings.invisible == 1u64
