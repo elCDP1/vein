@@ -28,7 +28,7 @@ terminal panel, start screen, mouse selection.
 Acceptance: open a file, edit it, undo, save and quit without data loss, on
 Linux, with the interface in `docs/UI.md`.
 
-## v0.2 - safety and discoverability (planned)
+## v0.2 - safety and discoverability (implemented)
 
 Features, in order:
 
@@ -42,8 +42,12 @@ Features, in order:
 5. **Dangerous character warnings**: invisible characters, bidirectional
    controls, and mixed line endings.
 
-Also planned for v0.2: contextual footer for the new states and help from the
-palette.
+Also implemented for v0.2: contextual footer for the new states and help from
+the palette.
+
+Out of v0.2: per-hunk selection in the save review, highlighting dangerous
+characters in place, automatic removal of dangerous characters, and automatic
+merge of external changes.
 
 ## v0.3 - configurable syntax highlighting and themes (planned)
 
