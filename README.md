@@ -54,11 +54,24 @@ terminal output):
 - Terminal is restored on exit. Missing files open as an empty buffer. Binary
   files (NUL bytes) and invalid UTF-8 files are refused with an error.
 
+### Implemented (v0.2)
+
+- Command palette (`Ctrl+P`) with fuzzy search over the editor actions and the
+  shortcut shown on each row.
+- Crash recovery journal for unsaved changes, stored with private permissions
+  in the user state directory; on reopen, `R` restores it or `D` discards it.
+- External change warning: before saving, Vein compares the file on disk with
+  the loaded baseline and shows a diff. `R` reloads from disk, `K` keeps the
+  buffer and saves it, `Esc` cancels.
+- Review changes before saving: a dirty buffer shows a diff against the file on
+  disk with removed and added counts. `Y` or `Enter` saves, `N` or `Esc`
+  cancels.
+- Dangerous character warnings: a banner above the editor reports invisible
+  characters, bidirectional controls and mixed line endings; it refreshes as
+  the buffer changes.
+
 ### Planned (not implemented yet)
 
-- v0.2: command palette with fuzzy search and shortcut hints, crash recovery
-  journal, external change warning with diff, review changes before saving, and
-  warnings for dangerous characters.
 - v0.3: configurable syntax highlighting with per-language palettes in TOML.
 - v0.4: integrated terminal panel.
 - Later: validation of TOML/JSON/YAML on save, secret warnings, named
@@ -109,6 +122,7 @@ The output binary is `vein` in the repository root. It is ignored by Git.
 |-----|--------|
 | `Ctrl+S` | Save; opens the save-as prompt when the buffer has no file name |
 | `Alt+S` | Save as |
+| `Ctrl+P` | Command palette with fuzzy search and shortcut hints |
 | `Ctrl+F` | Find: type text, `Enter` next match, `Shift+Enter` previous match, `Esc` close |
 | `Ctrl+Q` | Quit (asks before discarding unsaved changes) |
 | `Ctrl+C` | Quit when clean; asks before discarding when modified |
@@ -125,6 +139,11 @@ The output binary is `vein` in the repository root. It is ignored by Git.
 
 The confirmation dialog for unsaved changes uses `Y` (save and quit), `N`
 (discard and quit) and `Esc` (cancel). Other keys in the dialog do nothing.
+
+- Crash recovery dialog: `R` restore, `D` discard.
+- External change dialog: `R` reload from disk, `K` keep mine and save,
+  `Esc` cancel.
+- Save review dialog: `Y` or `Enter` save, `N` or `Esc` cancel.
 
 ## Tests
 
@@ -146,8 +165,9 @@ sequences and random text round-trips).
 built-in screen reconstruction. It covers empty and missing files, UTF-8, CRLF,
 no final newline, long lines and horizontal scroll, a 20000-line file,
 unreadable and read-only directories, binary and invalid UTF-8 files, small
-terminals, resizing, `Ctrl+C`, the quit dialog, save as, find, symlinks and
-terminal restoration. It uses only files under the system temporary directory
+terminals, resizing, `Ctrl+C`, the quit dialog, save as, find, symlinks,
+palette, crash recovery, external changes, save review, dangerous character
+warnings and terminal restoration. It uses only files under the system temporary directory
 and requires Python 3 on a POSIX system.
 
 On `main` (no binary): `blood check`, `blood test`, `blood lint`.
@@ -169,7 +189,8 @@ See `docs/ARQUITECTURA.md` and `docs/UI.md` for details.
 
 - v0.1: minimal usable editor with the base interface (implemented).
 - v0.2: command palette with fuzzy search, crash recovery, external change
-  warning, review changes before saving, dangerous character warnings (planned).
+  warning, review changes before saving, dangerous character warnings
+  (implemented).
 - v0.3: configurable syntax highlighting with per-language palettes in TOML
   (planned).
 - v0.4: integrated terminal panel (planned).

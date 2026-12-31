@@ -20,7 +20,8 @@ What lives in each branch and which Blood 0.0.28 packages are reused.
 - Configuration formats (TOML/JSON) and recent files (data).
 - Logic tests and screen tests with `tui.TestApp`.
 
-Current files: `core.blood`, `app.blood`, `ui.blood` and their `*_tests.blood`.
+Current files: `core.blood`, `app.blood`, `ui.blood`, `journal.blood`,
+`diff.blood`, `warnings.blood` and their `*_tests.blood`.
 
 ### `linux` (Linux layer)
 
@@ -68,11 +69,19 @@ Rule: `main` has no platform `if` or platform files. If something from
 ## Current data flow
 
 1. `main.blood` reads arguments, loads text with `load_text`, opens the
-   terminal host and creates `App` with the terminal size.
-2. `App.handle_event` maps terminal events to `Effect` values (`None`,
-   `Redraw`, `Save`, `Quit`).
-3. `Effect.Save` calls `save_text` and reports the result to `App.finish_save`.
-4. `draw` renders the whole screen from `App` with `pkg/tui`; it has no side
+   terminal host, creates `App` with the terminal size and records the disk
+   baseline.
+2. On startup, `main.blood` reads any recovery journal for the path and offers
+   it through `App.offer_recovery`.
+3. `App.handle_event` maps terminal events to `Effect` values (`None`,
+   `Redraw`, `Save`, `SaveNow`, `Quit`, `ClearJournal`).
+4. `Effect.Save` compares the disk state with the baseline, shows the external
+   change dialog when needed, then shows the save review dialog for dirty
+   buffers. `Effect.SaveNow` writes the file with `save_text`, reports the
+   result to `App.finish_save` and clears the journal.
+5. After each event, `main.blood` writes or clears the recovery journal and
+   redraws fully when the warning banner toggles.
+6. `draw` renders the whole screen from `App` with `pkg/tui`; it has no side
    effects.
 
 ## Not verified yet
