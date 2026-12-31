@@ -75,7 +75,7 @@ priv fn journal_state_dir() -> str needs { std.sys.Env } {
             Option.Some { value: base } => std.path.join(base, "vein"),
             Option.None => match std.sys.Env.var("HOME") {
                 Option.Some { value: home } => std.path.join(home, ".local/state/vein"),
-                Option.None => "/tmp/vein-state",
+                Option.None => "",
             },
         },
     }
@@ -89,7 +89,7 @@ pub fn write_journal_in(dir: str, path: str, text: str) -> Result<(), str> needs
         std.os.Errno { code } => return Result.Err { error: "cannot create journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
     }
     let dir_fd: std.os.Fd = try {
-        std.os.open(dir, std.os.O_RDONLY, 0u32)?
+        std.os.open(dir, std.os.O_RDONLY | std.os.o_nofollow() | std.os.o_directory(), 0u32)?
     } catch {
         std.os.Errno { code } => return Result.Err { error: "cannot open journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
     }
@@ -144,15 +144,27 @@ pub fn clear_journal_in(dir: str, path: str) needs { std.os.Libc } {
 }
 
 pub fn write_journal(path: str, text: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
-    write_journal_in(journal_state_dir(), path, text)
+    let dir: str = journal_state_dir()
+    if dir.len() == 0u64 {
+        return Result.Err { error: "no state directory" }
+    }
+    write_journal_in(dir, path, text)
 }
 
 pub fn read_journal(path: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    read_journal_in(journal_state_dir(), path)
+    let dir: str = journal_state_dir()
+    if dir.len() == 0u64 {
+        return Option<str>.None
+    }
+    read_journal_in(dir, path)
 }
 
 pub fn clear_journal(path: str) needs { std.sys.Env, std.os.Libc } {
-    clear_journal_in(journal_state_dir(), path)
+    let dir: str = journal_state_dir()
+    if dir.len() == 0u64 {
+        return
+    }
+    clear_journal_in(dir, path)
 }
 
 pub struct DiskState {
