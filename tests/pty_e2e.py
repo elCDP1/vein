@@ -621,6 +621,35 @@ s.send(b'\x11', 0.3)
 code = s.finish()
 check('hscroll: exits 0 and restores terminal', code == 0 and restored(s.raw()), code)
 
+# 22. Command palette
+p = os.path.join(TMP, 'palette.txt')
+open(p, 'wb').write(b'hello\n')
+s = Session([p])
+s.drain(0.7)
+s.send('X', 0.3)
+sc = s.send(b'\x10', 0.5)
+check('palette: Ctrl+P opens Commands', 'Commands' in sc.text() and 'Save as' in sc.text(), repr(sc.text()[-500:]))
+check('palette: shortcuts are shown', 'Ctrl+S' in sc.text() and 'Alt+S' in sc.text(), repr(sc.text()[-500:]))
+s.send('find', 0.3)
+sc = s.screen
+check('palette: typing filters commands', sc.contains('Find') and sc.contains('Ctrl+F'), repr(sc.text()[-500:]))
+sc = s.send(b'\r', 0.4)
+check('palette: Enter runs Find', 'Find:' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'\x1b', 0.4)
+sc = s.send(b'\x10', 0.4)
+s.send('undo', 0.3)
+sc = s.send(b'\r', 0.4)
+check('palette: Enter runs Undo', 'modified' not in sc.row(0) and sc.row(1) == '1 \u258fhello', (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x10', 0.4)
+s.send('zzzz', 0.3)
+sc = s.screen
+check('palette: no matches message', 'No matching commands' in sc.text(), repr(sc.text()[-400:]))
+sc = s.send(b'\x1b', 0.4)
+check('palette: Escape closes palette', not sc.contains('Commands') and 'Ctrl+S' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'\x11', 0.3)
+code = s.finish()
+check('palette: exits 0 and restores terminal', code == 0 and restored(s.raw()), code)
+
 # Summary
 failed = [r for r in results if not r[1]]
 print(f'\nTOTAL {len(results)} passed {len(results)-len(failed)} failed {len(failed)}')
