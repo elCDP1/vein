@@ -502,6 +502,21 @@ test "cancelling review or external dialog clears pending quit" {
     assert !a.should_quit()
 }
 
+test "journal failures show a warning and recovery clears it" {
+    let a: App = App.new("f.txt", "base", 80u64, 24u64)
+    assert App.report_journal(mut a, false, "cannot write journal")
+    assert a.message == "Recovery unavailable: cannot write journal"
+    assert a.message_is_error
+    assert !App.report_journal(mut a, false, "again")
+    assert App.report_journal(mut a, true, "")
+    assert a.message == "Recovery available"
+    assert !a.message_is_error
+    assert !App.report_journal(mut a, true, "")
+    a.message = "Saved"
+    assert !App.report_journal(mut a, true, "")
+    assert a.message == "Saved"
+}
+
 test "dangerous characters set warnings on load and refresh after edits" {
     let a: App = App.new("f.txt", "a​b", 80u64, 24u64)
     assert a.warnings.invisible == 1u64
