@@ -176,9 +176,23 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         }
         if events.len() > 0u64 && !(app.mode is Mode.Recover) {
             if app.editor.is_dirty() {
-                let _ = write_journal(app.path, app.editor.text())
+                match write_journal(app.path, app.editor.text()) {
+                    Result.Ok { .. } => {
+                        if App.report_journal(mut app, true, "") {
+                            dirty = true
+                        }
+                    },
+                    Result.Err { error } => {
+                        if App.report_journal(mut app, false, error) {
+                            dirty = true
+                        }
+                    },
+                }
             } else {
                 clear_journal(app.path)
+                if App.report_journal(mut app, true, "") {
+                    dirty = true
+                }
             }
         }
     }
