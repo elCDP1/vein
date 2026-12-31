@@ -139,3 +139,18 @@ test "command palette draws title, shortcuts and empty state" {
     assert app2.contains("No matching commands")
     assert app2.contains("> zzz")
 }
+
+test "external change dialog shows diff and actions" {
+    let a: App = App.new("f.txt", "old line", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "old line")
+    App.show_external_change(mut a, true, "new line\nextra")
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("File changed on disk")
+    assert app.contains("- old line")
+    assert app.contains("+ new line")
+    assert app.contains("+ extra")
+    assert app.contains("R Reload")
+    assert app.contains("K Keep mine")
+    assert app.contains("Esc Cancel")
+}

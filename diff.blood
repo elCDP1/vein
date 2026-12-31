@@ -1,0 +1,76 @@
+// Minimal line diff for review and external-change dialogs. Pure logic.
+namespace vein
+
+pub struct DiffLine {
+    pub kind: u8,
+    pub text: str,
+}
+
+pub struct DiffResult {
+    pub lines: Vec<DiffLine>,
+    pub removed: u64,
+    pub added: u64,
+}
+
+/// Builds a line diff by trimming the common prefix and suffix. Lines are
+/// compared after splitting the text into buffer lines (line endings hidden).
+pub fn diff_lines(old_text: str, new_text: str) -> DiffResult {
+    let old_buf: Buffer = Buffer.from_text(old_text)
+    let new_buf: Buffer = Buffer.from_text(new_text)
+    let old_lines: Vec<str> = old_buf.lines
+    let new_lines: Vec<str> = new_buf.lines
+    let old_n: u64 = old_lines.len()
+    let new_n: u64 = new_lines.len()
+    let min_n: u64 = if old_n < new_n { old_n } else { new_n }
+    let prefix: u64 = 0u64
+    while prefix < min_n && old_lines[prefix] == new_lines[prefix] {
+        prefix += 1u64
+    }
+    let suffix: u64 = 0u64
+    while suffix < min_n - prefix && old_lines[old_n - 1u64 - suffix] == new_lines[new_n - 1u64 - suffix] {
+        suffix += 1u64
+    }
+    let out: Vec<DiffLine> = Vec.with_capacity<DiffLine>(old_n + new_n)
+    let removed: u64 = 0u64
+    let added: u64 = 0u64
+    for i in 0..prefix {
+        out.push(DiffLine { kind: 0u8, text: new_lines[i].clone() })
+    }
+    let old_mid_end: u64 = old_n - suffix
+    for i in prefix..old_mid_end {
+        out.push(DiffLine { kind: 1u8, text: old_lines[i].clone() })
+        removed += 1u64
+    }
+    let new_mid_end: u64 = new_n - suffix
+    for i in prefix..new_mid_end {
+        out.push(DiffLine { kind: 2u8, text: new_lines[i].clone() })
+        added += 1u64
+    }
+    for i in (new_mid_end)..new_n {
+        out.push(DiffLine { kind: 0u8, text: new_lines[i].clone() })
+    }
+    DiffResult { lines: out, removed, added }
+}
+
+/// First index in the diff that is not unchanged content.
+pub fn diff_first_change(d: DiffResult) -> u64 {
+    for i in 0..d.lines.len() {
+        if d.lines[i].kind != 0u8 {
+            return i
+        }
+    }
+    d.lines.len()
+}
+
+/// Reconstructs the old (when `old` is true) or new lines from a diff.
+pub fn diff_reconstruct(d: DiffResult, old: bool) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity<str>(d.lines.len())
+    for i in 0..d.lines.len() {
+        let line: DiffLine = d.lines[i]
+        let keep: bool = if old { line.kind != 2u8 } else { line.kind != 1u8 }
+        if keep {
+            out.push(line.text.clone())
+        }
+    }
+    out
+}

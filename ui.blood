@@ -147,7 +147,14 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 }
             }
         }
-        if a.mode is .Recover {
+        if a.mode is .ExternalChange {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "R", label: "Reload" },
+                tui.kit.KeyHint { key: "K", label: "Keep mine" },
+                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
+            ]
+            tui.kit.key_hints(mut v, "footer", hints)
+        } else if a.mode is .Recover {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "R", label: "Restore" },
                 tui.kit.KeyHint { key: "D", label: "Discard" },
@@ -225,6 +232,44 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                     }
                 }
             }
+        }
+    }
+    if a.mode is .ExternalChange {
+        let d: DiffResult = diff_lines(a.disk_text, a.external_text)
+        let vw: u64 = a.width
+        let vh: u64 = a.height
+        let dlg_w: u16 = if vw > 84u64 { 80u16 } else if vw > 8u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+        let max_rows: u64 = if vh > 14u64 { 10u64 } else if vh > 8u64 { vh - 8u64 } else { 2u64 }
+        let first: u64 = diff_first_change(d)
+        let start: u64 = if first > 2u64 { first - 2u64 } else { 0u64 }
+        v.overlay("external", tui.Overlay {
+            anchor: .Center,
+            width: .fixed(dlg_w),
+            height: .Hug,
+            background: t.overlay,
+            border: .Rounded,
+            border_color: t.border_focus,
+            padding: .xy(1, 1),
+            gap: 1,
+            backdrop: false,
+            trap_focus: false,
+        }) { mut v =>
+            v.text("File changed on disk", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
+            if first >= d.lines.len() {
+                v.text("No line differences (line endings or metadata changed)", .{ foreground: t.quiet.foreground, width: .Fill })
+            } else {
+                for i in 0..max_rows {
+                    let idx: u64 = start + i
+                    if idx >= d.lines.len() {
+                        break
+                    }
+                    let line: DiffLine = d.lines[idx]
+                    let prefix: str = if line.kind == 1u8 { "- " } else if line.kind == 2u8 { "+ " } else { "  " }
+                    let ink = if line.kind == 1u8 { t.danger } else if line.kind == 2u8 { t.ok } else { t.quiet }
+                    v.text_untrusted("${prefix}${line.text}", .{ foreground: ink.foreground, width: .Fill, height: .fixed(1) })
+                }
+            }
+            v.text("R Reload   K Keep mine   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
         }
     }
     if a.mode is .Recover {
