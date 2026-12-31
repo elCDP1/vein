@@ -1,0 +1,68 @@
+// Tests for the crash-recovery journal format.
+namespace vein
+
+test "journal round-trips path and text with utf-8 and newlines" {
+    let path: str = "dir/notas ñ.txt"
+    let text: str = "line one\nline two 😀\n\ttabbed\n"
+    let encoded: str = journal_encode(path, text)
+    match journal_decode(encoded) {
+        Result.Ok { value: entry } => {
+            assert entry.path == path
+            assert entry.text == text
+        },
+        Result.Err { .. } => assert false,
+    }
+    let empty: str = journal_encode("", "")
+    match journal_decode(empty) {
+        Result.Ok { value: entry } => {
+            assert entry.path == ""
+            assert entry.text == ""
+        },
+        Result.Err { .. } => assert false,
+    }
+}
+
+priv fn journal_decode_fails(data: str) -> bool {
+    match journal_decode(data) {
+        Result.Ok { .. } => false,
+        Result.Err { .. } => true,
+    }
+}
+
+test "journal rejects malformed data" {
+    assert journal_decode_fails("not a journal")
+    assert journal_decode_fails("vein-journal-v1\n")
+    assert journal_decode_fails("vein-journal-v1\nx\n")
+    assert journal_decode_fails("vein-journal-v1\n999\npath\n0\n")
+    let encoded: str = journal_encode("a.txt", "hello")
+    assert journal_decode_fails("${encoded}extra")
+}
+
+test "journal keys depend on the path" {
+    assert journal_key("a.txt") == journal_key("a.txt")
+    assert journal_key("a.txt") != journal_key("b.txt")
+    assert journal_file_name("a.txt").starts_with("journal-")
+    assert journal_file_name("a.txt").ends_with(".txt")
+}
+
+test "journal round-trips random paths and text" (seed: u64, mut t: std.Tape) {
+    let alphabet: [str; 8] = ["a", "\n", " ", "ñ", "é", "😀", "\t", "/"]
+    let path: str = std.text.with_capacity(16u64)
+    let plen: u64 = t.pick(12u64)
+    for _ in 0..plen {
+        path.push(alphabet[t.pick(8u64)])
+    }
+    let text: str = std.text.with_capacity(64u64)
+    let tlen: u64 = t.pick(24u64)
+    for _ in 0..tlen {
+        text.push(alphabet[t.pick(8u64)])
+    }
+    let encoded: str = journal_encode(path, text)
+    match journal_decode(encoded) {
+        Result.Ok { value: entry } => {
+            assert entry.path == path
+            assert entry.text == text
+        },
+        Result.Err { .. } => assert false,
+    }
+}

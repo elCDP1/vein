@@ -13,6 +13,7 @@ pub enum Mode {
     SaveAs,
     Find,
     Palette,
+    Recover,
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -21,6 +22,7 @@ pub enum Effect {
     Redraw,
     Save,
     Quit,
+    ClearJournal,
 }
 
 pub struct App {
@@ -39,6 +41,7 @@ pub struct App {
     pub palette_query: str,
     pub palette_index: u64,
     pub palette_matches: Vec<u64>,
+    pub recovery_text: str,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -60,6 +63,7 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         palette_query: "",
         palette_index: 0u64,
         palette_matches: Vec.new<u64>(),
+        recovery_text: "",
         quit_after_save: false,
         quit_now: false,
     }
@@ -260,6 +264,34 @@ priv fn App.handle_palette(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
     Effect.None
 }
 
+pub fn App.offer_recovery(mut a: App, text: str) {
+    a.recovery_text = text.clone()
+    a.mode = Mode.Recover
+    a.message = ""
+    a.message_is_error = false
+}
+
+priv fn App.handle_recover(mut a: App, ev: terminal.Event) -> Effect {
+    if letter_chord('r', ev) {
+        a.editor = Editor.new(a.recovery_text)
+        a.editor.mark_unsaved()
+        a.recovery_text = ""
+        a.mode = Mode.Edit
+        a.message = "Recovered"
+        a.message_is_error = false
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if letter_chord('d', ev) {
+        a.recovery_text = ""
+        a.mode = Mode.Edit
+        a.message = "Recovery discarded"
+        a.message_is_error = false
+        return Effect.ClearJournal
+    }
+    Effect.None
+}
+
 pub fn App.should_quit(a: App) -> bool {
     a.quit_now
 }
@@ -355,6 +387,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         }
         if a.mode is .Palette {
             return App.handle_palette(mut a, ev, code, mods)
+        }
+        if a.mode is .Recover {
+            return App.handle_recover(mut a, ev)
         }
         if a.mode is .SaveAs {
             return App.handle_save_as(mut a, ev, code, mods)
