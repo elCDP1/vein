@@ -15,6 +15,7 @@ pub enum Mode {
     Palette,
     Recover,
     ExternalChange,
+    SaveReview,
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -279,6 +280,28 @@ pub fn App.set_disk_state(mut a: App, exists: bool, text: str) {
     a.disk_text = text.clone()
 }
 
+pub fn App.show_save_review(mut a: App) {
+    a.mode = Mode.SaveReview
+    a.message = ""
+    a.message_is_error = false
+}
+
+priv fn App.handle_save_review(mut a: App, ev: terminal.Event) -> Effect {
+    if letter_chord('y', ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.message = ""
+        a.message_is_error = false
+        return Effect.SaveNow
+    }
+    if letter_chord('n', ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.message = "Save cancelled"
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
 pub fn App.show_external_change(mut a: App, exists: bool, text: str) {
     a.external_exists = exists
     a.external_text = text.clone()
@@ -444,6 +467,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         }
         if a.mode is .ExternalChange {
             return App.handle_external(mut a, ev)
+        }
+        if a.mode is .SaveReview {
+            return App.handle_save_review(mut a, ev)
         }
         if a.mode is .SaveAs {
             return App.handle_save_as(mut a, ev, code, mods)
