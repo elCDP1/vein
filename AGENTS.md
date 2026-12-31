@@ -1,67 +1,58 @@
 # Vein
 
-Este es un paquete Blood (`package.blood` + archivos `.blood`).
-Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
-Run `blood check` and `blood test` after edits (both auto-sync disk).
+Vein is a terminal text editor written in Blood. Its interface is meant to be
+discoverable without memorizing shortcuts. The main goal is that it is hard to
+lose or break a file with Vein.
 
-## Qué es Vein
+This repository is a Blood package (`package.blood` plus `.blood` files). Run
+`blood guide` for syntax and standard library signatures.
 
-Vein es un editor de terminal tan sencillo como `micro`, con una interfaz
-bonita que se descubre sola, sin memorizar atajos. Escrito en Blood
-(`github.com/anomalyco/blood`).
+## Principles
 
-Filosofía:
-- Simple: pocas funciones, fáciles de entender y usar.
-- Rápido: respuesta inmediata en terminales normales.
-- Pocas dependencias: usar `std` y `pkg/` antes de escribir código nuevo.
-- Interfaz clara: las acciones se ven en pantalla; los atajos se aprenden solos.
+- Simple: few features, easy to understand and use.
+- Fast: immediate response in normal terminals.
+- Few dependencies: use `std` and official packages before writing new code.
+- Clear interface: actions are visible on screen; shortcuts are learned on the
+  way.
 
 ## Blood
 
-- Versión fijada: `blood 0.0.28` (`#de7e0ab5`).
-- Comandos:
-  - `blood test` — bucle de edición.
-  - `blood check` — tipos y ownership.
-  - `blood lint` — soundness, estilo y código muerto.
-  - `blood build` — binario (en ramas con binario).
-  - `blood guide [tema]`, `blood map`, `blood show` — consultar APIs.
+- Pinned version: `blood 0.0.28` (`#de7e0ab5`).
+- Commands: `blood check`, `blood test`, `blood test --fuzz N`,
+  `blood lint`, `blood build`.
+- Verify APIs with `blood guide`, `blood map` and `blood show`. Do not invent
+  APIs.
 
-## Ramas
+## Branches
 
-- `main`: núcleo común. Nunca lleva código de sistema operativo.
-- `linux`: `main` + capa Linux. Binario sin empaquetar.
-- Windows: posible en el futuro; por ahora fuera del proyecto.
+- `main`: common core. Never contains operating-system code.
+- `linux`: `main` plus the Linux layer. Builds the unpacked `vein` binary.
+- Feature branches are short and start from `main`, or from `linux` for
+  platform work.
 
-`main` se fusiona hacia `linux`. NUNCA al revés.
-Las ramas `feature/*` salen de `main`; las específicas de Linux salen de
-`linux`, y se fusionan a la misma rama.
+`main` is merged into `linux`, never the other way.
 
-## Idioma
+## Language
 
-- Respuestas al usuario, planes y explicaciones: en español.
-- `README.md`, mensajes de commit, comentarios del código y textos del
-  programa: en inglés.
-- El resto de documentos (`docs/*.md`, `WORKFLOW.md`, `ROADMAP.md`,
-  `AGENTS.md`, `.agents/SKILLS.md`) pueden estar en español.
-- Commits: conventional commits en inglés (`feat:`, `fix:`, `docs:`, `test:`,
+- Replies to the user and plans: Spanish.
+- Everything in the repository: English (documents, comments, program strings,
+  tests and commits).
+- Commits: conventional commits in English (`feat:`, `fix:`, `docs:`, `test:`,
   `chore:`, `refactor:`).
 
-## Ahorro de tokens
+## Working rules
 
-- Antes de leer un archivo entero, usar `blood map` y `blood show`.
-- Leer solo lo necesario (rangos de líneas, símbolos).
-- Responder en español, breve y directo.
-- No inventar APIs: verificar con `blood guide` o `blood map`.
+- Every fixed bug gets a test. Use only temporary files in tests.
+- If something looks like a Blood bug, create a minimal reproduction, tell the
+  user, and do not publish anything.
+- Do not use `--force` on shared branches.
 
-## Cuándo leer qué
+## Read next
 
-- `WORKFLOW.md`: antes de proponer una idea, abrir una rama, fusionar,
-  hacer una release o reportar un bug de Blood.
-- `docs/IDEAS.md`: estado de las ideas y qué ya ofrece `micro`.
-- `docs/UI.md`: bocetos y reglas de interfaz.
-- `docs/ARQUITECTURA.md`: qué va en `main` y qué en `linux`.
-- `.agents/skills/vein-ui/SKILL.md`: antes de cambiar la interfaz.
-- `.agents/skills/blood/SKILL.md`: antes de escribir o cambiar código Blood.
-- `.agents/skills/security-audit/SKILL.md`: antes de una auditoría de
-  seguridad y antes de cada release.
-- `.agents/SKILLS.md`: origen, commit y notas de las skills.
+- `WORKFLOW.md`: ideas, branches, work cycle and review steps.
+- `ROADMAP.md`: versions and scope.
+- `docs/IDEAS.md`: evaluated ideas.
+- `docs/UI.md`: interface sketches and rules.
+- `docs/ARQUITECTURA.md`: what goes in `main` and what goes in `linux`.
+- `.agents/skills/vein-ui/SKILL.md`: interface rules before changing UI.
+- `.agents/SKILLS.md`: local skills and how to install them.

@@ -1,86 +1,118 @@
-# Interfaz de Vein
+# Vein interface
 
-Bocetos y reglas para la interfaz de terminal. La base técnica es `pkg/tui`
-sobre `pkg/terminal` (`docs/ARQUITECTURA.md`). Las reglas de construcción están
-en `.agents/skills/vein-ui/SKILL.md`.
+Sketches and rules for the terminal interface. The technical base is `pkg/tui`
+over `pkg/terminal` (`docs/ARQUITECTURA.md`). Construction rules are in
+`.agents/skills/vein-ui/SKILL.md`.
 
-## Identidad visual
+## Visual identity
 
-- Sencilla y bonita: el texto manda; los adornos son discretos.
-- Se descubre sola: la paleta de comandos y la barra inferior siempre dicen
-  qué se puede hacer ahora.
-- Sin memorizar atajos: toda acción importante aparece en pantalla (barra,
-  paleta o panel), y el atajo se muestra a su lado cuando existe.
-- Adaptada al ancho: funciona desde 40 columnas.
+- Simple and clean: text leads; decorations are discreet.
+- Discovered on screen: the footer and prompts always show what can be done
+  now, and the command palette arrives in v0.2.
+- No memorized shortcuts needed: every important action appears on screen
+  (footer, prompt, dialog or palette), with its shortcut beside it when one
+  exists.
+- Width-aware: works from 40 columns.
 
-## Pantalla principal (v0.1)
+## Main screen (v0.1)
 
 ```
-  archivo.txt  ● modificado                                         3:14
+  archivo.txt  ● modified                                           3:14
 ┌──────────────────────────────────────────────────────────────────────┐
-│ 1  # Notas                                                           │
-│ 2                                                                   │
-│ 3  Editar es escribir, borrar y mover el cursor.                    │
-│ 4  Guardar con Ctrl+S, salir con Ctrl+Q.                            │
-│ 5▏                                                                  │
-│ 6                                                                   │
-│ 7                                                                   │
+│ 1  # Notes                                                           │
+│ 2                                                                    │
+│ 3  Editing is writing, deleting and moving the cursor.               │
+│ 4  Save with Ctrl+S, find with Ctrl+F, quit with Ctrl+Q.             │
+│ 5▏                                                                   │
+│ 6                                                                    │
+│ 7                                                                    │
 └──────────────────────────────────────────────────────────────────────┘
- Ctrl+S Guardar   Ctrl+Z Deshacer   Ctrl+Y Rehacer   Ctrl+Q Salir
+ Ctrl+S Save   Ctrl+F Find   Alt+S Save as   Ctrl+Z Undo   Ctrl+Q Quit
 ```
 
-- Línea superior: nombre del archivo, marca `● modificado` solo si hay cambios
-  sin guardar, y línea:columna a la derecha.
-- Zona central: texto con número de línea tenue y margen limpio.
-- Línea inferior: teclas útiles para el estado actual (editar, confirmar
-  guardado, aviso de cambios). No teclas que no hacen nada ahora.
+- Top line: file name, `● modified` marker only when there are unsaved
+  changes, and line:column on the right.
+- Center: text with quiet line numbers and a clean margin. On terminals below
+  60 columns the line numbers are hidden.
+- Bottom line: keys useful for the current state (edit, find, save as,
+  confirm, quit dialog). No keys that do nothing now.
+- Long lines scroll horizontally to keep the cursor visible.
 
-## Barra inferior contextual (v0.2)
+## Prompts and dialogs (v0.1)
 
-```
- Editar         Ctrl+S Guardar   Ctrl+F Buscar   Ctrl+P Comandos   Ctrl+Q Salir
-```
-
-En la paleta cambia a:
+Find prompt (`Ctrl+F`):
 
 ```
- Paleta         ↑↓ Elegir   Enter Ejecutar   Esc Cerrar
+ Find: alpha▏
+ Enter Next   Shift+Enter Previous   Esc Close
 ```
 
-En un diálogo de confirmación:
+Save as prompt (`Alt+S`, or `Ctrl+S` on an unnamed buffer):
 
 ```
- ¿Guardar cambios?     S Sí   N No   Esc Cancelar
+ Save as: notes.txt▏
+ Enter Save   Esc Cancel
 ```
 
-Regla: las tres primeras pistas son las acciones más probables del estado
-actual. Si no cabe todo, se acorta por la derecha; nunca se parte una pista.
+Current layout uses the footer line for the prompt, and `Not found` appears
+next to the query when there is no match.
 
-## Paleta de comandos (v0.2, función principal)
+Unsaved changes dialog:
 
 ```
-┌  Comandos ──────────────────────────────────────────────────────────┐
-│ > guar                                                             │
+┌ Unsaved changes ───────────────────────────┐
+│ Save changes before quitting?              │
+│ Y Save and quit   N Discard   Esc Cancel   │
+└────────────────────────────────────────────┘
+```
+
+## Contextual footer (v0.2)
+
+```
+ Edit           Ctrl+S Save   Ctrl+F Find   Ctrl+P Commands   Ctrl+Q Quit
+```
+
+In the palette:
+
+```
+ Palette        ↑↓ Choose   Enter Run   Esc Close
+```
+
+Rule: the first three hints are the most likely actions for the current state.
+If not everything fits, trim from the right; never break a hint.
+
+## Command palette (v0.2, main feature)
+
+```
+┌  Commands ──────────────────────────────────────────────────────────┐
+│ > save                                                             │
 ├────────────────────────────────────────────────────────────────────┤
-│   Guardar archivo                                   Ctrl+S         │
-│   Guardar como…                                                    │
-│   Guardar todo                                                     │
+│   Save file                                         Ctrl+S         │
+│   Save as…                                          Alt+S          │
+│   Review changes before saving                                     │
 └────────────────────────────────────────────────────────────────────┘
- ↑↓ Elegir   Enter Ejecutar   Esc Cerrar
+ ↑↓ Choose   Enter Run   Esc Close
 ```
 
-- Es la forma principal de usar Vein: comandos, abrir archivo, ajustes, temas,
-  terminal y ayuda salen de aquí. `Ctrl+P` la abre en cualquier estado.
-- Búsqueda difusa (`pkg/fuzzy`) sobre el nombre y las palabras clave.
-- Cada fila muestra la acción y, a la derecha, el atajo si tiene.
-- La lista se filtra al escribir; `↑↓` mueven, `Enter` ejecuta, `Esc` cierra.
-- Si no hay resultados: mensaje claro en la misma caja, sin cerrar la paleta.
-- Ancho máximo: 60 columnas o el ancho de la terminal menos 4.
+- It is the main way to use Vein: commands, open file, settings, themes,
+  terminal and help come from here. `Ctrl+P` opens it in any state.
+- Fuzzy search (`pkg/fuzzy`) over the name and keywords.
+- Each row shows the action and, on the right, its shortcut if it has one.
+- The list filters while typing; `↑↓` move, `Enter` runs, `Esc` closes.
+- If there are no results: a clear message in the same box, without closing
+  the palette.
+- Maximum width: 60 columns or terminal width minus 4.
 
-## Resaltado de sintaxis (v0.3)
+## External change and save review (v0.2)
+
+- Before saving, show a diff against the file on disk and let the user confirm.
+- If the file changed on disk, show a diff and offer reload, keep mine or
+  cancel. Never overwrite silently.
+
+## Syntax highlighting (v0.3)
 
 ```
-  main.c   [C]  ● modificado                                        12:5
+  main.c   [C]  ● modified                                        12:5
 ┌──────────────────────────────────────────────────────────────────────┐
 │  1  #include <stdio.h>                                               │
 │  2                                                                   │
@@ -90,137 +122,130 @@ actual. Si no cabe todo, se acorta por la derecha; nunca se parte una pista.
 │  6  }                                                                │
 │                                                                      │
 └──────────────────────────────────────────────────────────────────────┘
- Ctrl+S Guardar   Ctrl+F Buscar   Ctrl+P Comandos   Ctrl+T Terminal
+ Ctrl+S Save   Ctrl+F Find   Ctrl+P Commands   Ctrl+T Terminal
 ```
 
-- El nombre del lenguaje siempre visible en la barra de estado, entre
-  corchetes (`[C]`, `[Python]`, `[Blood]`, `[Rattle]`, `[Markdown]`…). No se
-  depende solo del color.
-- Cada lenguaje tiene una paleta propia muy distinguible: palabras clave,
-  cadenas, comentarios, números, funciones y tipos usan colores distintos entre
-  sí.
-- El color de acento del lenguaje activo se usa como marca en la barra de
-  estado (por ejemplo, el borde o el bloque `[C]`).
-- Legible con truecolor y con 256 colores: si el terminal no tiene truecolor,
-  se usa la versión de 256 colores de la misma paleta, sin perder contraste.
-- Los colores se leen de un archivo TOML (`~/.config/vein/colores.toml` o
-  similar, a fijar al implementar). Cambiar el archivo y recargar (o reiniciar)
-  aplica los colores; no hace falta recompilar.
+- Language name always visible in the status bar between brackets (`[C]`,
+  `[Python]`, `[Blood]`, `[Rattle]`, `[Markdown]`…). Never rely on color only.
+- Each language has its own distinct palette: keywords, strings, comments,
+  numbers, functions and types use different colors.
+- The active language accent is used as a mark in the status bar.
+- Legible in truecolor and 256 colors: if the terminal lacks truecolor, use a
+  256-color version of the same palette with good contrast.
+- Colors are read from a TOML file (`~/.config/vein/colors.toml` or similar,
+  to be fixed at implementation). Editing the file and reloading (or
+  restarting) applies colors without recompiling.
 
 ```
-# Ejemplo de colores.toml (borrador)
-[interfaz]
-fondo = "#101014"
-texto = "#e6e6f0"
-acento = "#ff4d6d"
+# Example colors.toml (draft)
+[interface]
+background = "#101014"
+text = "#e6e6f0"
+accent = "#ff4d6d"
 
-[Lenguaje.C]
-palabra_clave = "#ff79c6"
-cadena = "#f1fa8c"
-comentario = "#6272a4"
-numero = "#bd93f9"
-tipo = "#8be9fd"
+[language.C]
+keyword = "#ff79c6"
+string = "#f1fa8c"
+comment = "#6272a4"
+number = "#bd93f9"
+type = "#8be9fd"
 ```
 
-- Regla de cobertura de lenguajes (ver `docs/ARQUITECTURA.md`): C, C++, Java,
-  Rust, Python, JavaScript, Blood, Rattle (`.rt`), YAML, TOML, JSON, Markdown
-  y shell.
+- Language coverage rule (see `docs/ARQUITECTURA.md`): C, C++, Java, Rust,
+  Python, JavaScript, Blood, Rattle (`.rt`), YAML, TOML, JSON, Markdown and
+  shell.
 
-## Selector de temas (v0.3)
-
-```
-┌  Temas ────────────────────────────────────────────────────────────┐
-│ >                                                                  │
-├───────────────────────────────┬────────────────────────────────────┤
-│   › Sangre (oscuro)           │  1  # Título                       │
-│     Noche                     │  2  texto normal                   │
-│     Papel (claro)             │  3  // comentario                  │
-│     Hyprland                  │  4  "cadena"  123                  │
-│     Automático                │                                    │
-│                               │  fondo   texto   acento   error    │
-└───────────────────────────────┴────────────────────────────────────┘
- ↑↓ Elegir   Enter Aplicar   Tab Previsualizar   Esc Cancelar
-```
-
-- La vista previa de la derecha usa el tema resaltado, en vivo, sin guardar.
-- `Enter` aplica y guarda la elección; `Esc` vuelve al tema anterior.
-- "Hyprland" solo aparece en Linux cuando hay datos de Hyprland; si no, se
-  explica en una línea y no se rompe nada.
-
-## Panel de terminal (v0.4)
+## Theme selector (v0.3)
 
 ```
-  archivo.txt  [Blood]  ● modificado                                12:5
+┌  Themes ────────────────────────────────────────────────────────────┐
+│ >                                                                   │
+├───────────────────────────────┬─────────────────────────────────────┤
+│   › Blood (dark)              │  1  # Title                         │
+│     Night                     │  2  normal text                     │
+│     Paper (light)             │  3  // comment                      │
+│     Hyprland                  │  4  "string"  123                   │
+│     Automatic                 │                                     │
+│                               │  background text accent error       │
+└───────────────────────────────┴─────────────────────────────────────┘
+ ↑↓ Choose   Enter Apply   Tab Preview   Esc Cancel
+```
+
+- The preview on the right uses the highlighted theme live, without saving.
+- `Enter` applies and saves the choice; `Esc` returns to the previous theme.
+- "Hyprland" only appears on Linux when Hyprland data exists; otherwise a
+  one-line explanation is shown and nothing breaks.
+
+## Terminal panel (v0.4)
+
+```
+  archivo.txt  [Blood]  ● modified                                 12:5
 ┌────────────────────────────────────┬─────────────────────────────────┐
-│  1  pub fn main() -> u8 {          │  ~/proyectos/vein $ ls          │
+│  1  pub fn main() -> u8 {          │  ~/projects/vein $ ls           │
 │  2      let x = 1                  │  docs  README.md  main.blood    │
-│  3      return 0                   │  ~/proyectos/vein $ █           │
+│  3      return 0                   │  ~/projects/vein $ █            │
 │  4  }                              │                                 │
 │                                    │                                 │
 └────────────────────────────────────┴─────────────────────────────────┘
- Ctrl+T Salir del panel   Ctrl+S Guardar archivo   Ctrl+P Comandos
+ Ctrl+T Leave panel   Ctrl+S Save file   Ctrl+P Commands
 ```
 
-- Se abre y se cierra con `Ctrl+T` o desde la paleta ("Abrir terminal" /
-  "Cerrar terminal"). No hay que escribir comandos ni cambiar de modo.
-- Con el panel enfocado, **todas las teclas van a la shell**, salvo la tecla
-  para salir del panel (`Ctrl+T`). `Esc` va a la shell.
-- Usa la shell de `$SHELL`; si no existe, `/bin/sh` con aviso en una línea.
-- La barra inferior cambia a las teclas del panel (salir del panel, guardar el
-  archivo, paleta) para que se vea cómo salir sin memorizar nada.
-- En terminales estrechas (menos de 80 columnas), el panel se muestra debajo
-  del editor en vez de a la derecha, con la misma tecla para salir.
-- El panel no se cierra al pulsar `Esc`; solo `Ctrl+T` o el comando de la
-  paleta.
+- Opens and closes with `Ctrl+T` or from the palette ("Open terminal" /
+  "Close terminal"). No commands to type or mode to change.
+- While the panel is focused, **all keys go to the shell**, except the leave
+  key (`Ctrl+T`). `Esc` goes to the shell.
+- Uses `$SHELL`; if it does not exist, `/bin/sh` with a one-line warning.
+- The footer changes to the panel keys (leave panel, save file, palette) so
+  leaving is visible without memorizing anything.
+- On narrow terminals (below 80 columns), the panel appears below the editor
+  instead of on the right, with the same leave key.
+- The panel does not close on `Esc`; only `Ctrl+T` or the palette command.
 
-## Reglas de color
+## Color rules
 
-- Un tema define: fondo, texto, texto tenue, acento, selección, borde, borde
-  con foco, aviso, error y los tonos de sintaxis (si existen).
-- Contraste mínimo cómodo texto/fondo (objetivo WCAG AA, 4.5:1). No usar
-  colores crudos de 16 colores para todo si el terminal soporta 256/true color;
-  degradar con `std.sys.ColorDepth` (`ui.tokens.Theme` + `tui.Theme`).
-- El acento se usa poco: foco, selección, marca de modificado y acento del
-  lenguaje en la barra. El error solo para errores reales; no como decoración.
-- El texto del archivo nunca usa color de acento para todo el fondo.
-- Los colores vienen de los tokens de tema (`ui.tokens` / `tui.Theme`) o del
-  TOML de colores; nunca valores sueltos en el código.
-- Respetar el fondo del terminal cuando el tema es "Automático" (sin pintar
-  celdas de más).
-- En sintaxis: cada lenguaje tiene su paleta por defecto; el color no es la
-  única señal del lenguaje (el nombre siempre está visible).
+- A theme defines: background, text, quiet text, accent, selection, border,
+  focused border, warning, error and syntax tones (when present).
+- Comfortable contrast (WCAG AA target, 4.5:1). Do not use raw 16-color values
+  for everything when the terminal supports 256/truecolor; degrade with
+  `std.sys.ColorDepth` (`ui.tokens.Theme` + `tui.Theme`).
+- Accent is used sparingly: focus, selection, modified marker and language
+  accent in the status bar. Error only for real errors, not decoration.
+- File text never uses the accent color for its whole background.
+- Colors come from theme tokens (`ui.tokens` / `tui.Theme`) or the color TOML;
+  never loose values in code.
+- Respect the terminal background when the theme is "Automatic" (do not paint
+  extra cells).
+- In syntax highlighting, each language has its own default palette; color is
+  not the only language signal (the name is always visible).
 
-## Reglas de atajos
+## Shortcut rules
 
-- Base de `micro` y comunes a editores: `Ctrl+S` guardar, `Ctrl+Q` salir,
-  `Ctrl+Z` deshacer, `Ctrl+Y` rehacer, `Ctrl+F` buscar, `Ctrl+P` paleta,
-  `Ctrl+T` panel de terminal, flechas / `Inicio` / `Fin` / `Re Pág` /
-  `Av Pág`.
-- `Ctrl+T` se propone porque no choca con los atajos base de Vein ni con el
-  control de flujo del terminal (`Ctrl+S`/`Ctrl+Q`). Si en el futuro las
-  pestañas lo necesitan, se cambia y queda siempre en la paleta.
-- `Esc` cierra la capa de arriba (diálogo, paleta, selector), nunca cierra el
-  editor con cambios sin guardar. Dentro del panel de terminal, `Esc` va a la
-  shell.
-- Todo atajo tiene una acción visible en la barra o en la paleta.
-- Nada de combinaciones raras: si una acción necesita una tecla nueva, primero
-  debe estar en la paleta.
-- No se pisa un atajo del terminal que no se pueda recuperar.
+- Common editor base: `Ctrl+S` save, `Alt+S` save as, `Ctrl+Q` quit,
+  `Ctrl+Z` undo, `Ctrl+Y` redo, `Ctrl+F` find, `Ctrl+P` palette (v0.2),
+  `Ctrl+T` terminal panel (v0.4), arrows / `Home` / `End` / `Page Up` /
+  `Page Down`.
+- `Ctrl+T` is proposed because it does not conflict with Vein's base shortcuts
+  or the terminal flow control (`Ctrl+S`/`Ctrl+Q`). If tabs need it later, it
+  changes and always stays in the palette.
+- `Esc` closes the top layer (prompt, dialog, palette, selector) and never
+  closes the editor with unsaved changes. Inside the terminal panel, `Esc`
+  goes to the shell.
+- Every shortcut has a visible action in the footer or the palette.
+- No strange combinations: if an action needs a new key, it must be in the
+  palette first.
+- Do not override a terminal shortcut that cannot be recovered.
 
-## Terminales pequeñas
+## Small terminals
 
-- Mínimo soportado: 40 columnas × 10 filas. Por debajo se avisa y se muestra
-  el editor en modo básico (sin adornos), sin perder datos.
-- Menos de 60 columnas: se ocultan números de línea y se acorta la barra de
-  estado (solo nombre, lenguaje si cabe y posición); la barra de ayuda muestra
-  menos pistas.
-- Menos de 30 filas: no cambia el diseño; solo se reduce el área de texto.
-- Menos de 80 columnas: el panel de terminal va debajo del editor (no al lado).
-- La paleta y el selector nunca superan el ancho ni el alto disponibles; si no
-  caben las dos columnas del selector, se muestra solo la lista con una tira
-  de muestra debajo.
-- Al cambiar el tamaño de la terminal (redimensionar), el diseño se recompone
-  sin reiniciar y conserva cursor y desplazamiento; el panel de terminal
-  recibe el nuevo tamaño.
-- Todo texto externo (nombre de archivo, líneas, salida de la shell) pasa por
-  `terminal.sanitize` o `v.text_untrusted`.
+- Minimum supported: 40 columns x 10 rows. Below that, show a warning and the
+  editor in basic mode (no decorations), without losing data.
+- Below 60 columns: hide line numbers and shorten the footer (fewer hints).
+- Below 30 rows: the layout does not change; only the text area shrinks.
+- Below 80 columns: the terminal panel goes below the editor (not beside it).
+- The palette and selector never exceed the available width or height; if the
+  two selector columns do not fit, show only the list with a sample strip
+  below.
+- On terminal resize, the layout recomposes without restart and keeps cursor
+  and scroll; the terminal panel receives the new size.
+- All external text (file name, lines, shell output) goes through
+  `terminal.sanitize` or `v.text_untrusted`.

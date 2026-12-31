@@ -1,66 +1,70 @@
-# ROADMAP de Vein
+# Vein roadmap
 
-## v0.1 — primera versión mínima con base visual
+This file separates implemented work from planned work. Each planned item
+needs an approved proposal and its own branch.
 
-Alcance: abrir, editar, guardar, deshacer y salir, con una interfaz cuidada.
+## v0.1 - first usable version (implemented)
 
-- Abrir un archivo desde la línea de comandos (`vein archivo.txt`).
-- Editar texto en terminal: escribir, borrar, mover cursor, nuevas líneas.
-- Guardar (`Ctrl+S`) y guardar al salir si hay cambios sin guardar.
-- Deshacer y rehacer.
-- Salir (`Ctrl+Q`) con aviso si hay cambios pendientes.
-- Navegar el archivo (flechas, inicio/fin, página arriba/abajo).
-- Una barra de estado simple: nombre del archivo, línea y columna, modificado.
-- Base visual: tema oscuro limpio, barra inferior con las teclas útiles según
-  el modo (editar, guardar, confirmar), y bordes/espaciado consistentes
-  (`docs/UI.md`).
+- Open a file from the command line (`vein file.txt`) or start an unnamed
+  buffer.
+- Edit UTF-8 text: type, delete, move the cursor, new lines, paste.
+- Save with `Ctrl+S`, save as with `Alt+S`, and save unnamed buffers through a
+  path prompt.
+- Safe saving that keeps permissions and symlinks and never loses data on
+  failure.
+- Undo and redo.
+- Quit with a confirmation dialog using `Y`/`N`.
+- Find text with next and previous matches (`Ctrl+F`).
+- Navigate with arrows, `Home`, `End`, `Page Up`, `Page Down`; long lines
+  scroll horizontally.
+- Header with file name, modified marker and position; contextual footer;
+  line numbers on wide terminals.
+- Basic mode below 40x10 with a warning.
+- Unit tests, seeded fuzz tests, a pty end-to-end test, and CI.
 
-Fuera de v0.1: pestañas, resaltado de sintaxis, búsqueda, portapapeles del
-sistema, configuración, paleta de comandos, temas con vista previa, inicio con
-recientes, modo sin distracciones, diff sin guardar, línea de tiempo de
-deshacer, panel de terminal.
+Out of v0.1: tabs, syntax highlighting, command palette, settings file,
+terminal panel, start screen, mouse selection.
 
-Criterio de aceptación: abrir un archivo, editarlo, deshacer, guardar y salir
-sin pérdida de datos, en Linux, con la interfaz de `docs/UI.md`.
+Acceptance: open a file, edit it, undo, save and quit without data loss, on
+Linux, with the interface in `docs/UI.md`.
 
-## v0.2 — paleta de comandos (función principal)
+## v0.2 - safety and discoverability (planned)
 
-- Paleta de comandos con búsqueda difusa, la forma principal de descubrir y
-  ejecutar todo en Vein (`Ctrl+P`).
-- Barra inferior con ayudas según lo que estás haciendo (contextual).
-- Pantalla de inicio con archivos recientes.
-- Modo sin distracciones.
-- Abrir archivo rápido, buscar y reemplazar, aviso de cambio en disco y ayuda
-  integrada (ideas relacionadas, `docs/IDEAS.md`).
+Features, in order:
 
-## v0.3 — resaltado de sintaxis y temas
+1. **Command palette** with fuzzy search (`Ctrl+P`) and the shortcut of each
+   action shown on its row.
+2. **Crash recovery**: a journal of unsaved changes with private permissions,
+   and an offer to restore it when the file is reopened.
+3. **External change warning**: detect that the file changed on disk, show a
+   diff, and offer reload, keep mine or cancel. Never overwrite silently.
+4. **Review changes before saving**: diff against the file on disk.
+5. **Dangerous character warnings**: invisible characters, bidirectional
+   controls, and mixed line endings.
 
-- Resaltado para C, C++, Java, Rust, Python, JavaScript, Blood, Rattle (`.rt`),
-  YAML, TOML, JSON, Markdown y shell.
-- Paleta por defecto muy distinguible por lenguaje y color de acento del
-  lenguaje en la barra de estado.
-- Colores configurables en TOML, sin recompilar.
-- Legible con truecolor y con 256 colores; nombre del lenguaje siempre visible.
-- Panel visual de ajustes y temas con vista previa en vivo.
-- Ver los cambios sin guardar respecto al disco.
-- Completar los lexers que faltan en `pkg/syntax`: C++, Java, Rattle y Markdown.
+Also planned for v0.2: contextual footer for the new states and help from the
+palette.
 
-## v0.4 — panel de terminal y temas del escritorio
+## v0.3 - configurable syntax highlighting and themes (planned)
 
-- Panel de terminal integrado (`Ctrl+T` o paleta), con la shell de `$SHELL`;
-  las teclas van a la shell con el panel enfocado salvo la de salir.
-- Parte Linux del panel en la rama `linux`.
-- Temas que sigan los colores del escritorio Hyprland (rama `linux`).
-- Recuperación tras cierre inesperado, sangría automática y cierre de
-  paréntesis.
+- Configurable syntax highlighting with per-language palettes in TOML, without
+  recompiling.
+- Legible with truecolor and 256 colors; the language name is always visible.
+- Theme panel with live preview.
 
-## v0.5 y después
+## v0.4 - integrated terminal and desktop themes (planned)
 
-- Historial de deshacer como línea de tiempo navegable.
-- Selección con ratón y portapapeles, pestañas, configuración y atajos
-  personalizados.
-- Empaquetado Linux.
-- Windows: posible en el futuro (`.exe` + instalador Inno Setup); no se trabaja
-  por ahora.
+- Integrated terminal panel (`Ctrl+T`) using `$SHELL`, in the Linux layer.
+- Themes that follow Hyprland desktop colors (Linux branch).
+- Indentation and bracket closing.
 
-Cada punto necesita idea aprobada. Detalle y evaluación en `docs/IDEAS.md`.
+## Later (planned, not started)
+
+- Validation of TOML, JSON and YAML on save.
+- Secret warnings.
+- Named checkpoints.
+- Saving files that require root.
+- Undo history as a navigable timeline.
+- Mouse selection and system clipboard, tabs, custom key bindings.
+- Linux packaging.
+- Windows support (possible future target; not worked on now).

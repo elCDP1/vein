@@ -1,32 +1,36 @@
-# Skills instaladas
+# Local skills
 
-Copias reales (`cp -rL`), sin symlinks. Revisadas antes de usar.
+Third-party skills are not tracked in Git. They stay on each machine, ignored
+by Git, and are installed with:
+
+```sh
+sh scripts/install-skills.sh
+```
+
+The script copies real files (no symlinks). Only `vein-ui` is tracked in this
+repository.
 
 ## blood
 
-- Origen: `~/.blood/toolchains/v0.0.28/share/skill/` (skill de la toolchain local de Blood).
-- Versión: `0.0.28` (`.version`).
-- Referencia de comparación: `github.com/anomalyco/blood`, rama por defecto, commit `625d71bf7b6ad5b1fa9f9bbfedab346d34f6f8bb`.
-- Contenido: `SKILL.md`, `references/{language,errors,packages,traps}.md`, `examples/`, `pkg.sig`, `std.sig`.
-- Nota: la copia de la toolchain difiere de `skills/blood` del repo en el commit de arriba (texto de `SKILL.md` y `references/`; la toolchain añade `pkg.sig`, `std.sig` y `.version`). Se usa la de la toolchain porque coincide con la versión fijada `0.0.28`.
-
-## vein-ui (propia)
-
-- Origen: creada para Vein en `.agents/skills/vein-ui/SKILL.md`.
-- Contenido: reglas breves para construir la interfaz (identidad, `pkg/tui`, colores, atajos, terminales pequeñas, pruebas).
-- Se apoya en `docs/UI.md` y `docs/ARQUITECTURA.md`.
+- Source: local Blood `0.0.28` toolchain, directory
+  `~/.blood/toolchains/v0.0.28/share/skill/`.
+- Content: `SKILL.md`, `references/`, `examples/`, `pkg.sig`, `std.sig`.
+- The copy from the toolchain matches the pinned version `0.0.28`.
+- Override the source directory with `BLOOD_SKILL_SRC=/path/to/skill`.
 
 ## security-audit
 
-- Origen: `github.com/cloudflare/security-audit-skill`, ruta `skills/security-audit/`.
-- Commit: `ff8913ca900023b4b50b7d0db54fb9c321d7d29f`.
-- Scripts Node (`.cjs`) más `delegate/omp-source.py`. Probado `node advise.cjs --repo .` con Node v26.15.0: funciona.
+- Source: `github.com/cloudflare/security-audit-skill`, path
+  `skills/security-audit/`.
+- Pinned commit: `ff8913ca900023b4b50b7d0db54fb9c321d7d29f`.
+- Node scripts (`.cjs`) plus `delegate/omp-source.py`. Tested with
+  `node advise.cjs --repo .`.
+- The diff review can be done in one session, which fits Freebuff. Full
+  multi-agent mode needs external agent processes.
 
-## Observaciones para Freebuff
+## vein-ui (own, tracked)
 
-- `blood` SKILL.md necesita Clang 16+ para compilar. `blood new` genera su plantilla.
-- `security-audit` es multi-agente. `delegate/run-agents.cjs` solo lanza otros agentes (`opencode`, `claude`, `codex`, `agy`, `copilot` o `--harness command`); Freebuff no tiene ninguno de esos por defecto. Sin subagentes propios, el modo completo (unidad, cross-unit, ciclo de vida) no se puede delegar tal cual; usar modo guía o revisión de diff en la propia sesión, o `--harness command` con aprobación del usuario.
-- `deps/scan-deps.cjs` consulta la red (OSV) solo con `--yes` tras aprobación del usuario.
-- `delegate/omp-source.py` necesita Python y es para OMP (no aplica en Freebuff).
-- `advise.cjs` avisa de que no detecta contenedor/VM; recomienda ejecutar auditorías en un contenedor desechable.
-- `diff-review` no ejecuta código del objetivo; el modo unidad tampoco. Las reglas de sandbox obligan en el modo de 6 fases.
+- Source: created for Vein at `.agents/skills/vein-ui/SKILL.md`.
+- Short rules for the interface: discoverability, `pkg/tui`, colors, shortcuts,
+  small terminals, tests.
+- Relies on `docs/UI.md` and `docs/ARQUITECTURA.md`.

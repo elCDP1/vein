@@ -1,102 +1,108 @@
-# WORKFLOW de Vein
+# Vein workflow
 
-Reglas de trabajo del proyecto. Antes de empezar una tarea, revisar la sección que aplique.
+Project rules. Read the section that applies before starting a task.
 
-## 1. Ideas y aprobación
+## 1. Ideas and approval
 
-Toda función nueva empieza como idea, no como código. Para proponer una idea, escribir:
+Every new feature starts as an idea, not as code. To propose an idea, write:
 
-- **Problema:** qué duele o falta hoy.
-- **Propuesta:** qué se hace, en 1-3 frases.
-- **Alcance:** qué entra y qué queda fuera.
-- **Criterio de aceptación:** cómo se sabe que está terminada (comportamiento observable).
+- **Problem:** what hurts or is missing today.
+- **Proposal:** what is done, in 1-3 sentences.
+- **Scope:** what is included and what is left out.
+- **Acceptance criteria:** how we know it is done (observable behavior).
 
-El usuario aprueba la idea antes de escribir código. No se empieza una rama sin aprobación.
-Las ideas en estudio viven en `docs/IDEAS.md`.
+The user approves the idea before code is written. Document accepted v0.2
+features in `docs/` with their acceptance criteria. Ideas under study live in
+`docs/IDEAS.md`.
 
-## 2. Ramas
+## 2. Branches
 
-- `main`: núcleo común. Nunca lleva código de sistema operativo.
-- `linux`: `main` + capa Linux. Produce un binario sin empaquetar.
-- Windows queda fuera por ahora; es posible en el futuro.
+- `main`: common core. Never contains operating-system code.
+- `linux`: `main` plus the Linux layer. Builds the unpacked binary.
+- Features for the core start from `main`. Linux-specific features start from
+  `linux` and merge back into `linux`, never into `main`.
+- `main` is merged into `linux`. Never the other way.
+- Keep branches short: one idea per branch, close it after merging.
 
-Reglas:
-- Las ramas `feature/*` salen de `main`.
-- Las funciones específicas de Linux salen de `linux` y se fusionan a `linux`, nunca a `main`.
-- `main` se fusiona hacia `linux`. NUNCA al revés.
-- Ramas cortas: una idea por rama, cerrar al fusionar.
+## 3. Work cycle
 
-## 3. Ciclo de trabajo
-
-1. Crear rama: `git switch -c feature/<nombre>` (desde `main`), o desde `linux` si es de plataforma.
-2. Editar el código.
-3. Probar en bucle: `blood test` (revisa el código alcanzado; puede saltar `main()` sin probar).
-4. Antes de pedir fusión:
+1. Create a branch: `git switch -c feature/<name>` from `main`, or from
+   `linux` for platform work.
+2. Edit the code.
+3. Test in a loop: `blood test`.
+4. Before merging:
    - `blood check`
    - `blood lint`
-   - `blood build` solo en ramas con binario (`linux`, o si el cambio afecta al binario).
-5. Pedir revisión del usuario y fusionar.
+   - `blood test --fuzz 300` on `linux`
+   - `blood build` and `python3 tests/pty_e2e.py ./vein` on `linux`
+5. Review the diff and merge.
 
-No dejar archivos temporales ni código muerto. Los tests nuevos van con el cambio.
+Do not leave temporary files or dead code. New tests go with the change.
 
-## 4. Sincronizar ramas
+## 4. Keeping branches in sync
 
-- Actualizar `main` en local y fusionar `main` en `linux`:
+- Merge `main` into `linux`:
   ```
   git switch linux && git merge main
   ```
-- Las ramas `feature/*` se actualizan con `git rebase main` (o `merge main` si ya se compartieron).
-- No fusionar `linux` hacia `main`: si un cambio de plataforma parece del núcleo, moverlo a una rama desde `main` y fusionarlo a `linux`.
-- Antes de fusionar en `linux`, comprobar que el cambio llega limpio y sin arrastrar archivos de la capa Linux a `main`.
+- Update feature branches with `git rebase main` (or merge `main` if they are
+  already shared).
+- Do not merge `linux` into `main`. If a platform change seems to belong to
+  the core, move it to a branch from `main`, merge it there, then merge `main`
+  into `linux`.
+- Check that no Linux-layer files move into `main`.
 
-## 5. Conflictos
+## 5. Conflicts
 
-- Resolver en la rama que se actualiza, no en `main`.
-- En `main` no debe aparecer ningún archivo ni `if` de plataforma; si un conflicto lo pide, separar el código común.
-- Tras resolver: `blood check`, `blood lint` y `blood test` antes de cerrar el merge.
-- No usar `--force` ni reescribir ramas ya compartidas.
+- Resolve conflicts on the branch that is being updated, not on `main`.
+- No platform files or platform `if` statements may appear in `main`.
+- After resolving: `blood check`, `blood lint` and `blood test`.
+- Do not use `--force` and do not rewrite shared branches.
 
-## 6. Verificar cada plataforma
+## 6. Verify each platform
 
 - `main`: `blood check`, `blood lint`, `blood test`.
-- `linux`: además `blood build`, y ejecutar el binario resultante (`--version`, abrir y salir).
-- Si no se pudo probar algo, decirlo en el resumen.
-- Windows no se trabaja por ahora.
+- `linux`: also `blood test --fuzz 300`, `blood build`, and run the binary
+  (`python3 tests/pty_e2e.py ./vein`).
+- If something could not be tested, say so in the summary.
 
-## 7. Reutilizar antes de reimplementar
+## 7. Reuse before reimplementing
 
-- Antes de escribir una función auxiliar, buscar con `blood pkg search <palabra>` y `blood map --sig 'std.*<palabra>*'`, y revisar `pkg/` del repo Blood y `.agents/skills/blood/SKILL.md` (lista "Already Exists").
-- Usar `std` y paquetes oficiales antes de código propio.
-- Verificar firmas con `blood show` o `blood map`; no inventar APIs.
-- Si falta algo en `std` o en un paquete, se puede proponer como idea o usar helper local mínimo.
+- Before writing a helper, search with `blood pkg search` and
+  `blood map --sig 'std.*<word>*'`.
+- Use `std` and official packages first.
+- Verify signatures with `blood show` or `blood map`; do not invent APIs.
 
-## 8. Looks, UI y TUI
+## 8. Looks, UI and TUI
 
-- Antes de escribir UI de terminal, leer `blood guide ui`, `docs/UI.md` y `.agents/skills/vein-ui/SKILL.md`, y revisar los paquetes `pkg/terminal` / `pkg/tui`.
-- No reimplementar entrada de teclado, estilos ni búfer de pantalla si ya existen.
+- Before writing terminal UI, read `blood guide ui`, `docs/UI.md` and
+  `.agents/skills/vein-ui/SKILL.md`.
+- Do not reimplement keyboard input, styles or the screen buffer when
+  `pkg/terminal` or `pkg/tui` already provide them.
 
-## 9. Auditoría de seguridad antes de cada release
+## 9. Security review before release
 
-- Antes de una release, leer `.agents/skills/security-audit/SKILL.md` y `DIFF-REVIEW.md`.
-- Revisar los cambios desde la última release (revisión de diff) y, si el usuario lo pide, auditoría completa.
-- Registrar hallazgos y su corrección. No publicar la release con hallazgos altos sin resolver o aceptar.
-- En Freebuff no hay subagentes ni tool multiplataforma: revisar en la propia sesión o acordar con el usuario el modo.
+- Read `SECURITY.md` and `.agents/skills/security-audit/SKILL.md` (install it
+  locally with `scripts/install-skills.sh`) before a release.
+- Review changes since the last release with the diff review workflow.
+- Record findings and fixes. Do not publish a release with unresolved high
+  findings.
+- In Freebuff there are no subagents: do the diff review in the same session
+  or agree another mode with the user.
 
-## 10. Idioma y commits
+## 10. Language and commits
 
-- Respuestas al usuario, planes y explicaciones: en español.
-- `README.md`, mensajes de commit, comentarios del código y textos del
-  programa (cadenas visibles): en inglés.
-- El resto de documentos puede estar en español.
-- Mensajes de commit: conventional commits en inglés (`feat:`, `fix:`,
-  `docs:`, `test:`, `chore:`, `refactor:`), en imperativo y una línea de
-  resumen; el cuerpo explica el porqué si hace falta.
+- Replies to the user, plans and explanations: Spanish.
+- Everything in the repository: English.
+- Commit messages: conventional commits in English, imperative, one-line
+  summary; the body explains why when needed.
 
-## 11. Bugs de Blood
+## 11. Blood bugs
 
-Si algo parece un bug del compilador, de `std` o de una herramienta de Blood:
+If something looks like a compiler, `std` or tooling bug:
 
-1. Crear una reproducción mínima (archivo `.blood` o comando más pequeño).
-2. Anotar versión (`blood --version`), SO, comando y salida.
-3. Avisar al usuario y no publicar nada (issues, commits en repos externos, releases).
-4. Si bloquea la tarea, seguir con lo demás y avisar.
+1. Create a minimal reproduction (small `.blood` file or command).
+2. Record the version (`blood --version`), OS, command and output.
+3. Tell the user and publish nothing (issues, commits in external repos,
+   releases).
+4. If it blocks the task, continue with the rest and report it.
