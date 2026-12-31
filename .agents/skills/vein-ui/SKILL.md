@@ -1,52 +1,50 @@
 ---
 name: vein-ui
-description: Reglas para construir la interfaz de Vein en terminal. Usar antes de cambiar pantallas, estilos, atajos o temas.
+description: Rules for building the Vein terminal interface. Use before changing screens, styles, shortcuts or themes.
 ---
 
-# Interfaz de Vein
+# Vein interface
 
-Identidad: editor tan sencillo como `micro`, con interfaz bonita que se
-descubre sola, sin memorizar atajos.
+Identity: a simple terminal editor with a clean interface that is discovered on
+screen, without memorizing shortcuts. It must be hard to lose or break a file.
 
-Leer primero: `docs/UI.md` (bocetos y reglas) y `blood guide ui`.
+Read first: `docs/UI.md` (sketches and rules) and `blood guide ui`.
 
-## Construir con
+## Build with
 
-- `pkg/tui` sobre `pkg/terminal` (`tui.Runtime`, `tui.View<Msg>`,
+- `pkg/tui` over `pkg/terminal` (`tui.Runtime`, `tui.View<Msg>`,
   `tui.kit.status_bar`/`key_hints`/`modal`/`toast`, `tui.VList`,
   `tui.filter_commands`).
-- Colores y temas con `tui.Theme` / `ui.tokens.Theme`; nunca valores sueltos.
-- Texto externo con `v.text_untrusted` o `terminal.sanitize`.
-- Verificar firmas con `blood map`/`blood show`; no inventar APIs.
+- Colors and themes with `tui.Theme` / `ui.tokens.Theme`; never loose values.
+- External text with `v.text_untrusted` or `terminal.sanitize`.
+- Verify signatures with `blood map`/`blood show`; do not invent APIs.
 
-## Reglas
+## Rules
 
-1. **Paleta primero:** la paleta (`Ctrl+P`) es la forma principal de usar Vein.
-   Todo comando, ajuste, tema, archivo y el panel de terminal se abren desde
-   ella; el atajo se muestra al lado.
-2. **Contextual:** la barra inferior muestra solo las teclas útiles para el
-   estado actual (editar, confirmar, paleta, diálogo, panel de terminal).
-3. **Discreta:** el texto manda; adornos, bordes y colores de acento con
-   moderación. El rojo solo para errores reales.
-4. **Clara:** un acento para foco/selección/modificado. Contraste cómodo
-   (objetivo 4.5:1). Degradar color según `ColorDepth`.
-5. **`Esc` cierra la capa de arriba**, nunca descarta cambios sin preguntar.
-   Dentro del panel de terminal, `Esc` va a la shell.
-6. **Atajos base:** `Ctrl+S` guardar, `Ctrl+Q` salir, `Ctrl+Z`/`Ctrl+Y`
-   deshacer/rehacer, `Ctrl+F` buscar, `Ctrl+P` paleta, `Ctrl+T` panel de
-   terminal. Nada raro sin pasar antes por la paleta.
-7. **Sintaxis (v0.3):** el nombre del lenguaje siempre visible; una paleta
-   distinguible por lenguaje; acento del lenguaje en la barra; colores en TOML
-   sin recompilar; legible en truecolor y 256 colores. No depender solo del
-   color.
-8. **Terminal (v0.4):** se abre con `Ctrl+T` o la paleta; enfocado, las teclas
-   van a la shell salvo `Ctrl+T`; usa `$SHELL`; el panel va debajo si hay menos
-   de 80 columnas.
-9. **Terminales pequeñas:** mínimo 40×10. Bajo 60 columnas, ocultar números de
-   línea y acortar estado; nada de romper líneas de ayuda.
-10. **Tamaño variable:** redimensionar recompone sin reiniciar; conservar
-    cursor y desplazamiento; el panel recibe el nuevo tamaño.
-11. **Dibujo repetible:** `draw` se puede llamar varias veces por frame; no
-    guardar estado dentro de `draw`.
-12. **Todo con prueba:** pantallas con `tui.TestApp` y `blood test`; luego
-    `blood check` y `blood lint`.
+1. **Discoverability:** every important action is visible in the footer, a
+   prompt, a dialog or the command palette, with its shortcut beside it.
+2. **Contextual:** the footer shows only keys useful for the current state
+   (edit, confirm, find, save as, palette, dialog, terminal panel).
+3. **Discreet:** text leads; borders, decorations and accent colors are used
+   with restraint. Red only for real errors.
+4. **Clear:** one accent color for focus, selection and modified state. Comfort
+   contrast (target 4.5:1). Degrade color with `ColorDepth`.
+5. **`Esc` closes the top layer** and never discards changes without asking.
+   Inside the terminal panel, `Esc` goes to the shell.
+6. **Base shortcuts:** `Ctrl+S` save, `Alt+S` save as, `Ctrl+Q` quit,
+   `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+F` find, `Ctrl+P` palette (v0.2),
+   `Ctrl+T` terminal panel (v0.4). Nothing unusual without a visible action.
+7. **Syntax (v0.3):** language name always visible; a distinct palette per
+   language; language accent in the status bar; colors in TOML without
+   recompiling; legible in truecolor and 256 colors. Do not rely on color alone.
+8. **Terminal (v0.4):** opens with `Ctrl+T` or the palette; while focused, keys
+   go to the shell except `Ctrl+T`; uses `$SHELL`; panel goes below at less
+   than 80 columns.
+9. **Small terminals:** minimum 40x10. Below 60 columns hide line numbers and
+   shorten status/hints; never break hint labels.
+10. **Variable size:** resizing recomposes without restart and keeps cursor and
+    scroll; the terminal panel receives the new size.
+11. **Repeatable drawing:** `draw` can be called several times per frame; do
+    not store state inside `draw`.
+12. **Tests for everything:** screens with `tui.TestApp`, plus `blood test`,
+    then `blood check` and `blood lint`.

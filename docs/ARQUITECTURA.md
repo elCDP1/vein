@@ -1,163 +1,87 @@
-# Arquitectura de Vein
+# Vein architecture
 
-Qué va en cada rama y qué ofrecen los paquetes de Blood 0.0.28 que ya se
-pueden reutilizar. Verificado en esta máquina con `blood 0.0.28`
-(Linux x86-64) usando un paquete de prueba en `/tmp` (`blood pkg add` +
-`blood map --sig`) y el repo de Blood en `/tmp/cloning/blood-repo`.
+What lives in each branch and which Blood 0.0.28 packages are reused.
 
-## Reparto de ramas
+## Branch split
 
-### `main` (núcleo común, sin código de sistema operativo)
+### `main` (common core, no operating-system code)
 
-- Bucle del editor y modelo del documento: búfer, líneas, cursor, selección,
-  deshacer/rehacer.
-- Comandos y paleta (lógica), búsqueda, ajustes y temas (datos y reglas).
-- Resaltado de sintaxis: lexers, paletas por lenguaje y lectura del TOML de
-  colores (sin rutas de SO).
-- Panel de terminal: interfaz, foco, teclado, pintura de la pantalla VT y
-  lógica de abrir/cerrar (sin spawn del SO).
-- Pantallas y componentes de UI con `pkg/tui` (teclado, ratón, pintura,
-  barra de estado, diálogos).
-- Lectura/escritura de archivos con `std.sys.Fs` (sin rutas de SO ni FFI
-  directa).
-- Formato de configuración (TOML/JSON) y archivos recientes (datos).
-- Tests de lógica y de pantalla con `tui.TestApp`.
+- Editor loop and document model: buffer, lines, cursor, editing,
+  undo/redo, find.
+- Commands and palette logic (v0.2), settings and themes (data and rules).
+- Syntax highlighting: lexers, per-language palettes and TOML color loading
+  (no OS paths).
+- Terminal panel: interface, focus, keyboard, VT screen painting and open/close
+  logic (no OS spawn).
+- Screens and UI components with `pkg/tui` (keyboard, mouse, painting, status
+  bar, dialogs).
+- Reading and writing files with `std.sys.Fs` where no OS path or direct FFI
+  is needed.
+- Configuration formats (TOML/JSON) and recent files (data).
+- Logic tests and screen tests with `tui.TestApp`.
 
-### `linux` (capa Linux)
+Current files: `core.blood`, `app.blood`, `ui.blood` and their `*_tests.blood`.
 
-- Capa de terminal/entrada específica del SO si `pkg/terminal` no cubre algo.
-- Tema que lee la paleta de Hyprland (archivos del escritorio) y la convierte
-  en tema de Vein.
-- Panel de terminal: arranque de la shell con `pkg/pty` (`pty.c`), señales,
-  tamaño real de la ventana y lectura/escritura del PTY.
-- Señales de proceso, terminal y redimensionado específicas.
-- Binario sin empaquetar y su verificación de ejecución.
+### `linux` (Linux layer)
 
-Regla: en `main` no hay `if` ni archivos de plataforma. Si algo de `linux`
-sirve para el núcleo, se propone como idea y va por una rama desde `main`.
+- Terminal/input layer specific to the OS where `pkg/terminal` does not cover
+  something.
+- Theme that reads Hyprland desktop colors (future).
+- Terminal panel: starting the shell with `pkg/pty`, signals, real window size
+  and PTY reads/writes (future).
+- Process, terminal and resize signals.
+- Unpacked binary and its execution tests.
 
-## Paquetes de Blood 0.0.28 revisados
+Current files: `main.blood` (entry point, terminal loop), `save.blood` (safe
+file loading and saving), `save_tests.blood`, `tests/pty_e2e.py`,
+`package.blood` with the `vein.main` entry.
 
-### `pkg/tui` (verificado con `blood map`)
+Rule: `main` has no platform `if` or platform files. If something from
+`linux` serves the core, it goes through a branch from `main`.
 
-- UI de terminal retenida por celdas, sin C propio, sobre `pkg/terminal`,
-  `ui.tokens`, `ui.doc` y `pkg/fuzzy`.
-- Piezas útiles:
-  - `tui.Runtime` + `tui.run` para el bucle, tamaño real y redimensionado.
-  - `tui.View<Msg>`: `v.col`, `v.row`, `v.box`, `v.scroll`, `v.overlay`,
-    `v.text`, `v.text_untrusted`, `v.button`, `v.input_box`, `v.rich`.
-  - `tui.VList` para listas virtualizadas (líneas del archivo, paleta).
-  - `tui.Theme` (colores semánticos: base, texto, acento, borde, estados) y
-    `tui.to_term_style`.
-  - `tui.filter_commands` y `tui.fuzzy_score` para la paleta.
-  - `tui.chord`, `tui.matches_chord` para atajos.
-  - `tui.kit`: `status_bar`, `key_hints`, `modal`, `confirm_dialog`, `toast`,
-    `tabs`, `panel`, `card`, `spinner_glyph`, tabla.
-  - `tui.TestApp` para probar pantallas sin terminal real.
-  - `ui.tokens.wrap_break` / `str_width` para texto y anchos.
-  - `tui.canvas` / `paint_canvas` para pintar sobre una rejilla de celdas.
+## Blood 0.0.28 packages reviewed
 
-### `pkg/terminal` (verificado con `blood map`)
+- `pkg/tui`: retained terminal UI over `pkg/terminal`, `ui.tokens`, `ui.doc`
+  and `pkg/fuzzy`. Useful pieces: `tui.Runtime`, `tui.View<Msg>`,
+  `tui.VList`, `tui.Theme`, `tui.filter_commands`, `tui.fuzzy_score`,
+  `tui.chord`/`matches_chord`, `tui.kit` (`status_bar`, `key_hints`, `modal`,
+  `confirm_dialog`, `toast`, `tabs`, `panel`, `card`), `tui.TestApp`,
+  `ui.tokens.wrap_break` and `str_width`.
+- `pkg/terminal`: cells, grid, diff encoding, keyboard/mouse/paste input and
+  synchronous host. Includes a Windows console backend; only the common API
+  is used.
+- `pkg/fuzzy`: scored fuzzy matching without capabilities or FFI.
+  `fuzzy.Matcher.new`, `score_only`, `match_indices`, `rank_lines`,
+  `parse_terms`.
+- `pkg/diff`: pure Blood diff (`diff.diff_lines`, `diff.compare`,
+  `diff.format_unified`, `diff.apply_unified`). Useful for unsaved-change
+  views.
+- `pkg/syntax`: line lexer without C. Supports C, Rust, Python, JavaScript
+  (shared with TypeScript), Blood, YAML/TOML (shared config lexer), JSON and
+  shell. Missing dedicated lexers: C++, Java, Rattle (`.rt`) and Markdown.
+  Needed in v0.3.
+- `pkg/pty`: pseudo-terminal; Linux uses `pty.c` (`allow_ffi`). Useful for
+  the v0.4 terminal panel on `linux`.
+- `pkg/vt`: pure Blood VT500/xterm emulator. Useful for painting the terminal
+  panel in `main`.
 
-- Celdas, rejilla, codificación por diferencias, entrada de teclado/ratón/pegado
-  y host síncrono.
-- `terminal.Screen`, `terminal.Grid`, `terminal.Host`, `terminal.WakeChannel`,
-  `terminal.has_term_hazard`/`sanitize`.
-- Incluye backend de consola Windows y limpieza de salida; Windows queda fuera
-  por ahora, solo se usa el API común.
+## Current data flow
 
-### `pkg/syntax` (verificado con `blood map` y el código)
+1. `main.blood` reads arguments, loads text with `load_text`, opens the
+   terminal host and creates `App` with the terminal size.
+2. `App.handle_event` maps terminal events to `Effect` values (`None`,
+   `Redraw`, `Save`, `Quit`).
+3. `Effect.Save` calls `save_text` and reports the result to `App.finish_save`.
+4. `draw` renders the whole screen from `App` with `pkg/tui`; it has no side
+   effects.
 
-- Lexer por líneas, sin C y sin asignaciones, en `namespace syntax`.
-- `syntax.start(nombre)`, `syntax.lex_line`, `syntax.next`, `syntax.Span`,
-  `syntax.Tone`, `syntax.Lang`.
-- **Cobertura real frente a los lenguajes pedidos** (revisada en
-  `lang_from_name` y el README):
+## Not verified yet
 
-| Lenguaje pedido | Estado en `pkg/syntax` 0.0.28 | Nota |
-|---|---|---|
-| C | Sí | `Lang.C`; incluye `.h`, `.m` |
-| C++ | Parcial | `.cpp`, `.cc`, `.cxx`, `.hpp` van al lexer de **C**; no hay lexer propio de C++ |
-| Java | No | No hay `Lang` ni extensión `.java` |
-| Rust | Sí | `Lang.Rust` (`.rs`) |
-| Python | Sí | `Lang.Python` (`.py`, `.py3`) |
-| JavaScript | Sí | `Lang.WebScript`; comparte con TypeScript (`.js`, `.mjs`, `.jsx`, `.ts`, `.tsx`) |
-| Blood | Sí | `Lang.Blood` (`.blood`) |
-| Rattle (`.rt`) | No | No hay `Lang` ni extensión `.rt` |
-| YAML | Sí | `Lang.Config` (`.yml`, `.yaml`) |
-| TOML | Sí | `Lang.Config` (`.toml`); comparte lexer con YAML |
-| JSON | Sí | `Lang.Json` (`.json`, `.jsonc`, `.json5`) |
-| Markdown | No | No hay lexer de Markdown |
-| shell | Sí | `Lang.Shell` (`.sh`, `.bash`, `.zsh`, `.fish`, `shell`) |
-
-- **Conclusión de cobertura:** se reutilizan 9 de 13 (C, Rust, Python,
-  JavaScript, Blood, YAML, TOML, JSON y shell). Hay que escribir o ampliar:
-  **C++** (lexer propio), **Java**, **Rattle (`.rt`)** y **Markdown**.
-- El resaltado con paleta por lenguaje, acento en la barra y colores TOML es
-  cosa de Vein, no del paquete. Se usa `syntax` para los tonos y se mapean a
-  colores configurables.
-- No es necesario en v0.1; entra en v0.3.
-
-### `pkg/pty` (verificado con `blood map` y `package.blood`)
-
-- `namespace pty`: pseudo-terminal multiplataforma. En Linux/macOS usa `pty.c`
-  (1 fuente C, `allow_ffi`); en Windows usa ConPTY en Blood puro (fuera de
-  alcance por ahora).
-- Piezas útiles: `pty.Pty.spawn(program, args, options)`,
-  `read_some`/`write_all`, `resize(WinSize)`, `signal`, `try_wait`/`close`,
-  `wait_handle` (`as_raw_fd`), `SpawnOptions` con `cwd` y `env` (heredar).
-- **Dependencia del SO:** el arranque con `pty.c`, señales y manejo del fd
-  van en la rama `linux`; `main` solo usa una interfaz común del panel.
-
-### `pkg/vt` (verificado con `blood map` y el README)
-
-- Emulador VT500/xterm en Blood puro (`caps: []`, sin FFI).
-- Piezas útiles: `vt.Terminal.new(rows, cols)`, `feed(data)`, `rows`/`cols`,
-  `resize`, `cursor`, `cell(row, col)`, `style_at`, `row_text`,
-  `dirty_words`/`clear_dirty`, `title`, `cwd`, `is_alt_screen`, scrollback.
-- Encaja con `pkg/pty`: se lee la salida del PTY, se pasa a `vt.Terminal` y se
-  pinta en el panel con `pkg/tui`. Sin dependencia de Linux; va en `main`.
-- Trae mucho más de lo que pide el panel (imágenes Kitty, sixel, protocolos);
-  se usará lo básico.
-
-### `pkg/diff` (verificado con `blood map` y README)
-
-- Diff en Blood puro (`caps: []`): `diff.diff_lines`, `diff.compare`,
-  `diff.format_unified`, `diff.apply_unified`, `diff.Differ`, `diff.edit_matches`.
-- El paquete declara FFI/ABI C para exportar funciones, pero la comparación
-  básica es Blood puro. Sirve para "cambios sin guardar respecto al disco" y
-  para la línea de tiempo de deshacer.
-- Se puede usar en `main` si se acepta el `allow_ffi`/callbacks que pide el
-  paquete; revisar si se puede tomar solo la parte pura.
-
-### `pkg/fuzzy` (verificado con `blood map` y README)
-
-- Coincidencia difusa puntuada, sin capacidades ni FFI.
-- `fuzzy.Matcher.new`, `score_only`, `match_indices`, `rank_lines`, `parse_terms`.
-- Sirve para la paleta de comandos, abrir archivo rápido y filtros.
-
-## Qué no se ha podido verificar
-
-- **Ejecución real de `pkg/tui`/`pkg/terminal` en un terminal:** no se probó
-  aquí; solo se verificaron firmas con `blood map` y se leyó el README.
-  Comprobar en la rama `linux` al crear el primer binario.
-- **Compilación con Clang 16+:** no se ejecutó `blood build` en este trabajo
-  (no hay código del editor todavía). No se comprobó la versión de Clang.
-- **`pkg/syntax` con los archivos reales y sus paletas:** no se probó
-  `lex_line` con muestras de cada lenguaje; revisar al implementar v0.3.
-  Los lexers de C++, Java, Rattle y Markdown no existen y no se probaron.
-- **`pkg/pty`:** no se arrancó una shell real ni se probó `resize`/señales.
-  `pty.c` necesita compilarse con Clang en Linux; no se compiló.
-- **`pkg/vt`:** no se alimentó con salida real de una shell ni se comprobó el
-  pintado de celdas en `pkg/tui`. Las pruebas de integración PTY+VT+panel están
-  pendientes.
-- **`pkg/diff` sin FFI:** no se probó si la parte pura se puede usar sin
-  aprobar FFI/callbacks.
-- **Comportamiento de `pkg/terminal` en terminales reales** (Kitty, tmux,
-  TERM sin true color, 40 columnas): pendiente de probar.
-- **Datos de Hyprland:** no se verificó el formato de la paleta activa ni cómo
-  leerla desde Blood; se hará en la rama `linux` antes de cerrar la idea.
-- **Windows:** fuera de alcance por ahora.
-- **`micro` y plugins:** revisado con documentación pública en la web
-  (README, opciones, canal de plugins, discusión de recientes), no instalando
-  `micro`; puede haber plugins menores no listados.
+- Real human interactive terminals (Kitty, tmux, limited `TERM` values) beyond
+  the pseudoterminal test.
+- `pkg/syntax` with real samples of every language; C++, Java, Rattle and
+  Markdown lexers do not exist yet.
+- `pkg/pty` shell spawn and resize; `pkg/vt` painting with real shell output.
+- `pkg/diff` without FFI/callbacks.
+- Hyprland palette data format.
+- Windows: out of scope for now.

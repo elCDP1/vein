@@ -1,2 +1,1 @@
-.agents/** linguist-vendored
-*.sig linguist-generated
+.agents/skills/vein-ui/** linguist-documentation
