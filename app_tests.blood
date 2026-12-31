@@ -374,3 +374,26 @@ test "external change dialog reloads, keeps mine or cancels" {
     assert !b.disk_exists
     assert !b.editor.is_dirty()
 }
+
+test "save review confirms with y or enter and cancels with n or escape" {
+    let a: App = App.new("f.txt", "old", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "old")
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    App.show_save_review(mut a)
+    assert a.mode is Mode.SaveReview
+    assert press(mut a, 'z', 0u8) == Effect.None
+    assert a.mode is Mode.SaveReview
+    assert press(mut a, 'y', 0u8) == Effect.SaveNow
+    assert a.mode is Mode.Edit
+    App.show_save_review(mut a)
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.SaveNow
+    App.show_save_review(mut a)
+    assert press(mut a, 'n', 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.message == "Save cancelled"
+    App.show_save_review(mut a)
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.message == "Save cancelled"
+    assert a.editor.text() == "xold"
+}

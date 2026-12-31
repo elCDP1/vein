@@ -154,3 +154,22 @@ test "external change dialog shows diff and actions" {
     assert app.contains("K Keep mine")
     assert app.contains("Esc Cancel")
 }
+
+test "save review dialog shows diff, counts and keys" {
+    let a: App = App.new("f.txt", "old line", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "old line")
+    let ev: terminal.Event = terminal.Event.Key { code: terminal.KEY_END, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, ev, [])
+    let ty: terminal.Event = terminal.Event.Key { code: '!', mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, ty, [])
+    App.show_save_review(mut a)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Review changes")
+    assert app.contains("- old line")
+    assert app.contains("+ old line!")
+    assert app.contains("1 removed, 1 added")
+    assert app.contains("Y Save")
+    assert app.contains("N Cancel")
+    assert app.contains("Esc Cancel")
+}
