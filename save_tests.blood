@@ -119,3 +119,29 @@ test "load_text rejects binary and invalid UTF-8 files" {
         }
     }
 }
+
+test "journal writes private files, reads back and clears" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        let path: str = "dir/file ñ.txt"
+        match write_journal_in(dir, path, "hello\nworld") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        let dst: std.sys.Stat = std.sys.Fs.lstat(dir)?
+        assert (dst.mode & 511u16) == 448u16
+        let jf: str = journal_file_in(dir, path)
+        let fst: std.sys.Stat = std.sys.Fs.lstat(jf)?
+        assert (fst.mode & 511u16) == 384u16
+        let got: Option<str> = read_journal_in(dir, path)
+        assert got.is_some()
+        let .Some(value) = got else { assert false }
+        assert value == "hello\nworld"
+        assert read_journal_in(dir, "other.txt").is_none()
+        clear_journal_in(dir, path)
+        assert read_journal_in(dir, path).is_none()
+        assert !std.sys.Fs.exists(jf)?
+    }
+}

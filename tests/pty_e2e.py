@@ -1,4 +1,4 @@
-import os, pty, select, fcntl, termios, struct, time, sys, signal, re, shutil, tempfile, unicodedata, codecs, subprocess
+import os, pty, select, fcntl, termios, struct, time, sys, signal, re, shutil, tempfile, unicodedata, codecs, subprocess, glob
 
 BIN = sys.argv[1]
 TMP = tempfile.mkdtemp(prefix='vein-e2e-')
@@ -168,7 +168,7 @@ class Screen:
         return sub in self.text()
 
 class Session:
-    def __init__(self, args, cols=80, rows=24, cwd=None):
+    def __init__(self, args, cols=80, rows=24, cwd=None, env=None):
         self.out = bytearray()
         self.screen = Screen(cols, rows)
         self.pid, self.fd = pty.fork()
@@ -177,6 +177,11 @@ class Session:
             os.environ['TERM'] = 'xterm-256color'
             os.environ['COLORTERM'] = 'truecolor'
             os.environ['LANG'] = 'C.UTF-8'
+            if env:
+                for k, v in env.items():
+                    os.environ[k] = v
+            else:
+                os.environ['VEIN_STATE_DIR'] = os.path.join(TMP, 'state-' + str(os.getpid()))
             if cwd:
                 os.chdir(cwd)
             os.execv(BIN, [BIN] + args)
@@ -649,6 +654,68 @@ check('palette: Escape closes palette', not sc.contains('Commands') and 'Ctrl+S'
 sc = s.send(b'\x11', 0.3)
 code = s.finish()
 check('palette: exits 0 and restores terminal', code == 0 and restored(s.raw()), code)
+
+# 23. Crash recovery journal
+state = os.path.join(TMP, 'state')
+p = os.path.join(TMP, 'recover.txt')
+open(p, 'wb').write(b'base\n')
+env = {'VEIN_STATE_DIR': state}
+s = Session([p], env=env)
+s.drain(0.7)
+s.send('X', 0.4)
+jfiles = []
+for _ in range(30):
+    jfiles = glob.glob(os.path.join(state, 'journal-*.txt')) if os.path.isdir(state) else []
+    if jfiles:
+        break
+    time.sleep(0.05)
+check('crash: journal written after edit', len(jfiles) == 1, jfiles)
+check('crash: journal directory is private', os.path.isdir(state) and (os.stat(state).st_mode & 0o777) == 0o700, oct(os.stat(state).st_mode & 0o777) if os.path.isdir(state) else 'missing')
+check('crash: journal file is private', bool(jfiles) and (os.stat(jfiles[0]).st_mode & 0o777) == 0o600, oct(os.stat(jfiles[0]).st_mode & 0o777) if jfiles else 'missing')
+os.kill(s.pid, signal.SIGKILL)
+try:
+    os.waitpid(s.pid, 0)
+except ChildProcessError:
+    pass
+try:
+    os.close(s.fd)
+except OSError:
+    pass
+s2 = Session([p], env=env)
+sc = s2.drain(0.8)
+check('crash: recovery dialog offered', 'Unsaved changes found' in sc.text() and 'R Restore' in sc.text(), repr(sc.text()[-400:]))
+sc = s2.send('R', 0.5)
+check('crash: R restores journaled text', 'Xbase' in sc.text() and 'modified' in sc.row(0), (repr(sc.row(0)), repr(sc.row(1)), repr(sc.text()[-200:])))
+sc = s2.send(b'\x13', 0.5)
+s2.drain(0.2)
+check('crash: save after restore clears journal', open(p, 'rb').read() == b'Xbase\n' and not glob.glob(os.path.join(state, 'journal-*.txt')), (open(p, 'rb').read(), glob.glob(os.path.join(state, 'journal-*.txt'))))
+sc = s2.send(b'\x11', 0.3)
+code = s2.finish()
+check('crash: exits 0 after restore', code == 0 and restored(s2.raw()), code)
+s3 = Session([p], env=env)
+s3.drain(0.7)
+s3.send('Y', 0.4)
+for _ in range(30):
+    if glob.glob(os.path.join(state, 'journal-*.txt')):
+        break
+    time.sleep(0.05)
+os.kill(s3.pid, signal.SIGKILL)
+try:
+    os.waitpid(s3.pid, 0)
+except ChildProcessError:
+    pass
+try:
+    os.close(s3.fd)
+except OSError:
+    pass
+s4 = Session([p], env=env)
+sc = s4.drain(0.8)
+check('crash: second recovery dialog offered', 'Unsaved changes found' in sc.text(), repr(sc.text()[-300:]))
+sc = s4.send('D', 0.5)
+check('crash: D discards recovery and clears journal', 'Ybase' not in sc.text() and 'Recovery discarded' in sc.row(23) and not glob.glob(os.path.join(state, 'journal-*.txt')), (repr(sc.row(23)), glob.glob(os.path.join(state, 'journal-*.txt'))))
+sc = s4.send(b'\x11', 0.3)
+code = s4.finish()
+check('crash: exits 0 after discard', code == 0 and restored(s4.raw()), code)
 
 # Summary
 failed = [r for r in results if not r[1]]

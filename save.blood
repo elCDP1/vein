@@ -63,3 +63,94 @@ pub fn load_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
     }
     Result.Ok { value: content }
 }
+
+pub fn journal_file_in(dir: str, path: str) -> str {
+    std.path.join(dir, journal_file_name(path))
+}
+
+priv fn journal_state_dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("VEIN_STATE_DIR") {
+        Option.Some { value: dir } => dir.clone(),
+        Option.None => match std.sys.Env.var("XDG_STATE_HOME") {
+            Option.Some { value: base } => std.path.join(base, "vein"),
+            Option.None => match std.sys.Env.var("HOME") {
+                Option.Some { value: home } => std.path.join(home, ".local/state/vein"),
+                Option.None => "/tmp/vein-state",
+            },
+        },
+    }
+}
+
+/// Writes a journal entry atomically with mode 0600 inside a 0700 directory.
+pub fn write_journal_in(dir: str, path: str, text: str) -> Result<(), str> needs { std.sys.Fs, std.os.Libc } {
+    try {
+        std.os.mkdir_all(dir)?
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "cannot create journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    let dir_fd: std.os.Fd = try {
+        std.os.open(dir, std.os.O_RDONLY, 0u32)?
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "cannot open journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    defer std.sys.Fs.close_quiet(move dir_fd)
+    try {
+        std.os.fchmod(dir_fd.borrow().raw_fd(), 448u32)?
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "cannot protect journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    let data: str = journal_encode(path, text)
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len)
+    bytes.push_str(data)
+    let target: str = journal_file_in(dir, path)
+    try {
+        std.os.replace_file_bytes_with_mode(target, bytes.view_of(), std.os.Durability.Synced, 384u32)?
+        Result.Ok { value: () }
+    } catch {
+        std.os.Errno { code } => Result.Err { error: "cannot write journal: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+}
+
+pub fn read_journal_in(dir: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let target: str = journal_file_in(dir, path)
+    let exists: bool = try {
+        std.sys.Fs.exists(target)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !exists {
+        return Option<str>.None
+    }
+    let raw: str = try {
+        std.sys.Fs.read_text(target)?
+    } catch {
+        std.sys.IoError { .. } => return Option<str>.None,
+        std.Malformed { .. } => return Option<str>.None,
+    }
+    match journal_decode(raw) {
+        Result.Ok { value: entry } => {
+            if entry.path == path {
+                Option<str>.Some { value: entry.text }
+            } else {
+                Option<str>.None
+            }
+        },
+        Result.Err { .. } => Option<str>.None,
+    }
+}
+
+pub fn clear_journal_in(dir: str, path: str) needs { std.os.Libc } {
+    std.os.unlink_quiet(journal_file_in(dir, path))
+}
+
+pub fn write_journal(path: str, text: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    write_journal_in(journal_state_dir(), path, text)
+}
+
+pub fn read_journal(path: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    read_journal_in(journal_state_dir(), path)
+}
+
+pub fn clear_journal(path: str) needs { std.sys.Env, std.os.Libc } {
+    clear_journal_in(journal_state_dir(), path)
+}

@@ -38,6 +38,12 @@ fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, st
     let cols: u64 = if ws.ws_col > 0u16 { ws.ws_col.to_u64() } else { 80u64 }
     let rows: u64 = if ws.ws_row > 0u16 { ws.ws_row.to_u64() } else { 24u64 }
     let app: App = App.new(path, content, cols, rows)
+    let recovered: Option<str> = read_journal(path)
+    if recovered is Option.Some { value: saved_text } {
+        if saved_text != app.editor.text() {
+            App.offer_recovery(mut app, saved_text)
+        }
+    }
     let rt: tui.Runtime<Msg> = tui.Runtime.new<Msg>(
         if cols > 65535u64 { 65535u16 } else { cols.to_u16() },
         if rows > 65535u64 { 65535u16 } else { rows.to_u16() },
@@ -78,6 +84,7 @@ fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, st
             match eff {
                 Effect.None => (),
                 Effect.Redraw => { dirty = true },
+                Effect.ClearJournal => { clear_journal(app.path); dirty = true },
                 Effect.Quit => {
                     quit_ok = true
                     break false
@@ -85,7 +92,10 @@ fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, st
                 Effect.Save => {
                     let saved: Result<(), str> = save_text(app.path, app.editor.text())
                     match saved {
-                        Result.Ok { .. } => App.finish_save(mut app, true, ""),
+                        Result.Ok { .. } => {
+                            App.finish_save(mut app, true, "")
+                            clear_journal(app.path)
+                        },
                         Result.Err { error } => App.finish_save(mut app, false, error),
                     }
                     if App.should_quit(app) {
@@ -99,6 +109,16 @@ fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, st
         if !keep_going || App.should_quit(app) {
             break
         }
+        if events.len() > 0u64 && !(app.mode is Mode.Recover) {
+            if app.editor.is_dirty() {
+                let _ = write_journal(app.path, app.editor.text())
+            } else {
+                clear_journal(app.path)
+            }
+        }
+    }
+    if quit_ok || App.should_quit(app) {
+        clear_journal(app.path)
     }
     let close_code: i32 = terminal.Host.close(move host)
     if close_code != 0 {
