@@ -1,38 +1,97 @@
 # Vein
 
-Editor de terminal tan sencillo como `micro`, con una interfaz bonita que se
-descubre sola, sin memorizar atajos. Escrito en Blood.
+A terminal text editor as simple as `micro`, written in Blood. The interface is
+meant to be discoverable without memorizing shortcuts.
 
-## Estado
+## Status
 
-En preparación. Aún no hay código del editor.
+Early development. The v0.1 editor is not implemented yet: there is no
+`package.blood` and no source code in this repository. The sections below
+describe the planned v0.1 behavior and the commands that apply once the code
+exists.
 
-## Identidad
+## What it is
 
-- Sencillo como `micro`: abrir, escribir, guardar, deshacer, salir.
-- Interfaz bonita y clara: barra de ayuda que cambia según lo que haces,
-  paleta de comandos y panel de temas.
-- Se descubre sola: las acciones importantes están a la vista; no hace falta
-  memorizar atajos.
-- Rápido: abrir y editar sin espera.
-- Pocas dependencias: Blood y sus paquetes estándar.
+- Simple core: open, edit, save, undo, quit.
+- Discoverable interface: a command palette and a contextual bottom bar show
+  what can be done at any time.
+- Few dependencies: Blood and its standard packages only.
+- Linux is the main platform. Windows is a possible future target; no work is
+  planned for it now.
 
-## Requisitos
+## Requirements
 
-- Blood `0.0.28`
-- Clang 16+ (ver `.agents/skills/blood/SKILL.md`)
+- Blood `0.0.28` (`#de7e0ab5`)
+- Clang 16+ (needed by Blood to build native code)
 
-## Plataformas
+## Build
 
-- Linux: soporte principal (binario sin empaquetar).
-- Windows: posible en el futuro; no se trabaja por ahora.
+Not available yet. Once the v0.1 code lands:
 
-## Documentación
+```sh
+blood build
+```
 
-- `AGENTS.md`: contexto corto para agentes.
-- `WORKFLOW.md`: idea, ramas, ciclo de trabajo, releases.
-- `ROADMAP.md`: versiones y alcance.
-- `docs/IDEAS.md`: ideas evaluadas y qué ya ofrece `micro`.
-- `docs/UI.md`: bocetos y reglas de interfaz.
-- `docs/ARQUITECTURA.md`: qué va en `main` y qué en `linux`.
-- `.agents/SKILLS.md`: skills instaladas y propias.
+The output binary is `vein`. It is ignored by Git.
+
+## Usage
+
+Not available yet. Planned v0.1 command:
+
+```sh
+./vein file.txt
+```
+
+## Key bindings
+
+Planned base bindings (v0.1):
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+S` | Save |
+| `Ctrl+Q` | Quit (asks before discarding changes) |
+| `Ctrl+Z` | Undo |
+| `Ctrl+Y` | Redo |
+| Arrow keys, `Home`, `End`, `Page Up`, `Page Down` | Move the cursor |
+| `Esc` | Close the top layer (dialog, palette) |
+
+Planned later: `Ctrl+F` find (v0.2), `Ctrl+P` command palette (v0.2), `Ctrl+T`
+terminal panel (v0.4).
+
+## Tests
+
+Not available yet. Check commands for the Blood package:
+
+```sh
+blood test
+blood check
+blood lint
+```
+
+## Branches
+
+- `main`: common core. No operating-system code.
+- `linux`: `main` plus the Linux layer. Builds the unpacked binary.
+- `feature/*`: one feature per branch, created from `main`.
+
+`main` is merged into `linux`, never the other way.
+
+## Roadmap
+
+- v0.1: minimal usable editor with the base interface.
+- v0.2: command palette with fuzzy search (main feature).
+- v0.3: syntax highlighting with per-language palettes, configurable in TOML.
+- v0.4: terminal panel (`Ctrl+T`) and Hyprland desktop colors.
+- v0.5+: later ideas.
+
+See `ROADMAP.md` for details and `docs/IDEAS.md` for evaluated ideas.
+
+## Documentation
+
+- `AGENTS.md`: short context for agents.
+- `WORKFLOW.md`: ideas, branches, work cycle, release and security steps.
+- `ROADMAP.md`: versions and scope.
+- `docs/IDEAS.md`: evaluated ideas and what `micro` already offers.
+- `docs/UI.md`: interface sketches and rules.
+- `docs/ARQUITECTURA.md`: what goes in `main` and what goes in `linux`.
+- `.agents/SKILLS.md`: installed skills and origins.

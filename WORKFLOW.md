@@ -82,7 +82,17 @@ No dejar archivos temporales ni código muerto. Los tests nuevos van con el camb
 - Registrar hallazgos y su corrección. No publicar la release con hallazgos altos sin resolver o aceptar.
 - En Freebuff no hay subagentes ni tool multiplataforma: revisar en la propia sesión o acordar con el usuario el modo.
 
-## 10. Bugs de Blood
+## 10. Idioma y commits
+
+- Respuestas al usuario, planes y explicaciones: en español.
+- `README.md`, mensajes de commit, comentarios del código y textos del
+  programa (cadenas visibles): en inglés.
+- El resto de documentos puede estar en español.
+- Mensajes de commit: conventional commits en inglés (`feat:`, `fix:`,
+  `docs:`, `test:`, `chore:`, `refactor:`), en imperativo y una línea de
+  resumen; el cuerpo explica el porqué si hace falta.
+
+## 11. Bugs de Blood
 
 Si algo parece un bug del compilador, de `std` o de una herramienta de Blood:
 

@@ -36,6 +36,16 @@ Filosofía:
 Las ramas `feature/*` salen de `main`; las específicas de Linux salen de
 `linux`, y se fusionan a la misma rama.
 
+## Idioma
+
+- Respuestas al usuario, planes y explicaciones: en español.
+- `README.md`, mensajes de commit, comentarios del código y textos del
+  programa: en inglés.
+- El resto de documentos (`docs/*.md`, `WORKFLOW.md`, `ROADMAP.md`,
+  `AGENTS.md`, `.agents/SKILLS.md`) pueden estar en español.
+- Commits: conventional commits en inglés (`feat:`, `fix:`, `docs:`, `test:`,
+  `chore:`, `refactor:`).
+
 ## Ahorro de tokens
 
 - Antes de leer un archivo entero, usar `blood map` y `blood show`.
