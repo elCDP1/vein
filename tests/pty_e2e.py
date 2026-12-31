@@ -323,7 +323,7 @@ check('newfile: opens empty buffer', p in sc.row(0) and sc.row(0).endswith('1:1'
 sc = s.send('new file', 0.3)
 sc = s.send(b'\r', 0.3)
 sc = s.send('second', 0.3)
-check('newfile: Enter splits lines, cursor 2:7', sc.row(0).endswith('2:6') and 'second' in sc.row(2) and 'new file' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1)), repr(sc.row(2))))
+check('newfile: Enter splits lines, cursor 2:7', sc.row(0).endswith('2:7') and 'second' in sc.row(2) and 'new file' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1)), repr(sc.row(2))))
 sc = s.send(b'\x13', 0.5)
 check('newfile: Ctrl+S creates file', os.path.exists(p) and open(p, 'rb').read() == b'new file\nsecond', open(p, 'rb').read() if os.path.exists(p) else 'missing')
 sc = s.send(b'\x11', 0.4)
