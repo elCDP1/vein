@@ -70,6 +70,7 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
     let buf: [u8; 256] = [0u8; 256]
     let events: Vec<terminal.Event> = Vec.with_capacity<terminal.Event>(32u64)
     let journal_path: str = path.clone()
+    let last_mode: Mode = app.mode
     let warn_shown: bool = Warnings.has_any(app.warnings)
     while host.is_tty() {
         if rt.modes.want != 0u8 {
@@ -138,9 +139,16 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                     dirty = true
                 },
                 Effect.SaveNow => {
-                    if perform_save(mut app) {
-                        quit_ok = true
-                        break false
+                    match read_disk_state(app.path) {
+                        Result.Ok { value: state } => {
+                            if App.confirm_save_target(mut app, state.exists, state.text) {
+                                if perform_save(mut app) {
+                                    quit_ok = true
+                                    break false
+                                }
+                            }
+                        },
+                        Result.Err { error } => App.finish_save(mut app, false, error),
                     }
                     dirty = true
                 },
@@ -149,11 +157,16 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         if !keep_going || App.should_quit(app) {
             break
         }
+        let rw: u16 = if app.width > 65535u64 { 65535u16 } else { app.width.to_u16() }
+        let rh: u16 = if app.height > 65535u64 { 65535u16 } else { app.height.to_u16() }
+        if app.mode != last_mode {
+            last_mode = app.mode
+            rt.resize(rw, rh)
+            dirty = true
+        }
         let now_warn: bool = Warnings.has_any(app.warnings)
         if now_warn != warn_shown {
             warn_shown = now_warn
-            let rw: u16 = if app.width > 65535u64 { 65535u16 } else { app.width.to_u16() }
-            let rh: u16 = if app.height > 65535u64 { 65535u16 } else { app.height.to_u16() }
             rt.resize(rw, rh)
             dirty = true
         }
