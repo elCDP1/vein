@@ -147,7 +147,14 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 }
             }
         }
-        if a.mode is .Find {
+        if a.mode is .Palette {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "↑↓", label: "Choose" },
+                tui.kit.KeyHint { key: "Enter", label: "Run" },
+                tui.kit.KeyHint { key: "Esc", label: "Close" },
+            ]
+            tui.kit.key_hints(mut v, "footer", hints)
+        } else if a.mode is .Find {
             prompt_footer(a, mut v, "Find: ", a.find_query)
         } else if a.mode is .SaveAs {
             prompt_footer(a, mut v, "Save as: ", a.prompt)
@@ -172,6 +179,46 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
             tui.kit.key_hints(mut v, "footer", hints)
+        }
+    }
+    if a.mode is .Palette {
+        let vw: u64 = a.width
+        let vh: u64 = a.height
+        let dlg_w: u16 = if vw > 64u64 { 60u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+        let rows_visible: u64 = if vh > 12u64 { 6u64 } else if vh > 6u64 { vh - 6u64 } else { 2u64 }
+        let cmds: Vec<tui.CommandSpec> = App.commands()
+        v.overlay("palette", tui.Overlay {
+            anchor: .Center,
+            width: .fixed(dlg_w),
+            height: .Hug,
+            background: t.overlay,
+            border: .Rounded,
+            border_color: t.border_focus,
+            padding: .xy(1, 1),
+            gap: 1,
+            backdrop: false,
+            trap_focus: false,
+        }) { mut v =>
+            v.text("Commands", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
+            v.text_untrusted("> ${a.palette_query}▏", .{ foreground: t.accent.foreground, width: .Fill })
+            if a.palette_matches.len() == 0u64 {
+                v.text("No matching commands", .{ foreground: t.quiet.foreground, width: .Fill })
+            } else {
+                let start: u64 = if a.palette_index >= rows_visible { a.palette_index - rows_visible + 1u64 } else { 0u64 }
+                for i in 0..rows_visible {
+                    let pos: u64 = start + i
+                    if pos >= a.palette_matches.len() {
+                        break
+                    }
+                    let item: tui.CommandSpec = cmds[a.palette_matches[pos]]
+                    let selected: bool = pos == a.palette_index
+                    let bg = if selected { t.selected } else { t.overlay }
+                    v.row_keyed("palette-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
+                        v.text_untrusted(item.title, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                        v.text_untrusted(item.shortcut, .{ foreground: t.quiet.foreground, width: .fixed(item.shortcut.len().to_u16()), height: .fixed(1) })
+                    }
+                }
+            }
         }
     }
     if a.mode is .ConfirmQuit {
