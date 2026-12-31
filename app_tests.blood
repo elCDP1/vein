@@ -343,3 +343,34 @@ test "recovery offer restores or discards journaled text" {
     assert !b.editor.is_dirty()
     assert b.message == "Recovery discarded"
 }
+
+test "external change dialog reloads, keeps mine or cancels" {
+    let a: App = App.new("f.txt", "old", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "old")
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    App.show_external_change(mut a, true, "disk new")
+    assert a.mode is Mode.ExternalChange
+    assert press(mut a, 'z', 0u8) == Effect.None
+    assert a.mode is Mode.ExternalChange
+    assert press(mut a, 'k', 0u8) == Effect.SaveNow
+    assert a.mode is Mode.Edit
+    assert a.editor.text() == "xold"
+    App.show_external_change(mut a, true, "disk new")
+    assert press(mut a, 'r', 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.editor.text() == "disk new"
+    assert !a.editor.is_dirty()
+    assert a.disk_text == "disk new"
+    assert a.message == "Reloaded from disk"
+    App.show_external_change(mut a, true, "disk again")
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.editor.text() == "disk new"
+    assert a.message == "Save cancelled"
+    let b: App = App.new("f.txt", "mine", 80u64, 24u64)
+    App.show_external_change(mut b, false, "")
+    assert press(mut b, 'r', 0u8) == Effect.Redraw
+    assert b.editor.text() == ""
+    assert !b.disk_exists
+    assert !b.editor.is_dirty()
+}

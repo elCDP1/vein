@@ -14,6 +14,7 @@ pub enum Mode {
     Find,
     Palette,
     Recover,
+    ExternalChange,
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -23,6 +24,7 @@ pub enum Effect {
     Save,
     Quit,
     ClearJournal,
+    SaveNow,
 }
 
 pub struct App {
@@ -42,6 +44,10 @@ pub struct App {
     pub palette_index: u64,
     pub palette_matches: Vec<u64>,
     pub recovery_text: str,
+    pub disk_text: str,
+    pub disk_exists: bool,
+    pub external_text: str,
+    pub external_exists: bool,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -64,6 +70,10 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         palette_index: 0u64,
         palette_matches: Vec.new<u64>(),
         recovery_text: "",
+        disk_text: content.clone(),
+        disk_exists: path.len() > 0u64,
+        external_text: "",
+        external_exists: false,
         quit_after_save: false,
         quit_now: false,
     }
@@ -264,6 +274,47 @@ priv fn App.handle_palette(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
     Effect.None
 }
 
+pub fn App.set_disk_state(mut a: App, exists: bool, text: str) {
+    a.disk_exists = exists
+    a.disk_text = text.clone()
+}
+
+pub fn App.show_external_change(mut a: App, exists: bool, text: str) {
+    a.external_exists = exists
+    a.external_text = text.clone()
+    a.mode = Mode.ExternalChange
+    a.message = ""
+    a.message_is_error = false
+}
+
+priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
+    if letter_chord('r', ev) {
+        a.editor = Editor.new(a.external_text)
+        a.editor.mark_saved()
+        a.disk_exists = a.external_exists
+        a.disk_text = a.external_text.clone()
+        a.external_text = ""
+        a.mode = Mode.Edit
+        a.message = "Reloaded from disk"
+        a.message_is_error = false
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if letter_chord('k', ev) {
+        a.mode = Mode.Edit
+        a.message = ""
+        a.message_is_error = false
+        return Effect.SaveNow
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.message = "Save cancelled"
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
 pub fn App.offer_recovery(mut a: App, text: str) {
     a.recovery_text = text.clone()
     a.mode = Mode.Recover
@@ -391,6 +442,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if a.mode is .Recover {
             return App.handle_recover(mut a, ev)
         }
+        if a.mode is .ExternalChange {
+            return App.handle_external(mut a, ev)
+        }
         if a.mode is .SaveAs {
             return App.handle_save_as(mut a, ev, code, mods)
         }
@@ -444,6 +498,10 @@ priv fn App.handle_save_as(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
             a.message = "No file name: cannot save"
             a.message_is_error = true
             return Effect.Redraw
+        }
+        if name != a.path {
+            a.disk_exists = false
+            a.disk_text = ""
         }
         a.path = name.clone()
         a.mode = Mode.Edit
