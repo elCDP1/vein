@@ -430,6 +430,12 @@ priv fn append_code(mut s: str, code: u32) {
     }
 }
 
+priv fn append_text(mut s: str, text: str) {
+    for c in text.chars() {
+        s.push_scalar(c)
+    }
+}
+
 priv fn drop_last_scalar(mut s: str) {
     if s.len() == 0u64 {
         return
@@ -450,20 +456,47 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         return Effect.Redraw
     }
     if ev is terminal.Event.Paste { span } {
-        if a.mode is .ConfirmQuit || a.mode is .SaveAs || a.mode is .Find {
-            return Effect.None
-        }
         let off: u64 = span.off.to_u64()
         let len: u64 = span.len.to_u64()
         if off + len > rx.len() {
             return Effect.None
         }
-        let text: str = std.text.from_utf8_lossy(rx[off..off + len])
-        a.message = ""
-        if a.editor.insert_text(text) {
-            App.refresh_warnings(mut a)
-            App.ensure_visible(mut a)
-            return Effect.Redraw
+        let raw: str = std.text.from_utf8_lossy(rx[off..off + len])
+        if a.mode is .Palette {
+            if raw.len() > 0u64 {
+                append_text(mut a.palette_query, raw)
+                a.palette_index = 0u64
+                App.palette_filter(mut a)
+                return Effect.Redraw
+            }
+            return Effect.None
+        }
+        if a.mode is .SaveAs {
+            if raw.len() > 0u64 {
+                append_text(mut a.prompt, raw)
+                a.message = ""
+                a.message_is_error = false
+                return Effect.Redraw
+            }
+            return Effect.None
+        }
+        if a.mode is .Find {
+            if raw.len() > 0u64 {
+                append_text(mut a.find_query, raw)
+                a.find_fresh = true
+                a.message = ""
+                a.message_is_error = false
+                return Effect.Redraw
+            }
+            return Effect.None
+        }
+        if a.mode is .Edit {
+            a.message = ""
+            if a.editor.insert_text(raw) {
+                App.refresh_warnings(mut a)
+                App.ensure_visible(mut a)
+                return Effect.Redraw
+            }
         }
         return Effect.None
     }
