@@ -70,6 +70,7 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
     let buf: [u8; 256] = [0u8; 256]
     let events: Vec<terminal.Event> = Vec.with_capacity<terminal.Event>(32u64)
     let journal_path: str = path.clone()
+    let warn_shown: bool = Warnings.has_any(app.warnings)
     while host.is_tty() {
         if rt.modes.want != 0u8 {
             if !host.apply(mut rt.modes) {
@@ -147,6 +148,14 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         } else { true }
         if !keep_going || App.should_quit(app) {
             break
+        }
+        let now_warn: bool = Warnings.has_any(app.warnings)
+        if now_warn != warn_shown {
+            warn_shown = now_warn
+            let rw: u16 = if app.width > 65535u64 { 65535u16 } else { app.width.to_u16() }
+            let rh: u16 = if app.height > 65535u64 { 65535u16 } else { app.height.to_u16() }
+            rt.resize(rw, rh)
+            dirty = true
         }
         if app.path != journal_path {
             clear_journal(journal_path)
