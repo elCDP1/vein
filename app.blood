@@ -12,6 +12,7 @@ pub enum Mode {
     ConfirmQuit,
     SaveAs,
     Find,
+    Palette,
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -35,6 +36,9 @@ pub struct App {
     pub prompt: str,
     pub find_query: str,
     pub find_fresh: bool,
+    pub palette_query: str,
+    pub palette_index: u64,
+    pub palette_matches: Vec<u64>,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -53,6 +57,9 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         prompt: "",
         find_query: "",
         find_fresh: true,
+        palette_query: "",
+        palette_index: 0u64,
+        palette_matches: Vec.new<u64>(),
         quit_after_save: false,
         quit_now: false,
     }
@@ -118,6 +125,139 @@ pub fn App.ensure_visible(mut a: App) {
     if line_cells + 1u64 <= view_cols {
         a.scroll_left = 0u64
     }
+}
+
+pub fn App.commands() -> Vec<tui.CommandSpec> {
+    let cmds: Vec<tui.CommandSpec> = [
+        tui.CommandSpec { id: 1u32, title: "Save", hint: "save file", shortcut: "Ctrl+S", group: "File" },
+        tui.CommandSpec { id: 2u32, title: "Save as", hint: "save to another file", shortcut: "Alt+S", group: "File" },
+        tui.CommandSpec { id: 3u32, title: "Find", hint: "find text", shortcut: "Ctrl+F", group: "Edit" },
+        tui.CommandSpec { id: 4u32, title: "Undo", hint: "undo edit", shortcut: "Ctrl+Z", group: "Edit" },
+        tui.CommandSpec { id: 5u32, title: "Redo", hint: "redo edit", shortcut: "Ctrl+Y", group: "Edit" },
+        tui.CommandSpec { id: 6u32, title: "Quit", hint: "quit editor", shortcut: "Ctrl+Q", group: "File" },
+    ]
+    cmds
+}
+
+priv fn App.palette_filter(mut a: App) {
+    let cmds: Vec<tui.CommandSpec> = App.commands()
+    tui.filter_commands(cmds, a.palette_query, mut a.palette_matches)
+    if a.palette_matches.len() == 0u64 {
+        a.palette_index = 0u64
+    } else if a.palette_index >= a.palette_matches.len() {
+        a.palette_index = a.palette_matches.len() - 1u64
+    }
+}
+
+priv fn App.open_palette(mut a: App) {
+    a.mode = Mode.Palette
+    a.palette_query = ""
+    a.palette_index = 0u64
+    a.message = ""
+    a.message_is_error = false
+    App.palette_filter(mut a)
+}
+
+priv fn App.run_command(mut a: App, id: u32) -> Effect {
+    match id {
+        1u32 => {
+            if a.path.len() == 0u64 {
+                a.mode = Mode.SaveAs
+                a.prompt = ""
+                a.quit_after_save = false
+                return Effect.Redraw
+            }
+            a.quit_after_save = false
+            Effect.Save
+        },
+        2u32 => {
+            a.mode = Mode.SaveAs
+            a.prompt = a.path.clone()
+            Effect.Redraw
+        },
+        3u32 => {
+            a.mode = Mode.Find
+            a.find_query = ""
+            a.find_fresh = true
+            Effect.Redraw
+        },
+        4u32 => {
+            let _ = a.editor.undo()
+            App.ensure_visible(mut a)
+            Effect.Redraw
+        },
+        5u32 => {
+            let _ = a.editor.redo()
+            App.ensure_visible(mut a)
+            Effect.Redraw
+        },
+        6u32 => {
+            if a.editor.is_dirty() {
+                a.mode = Mode.ConfirmQuit
+                a.message = ""
+                Effect.Redraw
+            } else {
+                Effect.Quit
+            }
+        },
+        _ => Effect.None,
+    }
+}
+
+priv fn App.handle_palette(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.palette_query = ""
+        a.palette_index = 0u64
+        a.message = ""
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
+        if a.palette_matches.len() > 0u64 {
+            if a.palette_index > 0u64 {
+                a.palette_index -= 1u64
+            } else {
+                a.palette_index = a.palette_matches.len() - 1u64
+            }
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) {
+        if a.palette_matches.len() > 0u64 {
+            a.palette_index = (a.palette_index + 1u64) % a.palette_matches.len()
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        if a.palette_matches.len() == 0u64 {
+            return Effect.None
+        }
+        let cmds: Vec<tui.CommandSpec> = App.commands()
+        let idx: u64 = a.palette_matches[a.palette_index]
+        let id: u32 = cmds[idx].id
+        a.mode = Mode.Edit
+        a.palette_query = ""
+        a.palette_index = 0u64
+        a.message = ""
+        a.message_is_error = false
+        return App.run_command(mut a, id)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
+        drop_last_scalar(mut a.palette_query)
+        a.palette_index = 0u64
+        App.palette_filter(mut a)
+        return Effect.Redraw
+    }
+    if (mods & command_mask()) != 0u8 {
+        return Effect.None
+    }
+    if editable_scalar(code) {
+        append_code(mut a.palette_query, code)
+        a.palette_index = 0u64
+        App.palette_filter(mut a)
+        return Effect.Redraw
+    }
+    Effect.None
 }
 
 pub fn App.should_quit(a: App) -> bool {
@@ -206,8 +346,15 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if kind == terminal.KEY_RELEASE {
             return Effect.None
         }
+        if !(a.mode is .Palette) && (a.mode is .Edit || a.mode is .Find || a.mode is .SaveAs) && tui.matches_chord(tui.chord('p', terminal.MOD_CTRL), ev) {
+            App.open_palette(mut a)
+            return Effect.Redraw
+        }
         if a.mode is .ConfirmQuit {
             return App.handle_confirm(mut a, ev)
+        }
+        if a.mode is .Palette {
+            return App.handle_palette(mut a, ev, code, mods)
         }
         if a.mode is .SaveAs {
             return App.handle_save_as(mut a, ev, code, mods)

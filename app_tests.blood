@@ -242,3 +242,84 @@ test "small terminal switches to basic mode and still edits" {
     assert press(mut a, 'x', 0u8) == Effect.Redraw
     assert a.editor.text() == "xhello"
 }
+
+test "command palette filters, navigates and runs commands" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.Palette
+    assert a.palette_matches.len() == 6u64
+    let cmds: Vec<tui.CommandSpec> = App.commands()
+    assert cmds[0].shortcut == "Ctrl+S"
+    assert cmds[1].shortcut == "Alt+S"
+    assert press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    assert a.palette_index == 1u64
+    assert press(mut a, terminal.KEY_UP, 0u8) == Effect.Redraw
+    assert a.palette_index == 0u64
+    assert press(mut a, terminal.KEY_UP, 0u8) == Effect.Redraw
+    assert a.palette_index == 5u64
+    assert press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    assert a.palette_index == 0u64
+    for ch in "undo".chars() {
+        let code: u32 = ch
+        assert press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert a.palette_matches.len() > 0u64
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    assert press(mut a, 'z', 0u8) == Effect.Redraw
+    for _ in 0..3 {
+        assert press(mut a, 'z', 0u8) == Effect.Redraw
+    }
+    assert a.palette_matches.len() == 0u64
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.None
+    assert a.mode is Mode.Palette
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+}
+
+test "command palette runs save as, quit and works from find" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "save as".chars() {
+        let code: u32 = ch
+        assert press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.SaveAs
+    assert a.prompt == "f.txt"
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "quit".chars() {
+        let code: u32 = ch
+        assert press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.ConfirmQuit
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert press(mut a, 'f', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.Find
+    assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.Palette
+    assert a.palette_query == ""
+}
+
+test "palette filter returns unique in-range indices" (seed: u64, mut t: std.Tape) {
+    let cmds: Vec<tui.CommandSpec> = App.commands()
+    let alphabet: [str; 5] = ["s", "a", "e", "u", "q"]
+    let query: str = std.text.with_capacity(8u64)
+    let n: u64 = t.pick(7u64)
+    for _ in 0..n {
+        query.push(alphabet[t.pick(5u64)])
+    }
+    let out: Vec<u64> = Vec.new<u64>()
+    tui.filter_commands(cmds, query, mut out)
+    assert out.len() <= cmds.len()
+    for i in 0..out.len() {
+        assert out[i] < cmds.len()
+        for j in 0..i {
+            assert out[j] != out[i]
+        }
+    }
+}
