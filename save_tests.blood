@@ -132,7 +132,7 @@ test "journal writes private files, reads back and clears" {
         }
         let dst: std.sys.Stat = std.sys.Fs.lstat(dir)?
         assert (dst.mode & 511u16) == 448u16
-        let jf: str = journal_file_in(dir, path)
+        let jf: str = std.path.join(dir, journal_file_name(path))
         let fst: std.sys.Stat = std.sys.Fs.lstat(jf)?
         assert (fst.mode & 511u16) == 384u16
         let got: Option<str> = read_journal_in(dir, path)
@@ -164,7 +164,7 @@ test "journal reports failure when the journal file cannot be written" {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-writefail")?
         defer td.close_quiet()
         let dir: str = std.path.join(td.path(), "state")
-        let target: str = journal_file_in(dir, "f.txt")
+        let target: str = std.path.join(dir, journal_file_name("f.txt"))
         std.os.mkdir_all(dir)?
         std.os.mkdir(target, 448u32)?
         match write_journal_in(dir, "f.txt", "text") {
@@ -212,7 +212,7 @@ test "journal stays private after a recovery update" {
         assert got2 == Option<str>.Some { value: "restored and edited" }
         let dst: std.sys.Stat = std.sys.Fs.lstat(dir)?
         assert (dst.mode & 511u16) == 448u16
-        let fst: std.sys.Stat = std.sys.Fs.lstat(journal_file_in(dir, "f.txt"))?
+        let fst: std.sys.Stat = std.sys.Fs.lstat(std.path.join(dir, journal_file_name("f.txt")))?
         assert (fst.mode & 511u16) == 384u16
     }
 }
@@ -258,13 +258,13 @@ test "journal read ignores symlinked file and symlinked directory" {
         std.os.mkdir_all(dir)?
         let encoded: str = journal_encode("f.txt", "secret text")
         std.sys.write_text(outside, encoded)?
-        std.os.symlink(outside, journal_file_in(dir, "f.txt"))?
+        std.os.symlink(outside, std.path.join(dir, journal_file_name("f.txt")))?
         assert read_journal_in(dir, "f.txt").is_none()
         let dir_link: str = std.path.join(td.path(), "state-link")
         std.os.symlink("state", dir_link)?
         let outside_dir: str = std.path.join(td.path(), "outside-dir")
         std.os.mkdir_all(outside_dir)?
-        std.sys.write_text(journal_file_in(outside_dir, "f.txt"), encoded)?
+        std.sys.write_text(std.path.join(outside_dir, journal_file_name("f.txt")), encoded)?
         let outside_link: str = std.path.join(td.path(), "outside-link")
         std.os.symlink("outside-dir", outside_link)?
         assert read_journal_in(outside_link, "f.txt").is_none()
@@ -280,7 +280,7 @@ test "journal tightens permissions and leaves no temporary files" {
         let dir_fd = std.os.open(dir, std.os.O_RDONLY, 0u32)?
         defer std.sys.Fs.close_quiet(move dir_fd)
         std.os.fchmod(dir_fd.borrow().raw_fd(), 511u32)?
-        let target: str = journal_file_in(dir, "f.txt")
+        let target: str = std.path.join(dir, journal_file_name("f.txt"))
         std.sys.write_text(target, journal_encode("f.txt", "old"))?
         let file_fd = std.os.open(target, std.os.O_RDONLY, 0u32)?
         defer std.sys.Fs.close_quiet(move file_fd)
@@ -303,7 +303,7 @@ test "journal write failure leaves no temporary file behind" {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-tempfail")?
         defer td.close_quiet()
         let dir: str = std.path.join(td.path(), "state")
-        let target: str = journal_file_in(dir, "f.txt")
+        let target: str = std.path.join(dir, journal_file_name("f.txt"))
         std.os.mkdir_all(dir)?
         std.os.mkdir(target, 448u32)?
         match write_journal_in(dir, "f.txt", "text") {
@@ -312,6 +312,21 @@ test "journal write failure leaves no temporary file behind" {
         }
         let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
         assert entries.len() == 1u64
+    }
+}
+
+test "clearing a journal does not follow a symlinked state directory" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-clear-link")?
+        defer td.close_quiet()
+        let target_dir: str = std.path.join(td.path(), "protected")
+        let link_dir: str = std.path.join(td.path(), "state-link")
+        std.os.mkdir_all(target_dir)?
+        let victim: str = std.path.join(target_dir, journal_file_name("f.txt"))
+        std.sys.write_text(victim, journal_encode("f.txt", "keep"))?
+        std.os.symlink("protected", link_dir)?
+        clear_journal_in(link_dir, "f.txt")
+        assert std.sys.Fs.exists(victim)?
     }
 }
 
