@@ -6,13 +6,15 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 
 ## Qué es Vein
 
-Vein es un editor de terminal inspirado en `micro`, escrito en Blood
+Vein es un editor de terminal tan sencillo como `micro`, con una interfaz
+bonita que se descubre sola, sin memorizar atajos. Escrito en Blood
 (`github.com/anomalyco/blood`).
 
 Filosofía:
 - Simple: pocas funciones, fáciles de entender y usar.
 - Rápido: respuesta inmediata en terminales normales.
 - Pocas dependencias: usar `std` y `pkg/` antes de escribir código nuevo.
+- Interfaz clara: las acciones se ven en pantalla; los atajos se aprenden solos.
 
 ## Blood
 
@@ -28,12 +30,11 @@ Filosofía:
 
 - `main`: núcleo común. Nunca lleva código de sistema operativo.
 - `linux`: `main` + capa Linux. Binario sin empaquetar.
-- `windows`: `main` + capa Windows. `.exe` e instalador (Inno Setup).
-  Windows es experimental en Blood: nada se da por probado sin ejecutarlo en Windows.
+- Windows: posible en el futuro; por ahora fuera del proyecto.
 
-`main` se fusiona hacia `linux` y `windows`. NUNCA al revés.
-Las ramas `feature/*` salen de `main`; las específicas de SO salen de
-`linux` o `windows`, y se fusionan a la misma rama.
+`main` se fusiona hacia `linux`. NUNCA al revés.
+Las ramas `feature/*` salen de `main`; las específicas de Linux salen de
+`linux`, y se fusionan a la misma rama.
 
 ## Ahorro de tokens
 
@@ -46,6 +47,10 @@ Las ramas `feature/*` salen de `main`; las específicas de SO salen de
 
 - `WORKFLOW.md`: antes de proponer una idea, abrir una rama, fusionar,
   hacer una release o reportar un bug de Blood.
+- `docs/IDEAS.md`: estado de las ideas y qué ya ofrece `micro`.
+- `docs/UI.md`: bocetos y reglas de interfaz.
+- `docs/ARQUITECTURA.md`: qué va en `main` y qué en `linux`.
+- `.agents/skills/vein-ui/SKILL.md`: antes de cambiar la interfaz.
 - `.agents/skills/blood/SKILL.md`: antes de escribir o cambiar código Blood.
 - `.agents/skills/security-audit/SKILL.md`: antes de una auditoría de
   seguridad y antes de cada release.

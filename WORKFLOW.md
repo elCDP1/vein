@@ -12,43 +12,42 @@ Toda función nueva empieza como idea, no como código. Para proponer una idea, 
 - **Criterio de aceptación:** cómo se sabe que está terminada (comportamiento observable).
 
 El usuario aprueba la idea antes de escribir código. No se empieza una rama sin aprobación.
+Las ideas en estudio viven en `docs/IDEAS.md`.
 
 ## 2. Ramas
 
 - `main`: núcleo común. Nunca lleva código de sistema operativo.
 - `linux`: `main` + capa Linux. Produce un binario sin empaquetar.
-- `windows`: `main` + capa Windows. Produce `.exe` e instalador (Inno Setup).
+- Windows queda fuera por ahora; es posible en el futuro.
 
 Reglas:
 - Las ramas `feature/*` salen de `main`.
-- Las funciones específicas de Linux salen de `linux`; las de Windows, de `windows`.
-- Las ramas de plataforma se fusionan a `linux` o `windows`, nunca a `main`.
-- `main` se fusiona hacia `linux` y `windows`. NUNCA al revés.
+- Las funciones específicas de Linux salen de `linux` y se fusionan a `linux`, nunca a `main`.
+- `main` se fusiona hacia `linux`. NUNCA al revés.
 - Ramas cortas: una idea por rama, cerrar al fusionar.
 
 ## 3. Ciclo de trabajo
 
-1. Crear rama: `git switch -c feature/<nombre>` (desde `main`), o desde `linux`/`windows` si es de plataforma.
+1. Crear rama: `git switch -c feature/<nombre>` (desde `main`), o desde `linux` si es de plataforma.
 2. Editar el código.
 3. Probar en bucle: `blood test` (revisa el código alcanzado; puede saltar `main()` sin probar).
 4. Antes de pedir fusión:
    - `blood check`
    - `blood lint`
-   - `blood build` solo en ramas con binario (`linux`, `windows`, o si el cambio afecta al binario).
+   - `blood build` solo en ramas con binario (`linux`, o si el cambio afecta al binario).
 5. Pedir revisión del usuario y fusionar.
 
 No dejar archivos temporales ni código muerto. Los tests nuevos van con el cambio.
 
 ## 4. Sincronizar ramas
 
-- Actualizar `main` en local y fusionar `main` en `linux` y `windows`:
+- Actualizar `main` en local y fusionar `main` en `linux`:
   ```
   git switch linux && git merge main
-  git switch windows && git merge main
   ```
 - Las ramas `feature/*` se actualizan con `git rebase main` (o `merge main` si ya se compartieron).
-- No fusionar `linux` o `windows` hacia `main`: si un cambio de plataforma parece del núcleo, moverlo a una rama desde `main` y fusionarlo a las dos plataformas.
-- Antes de fusionar en `linux` y `windows`, comprobar que ambas reciben el mismo cambio de `main` (sin arrastrar archivos de cada plataforma).
+- No fusionar `linux` hacia `main`: si un cambio de plataforma parece del núcleo, moverlo a una rama desde `main` y fusionarlo a `linux`.
+- Antes de fusionar en `linux`, comprobar que el cambio llega limpio y sin arrastrar archivos de la capa Linux a `main`.
 
 ## 5. Conflictos
 
@@ -61,9 +60,8 @@ No dejar archivos temporales ni código muerto. Los tests nuevos van con el camb
 
 - `main`: `blood check`, `blood lint`, `blood test`.
 - `linux`: además `blood build`, y ejecutar el binario resultante (`--version`, abrir y salir).
-- `windows`: además `blood build` del `.exe`, ejecutarlo en Windows real y probar el instalador Inno Setup (instalar, abrir, desinstalar).
-- Windows es experimental en Blood: no dar nada por probado en Windows sin ejecutarlo en Windows. Un build cruzado no cuenta como prueba.
-- Si no se pudo probar una plataforma, decirlo en el resumen.
+- Si no se pudo probar algo, decirlo en el resumen.
+- Windows no se trabaja por ahora.
 
 ## 7. Reutilizar antes de reimplementar
 
@@ -74,7 +72,7 @@ No dejar archivos temporales ni código muerto. Los tests nuevos van con el camb
 
 ## 8. Looks, UI y TUI
 
-- Antes de escribir UI de terminal, leer `blood guide ui` y los paquetes `pkg/terminal` / `pkg/tui`.
+- Antes de escribir UI de terminal, leer `blood guide ui`, `docs/UI.md` y `.agents/skills/vein-ui/SKILL.md`, y revisar los paquetes `pkg/terminal` / `pkg/tui`.
 - No reimplementar entrada de teclado, estilos ni búfer de pantalla si ya existen.
 
 ## 9. Auditoría de seguridad antes de cada release

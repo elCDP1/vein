@@ -10,6 +10,12 @@ Copias reales (`cp -rL`), sin symlinks. Revisadas antes de usar.
 - Contenido: `SKILL.md`, `references/{language,errors,packages,traps}.md`, `examples/`, `pkg.sig`, `std.sig`.
 - Nota: la copia de la toolchain difiere de `skills/blood` del repo en el commit de arriba (texto de `SKILL.md` y `references/`; la toolchain añade `pkg.sig`, `std.sig` y `.version`). Se usa la de la toolchain porque coincide con la versión fijada `0.0.28`.
 
+## vein-ui (propia)
+
+- Origen: creada para Vein en `.agents/skills/vein-ui/SKILL.md`.
+- Contenido: reglas breves para construir la interfaz (identidad, `pkg/tui`, colores, atajos, terminales pequeñas, pruebas).
+- Se apoya en `docs/UI.md` y `docs/ARQUITECTURA.md`.
+
 ## security-audit
 
 - Origen: `github.com/cloudflare/security-audit-skill`, ruta `skills/security-audit/`.
