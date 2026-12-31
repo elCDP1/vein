@@ -63,7 +63,7 @@ pub fn diff_first_change(d: DiffResult) -> u64 {
 }
 
 /// Reconstructs the old (when `old` is true) or new lines from a diff.
-pub fn diff_reconstruct(d: DiffResult, old: bool) -> Vec<str> {
+priv fn diff_reconstruct(d: DiffResult, old: bool) -> Vec<str> {
     let out: Vec<str> = Vec.with_capacity<str>(d.lines.len())
     for i in 0..d.lines.len() {
         let line: DiffLine = d.lines[i]

@@ -154,3 +154,34 @@ pub fn read_journal(path: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } 
 pub fn clear_journal(path: str) needs { std.sys.Env, std.os.Libc } {
     clear_journal_in(journal_state_dir(), path)
 }
+
+pub struct DiskState {
+    pub exists: bool,
+    pub text: str,
+}
+
+/// Reads the current file on disk as UTF-8 text. A missing file is reported
+/// with `exists = false` and empty text; binary and invalid files are errors.
+pub fn read_disk_state(path: str) -> Result<DiskState, str> needs { std.sys.Fs } {
+    if path.len() == 0u64 {
+        return Result.Ok { value: DiskState { exists: false, text: "" } }
+    }
+    let exists: bool = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => return Result.Err { error: "cannot check $path: ${kind}" },
+    }
+    if !exists {
+        return Result.Ok { value: DiskState { exists: false, text: "" } }
+    }
+    let content: str = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => return Result.Err { error: "cannot read $path: ${kind}" },
+        std.Malformed { .. } => return Result.Err { error: "$path is not valid UTF-8 text" },
+    }
+    if has_nul(content) {
+        return Result.Err { error: "$path looks like a binary file" }
+    }
+    Result.Ok { value: DiskState { exists: true, text: content } }
+}

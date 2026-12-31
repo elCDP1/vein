@@ -350,6 +350,8 @@ pub fn App.should_quit(a: App) -> bool {
 pub fn App.finish_save(mut a: App, ok: bool, err: str) {
     if ok {
         a.editor.mark_saved()
+        a.disk_text = a.editor.text()
+        a.disk_exists = true
         a.message = "Saved"
         a.message_is_error = false
         if a.quit_after_save {

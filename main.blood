@@ -16,11 +16,24 @@ pub fn main() -> u8 {
                 },
             }
         }
-        run_editor(path, content)
+        let existed: bool = if path.len() == 0u64 { false } else { std.sys.Fs.exists(path) ?? false }
+        run_editor(path, content, existed)
     }
 }
 
-fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+fn perform_save(mut app: App) -> bool needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let saved: Result<(), str> = save_text(app.path, app.editor.text())
+    match saved {
+        Result.Ok { .. } => {
+            App.finish_save(mut app, true, "")
+            clear_journal(app.path)
+        },
+        Result.Err { error } => App.finish_save(mut app, false, error),
+    }
+    App.should_quit(app)
+}
+
+fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let config: tui.RunConfig = tui.RunConfig {
         alt_screen: true,
         mouse: false,
@@ -38,6 +51,7 @@ fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, st
     let cols: u64 = if ws.ws_col > 0u16 { ws.ws_col.to_u64() } else { 80u64 }
     let rows: u64 = if ws.ws_row > 0u16 { ws.ws_row.to_u64() } else { 24u64 }
     let app: App = App.new(path, content, cols, rows)
+    App.set_disk_state(mut app, existed, content)
     let recovered: Option<str> = read_journal(path)
     if recovered is Option.Some { value: saved_text } {
         if saved_text != app.editor.text() {
@@ -55,6 +69,7 @@ fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, st
     let quit_ok: bool = false
     let buf: [u8; 256] = [0u8; 256]
     let events: Vec<terminal.Event> = Vec.with_capacity<terminal.Event>(32u64)
+    let journal_path: str = path.clone()
     while host.is_tty() {
         if rt.modes.want != 0u8 {
             if !host.apply(mut rt.modes) {
@@ -90,15 +105,35 @@ fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, st
                     break false
                 },
                 Effect.Save => {
-                    let saved: Result<(), str> = save_text(app.path, app.editor.text())
-                    match saved {
-                        Result.Ok { .. } => {
-                            App.finish_save(mut app, true, "")
-                            clear_journal(app.path)
-                        },
-                        Result.Err { error } => App.finish_save(mut app, false, error),
+                    let do_save: bool = if app.path.len() == 0u64 {
+                        true
+                    } else {
+                        match read_disk_state(app.path) {
+                            Result.Ok { value: state } => {
+                                let changed: bool = state.exists != app.disk_exists || state.text != app.disk_text
+                                if changed {
+                                    App.show_external_change(mut app, state.exists, state.text)
+                                    false
+                                } else {
+                                    true
+                                }
+                            },
+                            Result.Err { error } => {
+                                App.finish_save(mut app, false, error)
+                                false
+                            },
+                        }
                     }
-                    if App.should_quit(app) {
+                    if do_save {
+                        if perform_save(mut app) {
+                            quit_ok = true
+                            break false
+                        }
+                    }
+                    dirty = true
+                },
+                Effect.SaveNow => {
+                    if perform_save(mut app) {
                         quit_ok = true
                         break false
                     }
@@ -108,6 +143,10 @@ fn run_editor(path: str, content: str) -> u8 needs { std.sys.Env, std.sys.Fs, st
         } else { true }
         if !keep_going || App.should_quit(app) {
             break
+        }
+        if app.path != journal_path {
+            clear_journal(journal_path)
+            journal_path = app.path.clone()
         }
         if events.len() > 0u64 && !(app.mode is Mode.Recover) {
             if app.editor.is_dirty() {
