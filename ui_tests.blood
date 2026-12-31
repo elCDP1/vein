@@ -30,7 +30,8 @@ test "modified marker appears after an edit and confirm dialog is drawn" {
     app2.draw { mut v => draw(a, mut v) }
     assert app2.contains("Unsaved changes")
     assert app2.contains("Save changes before quitting?")
-    assert app2.contains("S Save")
+    assert app2.contains("Y Save and quit")
+    assert !app2.contains("S Save")
 }
 
 test "line numbers are hidden below 60 columns" {
@@ -70,6 +71,39 @@ test "scrolling draws only visible lines around the cursor" {
     assert app.contains("13:1")
     assert app.row(1u64).contains(" 6 ")
     assert !app.contains("15 ")
+}
+
+test "long lines scroll horizontally to show the cursor" {
+    let line: str = "START${std.text.repeat("b", 60u64)}END"
+    let a: App = App.new("f.txt", line, 40u64, 12u64)
+    let ev: terminal.Event = terminal.Event.Key { code: terminal.KEY_END, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, ev, [])
+    assert a.scroll_left > 0u64
+    let app = tui.TestApp.new<Msg>(40u16, 12u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("END")
+    assert !app.contains("START")
+}
+
+test "find and save as prompts replace the footer" {
+    let a: App = App.new("", "hello", 80u64, 24u64)
+    let find: terminal.Event = terminal.Event.Key { code: 'f', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, find, [])
+    for ch in "ell".chars() {
+        let code: u32 = ch
+        let ev: terminal.Event = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+        let _ = App.handle_event(mut a, ev, [])
+    }
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Find: ell")
+    let esc: terminal.Event = terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, esc, [])
+    let save_as: terminal.Event = terminal.Event.Key { code: 's', mods: terminal.MOD_ALT, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, save_as, [])
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(a, mut v) }
+    assert app2.contains("Save as:")
 }
 
 test "message replaces hints in the footer" {

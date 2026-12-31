@@ -39,6 +39,26 @@ priv fn cursor_line(line: str, col: u64) -> str {
     out
 }
 
+/// Byte offset of the scalar that starts at or covers display cell `start_cell`.
+priv fn byte_at_cell(line: str, start_cell: u64) -> u64 {
+    if start_cell == 0u64 {
+        return 0u64
+    }
+    let i: u64 = 0u64
+    let cell: u64 = 0u64
+    while i < line.len() {
+        let d = std.text.decode_char(line, i)
+        let piece: str = line[i..i + d.len]
+        let w: u64 = ui.tokens.str_width_with(piece, ui.tokens.WidthMethod.Wcwidth)
+        if cell + w > start_cell {
+            break
+        }
+        cell += w
+        i += d.len
+    }
+    i
+}
+
 fn draw_basic(a: App, mut v: tui.View<Msg>) {
     let t = v.theme()
     v.col_keyed("root", width: .Fill, height: .Fill) { mut v =>
@@ -50,16 +70,35 @@ fn draw_basic(a: App, mut v: tui.View<Msg>) {
                 break
             }
             let line: str = a.editor.line_str(row)
+            let start: u64 = byte_at_cell(line, a.scroll_left)
+            let shown: str = line[start..line.len()]
             if row == a.editor.cursor.row {
-                v.text_untrusted(cursor_line(line, a.editor.cursor.col), .{ foreground: t.text.foreground, background: t.selected, width: .Fill, height: .fixed(1) })
+                let rel: u64 = if a.editor.cursor.col >= start { a.editor.cursor.col - start } else { 0u64 }
+                v.text_untrusted(cursor_line(shown, rel), .{ foreground: t.text.foreground, background: t.selected, width: .Fill, height: .fixed(1) })
             } else {
-                v.text_untrusted(line, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                v.text_untrusted(shown, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
             }
         }
         if a.height > 1u64 {
             v.spacer(.Fill, .Fill)
             v.text("40x10+ recommended", .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1), dim: true })
         }
+    }
+}
+
+fn prompt_footer(a: App, mut v: tui.View<Msg>, label: str, value: str) {
+    let t = v.theme()
+    let shown: str = std.text.with_capacity(label.len + value.len + 8u64)
+    shown.push(label)
+    shown.push(value)
+    shown.push("▏")
+    if a.message.len() > 0u64 {
+        shown.push("  ")
+        shown.push(a.message)
+    }
+    let ink = if a.message_is_error { t.danger } else { t.accent }
+    v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
+        v.text_untrusted(shown, .{ foreground: ink.foreground, attributes: ink.attributes, width: .Fill, height: .fixed(1) })
     }
 }
 
@@ -87,24 +126,32 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                     break
                 }
                 let line: str = a.editor.line_str(row)
+                let start: u64 = byte_at_cell(line, a.scroll_left)
+                let shown_line: str = line[start..line.len()]
                 if row == a.editor.cursor.row {
+                    let rel: u64 = if a.editor.cursor.col >= start { a.editor.cursor.col - start } else { 0u64 }
+                    let marked: str = cursor_line(shown_line, rel)
                     let shown: str = if show_numbers {
-                        concat_prefix(line_number(row, num_width), cursor_line(line, a.editor.cursor.col))
+                        concat_prefix(line_number(row, num_width), marked)
                     } else {
-                        cursor_line(line, a.editor.cursor.col)
+                        marked
                     }
                     v.text_untrusted(shown, .{ foreground: t.text.foreground, background: t.selected, width: .Fill, height: .fixed(1) })
                 } else {
                     let shown: str = if show_numbers {
-                        concat_prefix(line_number(row, num_width), line)
+                        concat_prefix(line_number(row, num_width), shown_line)
                     } else {
-                        line
+                        shown_line
                     }
                     v.text_untrusted(shown, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
                 }
             }
         }
-        if a.message.len() > 0u64 {
+        if a.mode is .Find {
+            prompt_footer(a, mut v, "Find: ", a.find_query)
+        } else if a.mode is .SaveAs {
+            prompt_footer(a, mut v, "Save as: ", a.prompt)
+        } else if a.message.len() > 0u64 {
             let ink = if a.message_is_error { t.danger } else { t.ok }
             v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
                 v.text_untrusted(a.message, .{ foreground: ink.foreground, attributes: ink.attributes, width: .Fill, height: .fixed(1) })
@@ -112,14 +159,15 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         } else if a.mode is .Edit {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Ctrl+S", label: "Save" },
+                tui.kit.KeyHint { key: "Ctrl+F", label: "Find" },
+                tui.kit.KeyHint { key: "Alt+S", label: "Save as" },
                 tui.kit.KeyHint { key: "Ctrl+Z", label: "Undo" },
-                tui.kit.KeyHint { key: "Ctrl+Y", label: "Redo" },
                 tui.kit.KeyHint { key: "Ctrl+Q", label: "Quit" },
             ]
             tui.kit.key_hints(mut v, "footer", hints)
         } else {
             let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "S", label: "Save and quit" },
+                tui.kit.KeyHint { key: "Y", label: "Save and quit" },
                 tui.kit.KeyHint { key: "N", label: "Discard" },
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
@@ -143,7 +191,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         }) { mut v =>
             v.text("Unsaved changes", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
             v.text("Save changes before quitting?", .{ foreground: t.text.foreground, width: .Fill })
-            v.text("S Save   N Discard   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
+            v.text("Y Save and quit   N Discard   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
         }
     }
 }
