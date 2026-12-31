@@ -261,7 +261,7 @@ test "paste feeds prompts and palette search instead of the document" {
     assert a.editor.text() == "alpha beta"
     assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
     assert press(mut a, 'f', terminal.MOD_CTRL) == Effect.Redraw
-    assert paste_bytes(mut a, "beta") == Effect.Redraw
+    assert paste_bytes(mut a, "beta\n") == Effect.Redraw
     assert a.find_query == "beta"
     assert a.editor.text() == "alpha beta"
     assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
@@ -270,6 +270,21 @@ test "paste feeds prompts and palette search instead of the document" {
     assert a.prompt == "f.txtnew.txt"
     assert a.editor.text() == "alpha beta"
     assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+}
+
+test "paste drops NUL and control characters but keeps newlines and tabs" {
+    let a: App = App.new("f.txt", "", 80u64, 24u64)
+    let rx: [u8] = [97u8, 0u8, 27u8, 1u8, 127u8, 9u8, 98u8, 13u8, 10u8, 99u8, 194u8, 155u8, 100u8]
+    assert paste_bytes(mut a, rx) == Effect.Redraw
+    assert a.editor.text() == "a\tb\ncd"
+    assert a.warnings.invisible == 0u64
+}
+
+test "paste normalizes CRLF and CR newlines without doubling lines" {
+    let a: App = App.new("f.txt", "", 80u64, 24u64)
+    assert paste_bytes(mut a, "one\r\ntwo\rthree") == Effect.Redraw
+    assert a.editor.text() == "one\ntwo\nthree"
+    assert a.editor.line_count() == 3u64
 }
 
 test "resize updates size and keeps the cursor visible" {
