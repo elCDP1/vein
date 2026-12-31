@@ -221,6 +221,57 @@ test "paste inserts multiline text from the receive buffer" {
     assert a.mode is Mode.ConfirmQuit
 }
 
+priv fn paste_bytes(mut a: App, rx: [u8]) -> Effect {
+    let span: std.bytes.Span = std.bytes.Span { off: 0u32, len: rx.len.to_u32() }
+    let ev: terminal.Event = terminal.Event.Paste { span }
+    App.handle_event(mut a, ev, rx)
+}
+
+test "paste never changes the document in review or external dialogs" {
+    let a: App = App.new("f.txt", "base", 80u64, 24u64)
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    App.set_disk_state(mut a, true, "base")
+    App.show_save_review(mut a)
+    assert paste_bytes(mut a, "evil") == Effect.None
+    assert a.mode is Mode.SaveReview
+    assert a.editor.text() == "xbase"
+    App.show_external_change(mut a, true, "disk")
+    assert paste_bytes(mut a, "evil") == Effect.None
+    assert a.mode is Mode.ExternalChange
+    assert a.editor.text() == "xbase"
+    App.offer_recovery(mut a, "journal")
+    assert paste_bytes(mut a, "evil") == Effect.None
+    assert a.mode is Mode.Recover
+    assert a.editor.text() == "xbase"
+    assert a.editor.is_dirty()
+    let b: App = App.new("f.txt", "base", 80u64, 24u64)
+    assert press(mut b, 'x', 0u8) == Effect.Redraw
+    assert press(mut b, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert paste_bytes(mut b, "evil") == Effect.None
+    assert b.mode is Mode.ConfirmQuit
+    assert b.editor.text() == "xbase"
+}
+
+test "paste feeds prompts and palette search instead of the document" {
+    let a: App = App.new("f.txt", "alpha beta", 80u64, 24u64)
+    assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    assert paste_bytes(mut a, "find") == Effect.Redraw
+    assert a.palette_query == "find"
+    assert a.palette_matches.len() > 0u64
+    assert a.editor.text() == "alpha beta"
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert press(mut a, 'f', terminal.MOD_CTRL) == Effect.Redraw
+    assert paste_bytes(mut a, "beta") == Effect.Redraw
+    assert a.find_query == "beta"
+    assert a.editor.text() == "alpha beta"
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert press(mut a, 's', terminal.MOD_ALT) == Effect.Redraw
+    assert paste_bytes(mut a, "new.txt") == Effect.Redraw
+    assert a.prompt == "f.txtnew.txt"
+    assert a.editor.text() == "alpha beta"
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+}
+
 test "resize updates size and keeps the cursor visible" {
     let a: App = App.new("f.txt", "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14", 80u64, 24u64)
     for _ in 0..14 {
