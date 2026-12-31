@@ -1,0 +1,464 @@
+// Core text model: buffer, cursor, editing, undo/redo. No OS, no terminal.
+namespace vein
+
+@derive(std.Eq, std.Show, Copy)
+pub struct Cursor {
+    pub row: u64 = 0u64,
+    pub col: u64 = 0u64,
+}
+
+pub struct Buffer {
+    pub lines: Vec<str>,
+    pub eol: str,
+    pub ends_with_newline: bool,
+}
+
+pub fn Buffer.from_text(content: str) -> Buffer {
+    let eol: str = if std.text.contains(content, "\r\n") { "\r\n" } else { "\n" }
+    if content.len() == 0u64 {
+        let lines: Vec<str> = [""]
+        return Buffer { lines, eol, ends_with_newline: false }
+    }
+    let ends: bool = content.ends_with("\n")
+    let parts: Vec<str> = std.text.split(content, "\n")
+    let count: u64 = if ends { parts.len() - 1u64 } else { parts.len() }
+    let lines: Vec<str> = Vec.with_capacity<str>(count)
+    for i in 0..count {
+        let raw: str = parts[i]
+        if eol == "\r\n" && raw.ends_with("\r") {
+            lines.push(raw[0..raw.len() - 1u64].clone())
+        } else {
+            lines.push(raw.clone())
+        }
+    }
+    if lines.len() == 0u64 {
+        lines.push("")
+    }
+    Buffer { lines, eol, ends_with_newline: ends }
+}
+
+pub fn Buffer.to_text(b: Buffer) -> str {
+    let out: str = std.text.join(b.lines, b.eol)
+    if b.ends_with_newline {
+        out.push(b.eol)
+    }
+    out
+}
+
+pub fn Buffer.line_count(b: Buffer) -> u64 {
+    b.lines.len()
+}
+
+pub fn Buffer.line(b: Buffer, row: u64) -> str {
+    if row >= b.lines.len() {
+        return ""
+    }
+    b.lines[row].clone()
+}
+
+priv fn next_col(line: str, col: u64) -> u64 {
+    if col >= line.len() {
+        return line.len()
+    }
+    let d = std.text.decode_char(line, col)
+    col + d.len
+}
+
+priv fn prev_col(line: str, col: u64) -> u64 {
+    if col == 0u64 {
+        return 0u64
+    }
+    let i = col - 1u64
+    while i > 0u64 && !line.is_char_boundary(i) {
+        i -= 1u64
+    }
+    i
+}
+
+priv fn scalar_count(line: str) -> u64 {
+    let n = 0u64
+    let i = 0u64
+    while i < line.len() {
+        let d = std.text.decode_char(line, i)
+        i += d.len
+        n += 1u64
+    }
+    n
+}
+
+priv fn scalar_to_col(line: str, index: u64) -> u64 {
+    let i = 0u64
+    let k = 0u64
+    while k < index && i < line.len() {
+        let d = std.text.decode_char(line, i)
+        i += d.len
+        k += 1u64
+    }
+    i
+}
+
+priv fn col_to_scalar(line: str, col: u64) -> u64 {
+    let i = 0u64
+    let k = 0u64
+    while i < col && i < line.len() {
+        let d = std.text.decode_char(line, i)
+        i += d.len
+        k += 1u64
+    }
+    k
+}
+
+priv fn concat3(a: str, b: str, c: str) -> str {
+    let out: str = std.text.with_capacity(a.len + b.len + c.len)
+    out.push(a)
+    out.push(b)
+    out.push(c)
+    out
+}
+
+priv fn concat2(a: str, b: str) -> str {
+    let out: str = std.text.with_capacity(a.len + b.len)
+    out.push(a)
+    out.push(b)
+    out
+}
+
+priv fn splice_lines(mut lines: Vec<str>, row: u64, remove_count: u64, insert: Vec<str>) -> bool {
+    for _ in 0..remove_count {
+        if lines.try_remove(row) is Option.None {
+            return false
+        }
+    }
+    for i in 0..insert.len() {
+        let inserted: bool = try {
+            lines.insert(row + i, insert[i].clone())?
+            true
+        } catch {
+            NotFound { .. } => false,
+        }
+        if !inserted {
+            return false
+        }
+    }
+    true
+}
+
+struct Change {
+    row: u64,
+    old_lines: Vec<str>,
+    new_lines: Vec<str>,
+    old_cursor: Cursor,
+    new_cursor: Cursor,
+    old_ends: bool,
+    new_ends: bool,
+    rev_before: u64,
+    rev_after: u64,
+}
+
+pub struct Editor {
+    pub buffer: Buffer,
+    pub cursor: Cursor,
+    goal: Option<u64>,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+    rev: u64,
+    saved_rev: u64,
+    next_rev: u64,
+}
+
+pub fn Editor.new(content: str) -> Editor {
+    Editor {
+        buffer: Buffer.from_text(content),
+        cursor: Cursor {},
+        goal: Option<u64>.None,
+        undo: Vec.new<Change>(),
+        redo: Vec.new<Change>(),
+        rev: 0u64,
+        saved_rev: 0u64,
+        next_rev: 1u64,
+    }
+}
+
+pub fn Editor.line_count(e: Editor) -> u64 {
+    e.buffer.lines.len()
+}
+
+pub fn Editor.line_str(e: Editor, row: u64) -> str {
+    Buffer.line(e.buffer, row)
+}
+
+pub fn Editor.scalar_col(e: Editor) -> u64 {
+    let line: str = Buffer.line(e.buffer, e.cursor.row)
+    col_to_scalar(line, e.cursor.col)
+}
+
+/// 1-based `(line, column)` where the column counts Unicode scalars.
+pub fn Editor.position(e: Editor) -> (u64, u64) {
+    (e.cursor.row + 1u64, Editor.scalar_col(e) + 1u64)
+}
+
+pub fn Editor.text(e: Editor) -> str {
+    Buffer.to_text(e.buffer)
+}
+
+pub fn Editor.is_dirty(e: Editor) -> bool {
+    e.rev != e.saved_rev
+}
+
+pub fn Editor.mark_saved(mut e: Editor) {
+    e.saved_rev = e.rev
+}
+
+priv fn push_change(
+    mut e: Editor,
+    row: u64,
+    move old_lines: Vec<str>,
+    move new_lines: Vec<str>,
+    old_cursor: Cursor,
+    new_cursor: Cursor,
+    old_ends: bool,
+) {
+    let before: u64 = e.rev
+    let after: u64 = e.next_rev
+    e.next_rev += 1u64
+    e.rev = after
+    e.undo.push(Change {
+        row,
+        old_lines,
+        new_lines,
+        old_cursor,
+        new_cursor,
+        old_ends,
+        new_ends: e.buffer.ends_with_newline,
+        rev_before: before,
+        rev_after: after,
+    })
+    e.redo.clear()
+    e.cursor = new_cursor
+    e.goal = Option<u64>.None
+}
+
+priv fn restore(mut e: Editor, c: Change, to_old: bool) {
+    let count: u64 = if to_old { c.new_lines.len() } else { c.old_lines.len() }
+    let source: Vec<str> = if to_old { c.old_lines.clone() } else { c.new_lines.clone() }
+    let _ = splice_lines(mut e.buffer.lines, c.row, count, source)
+    e.buffer.ends_with_newline = if to_old { c.old_ends } else { c.new_ends }
+    e.cursor = if to_old { c.old_cursor } else { c.new_cursor }
+    e.rev = if to_old { c.rev_before } else { c.rev_after }
+    e.goal = Option<u64>.None
+}
+
+pub fn Editor.undo(mut e: Editor) -> bool {
+    let .Some(c) = e.undo.try_pop() else { return false }
+    restore(mut e, c, true)
+    e.redo.push(c)
+    true
+}
+
+pub fn Editor.redo(mut e: Editor) -> bool {
+    let .Some(c) = e.redo.try_pop() else { return false }
+    restore(mut e, c, false)
+    e.undo.push(c)
+    true
+}
+
+/// Inserts `text` at the cursor. Newlines split lines; `\r\n` and `\r` become `\n`.
+pub fn Editor.insert_text(mut e: Editor, text: str) -> bool {
+    if text.len() == 0u64 {
+        return false
+    }
+    let normalized: str = std.text.with_capacity(text.len)
+    for c in text.chars() {
+        if c == '\r' {
+            normalized.push("\n")
+        } else {
+            normalized.push_scalar(c)
+        }
+    }
+    let row: u64 = e.cursor.row
+    let col: u64 = e.cursor.col
+    let line: str = e.buffer.lines[row].clone()
+    let old_cursor: Cursor = e.cursor
+    let old_lines: Vec<str> = [line.clone()]
+    let old_ends: bool = e.buffer.ends_with_newline
+    let parts: Vec<str> = std.text.split(normalized, "\n")
+    let new_lines: Vec<str> = Vec.with_capacity<str>(parts.len())
+    let last: u64 = parts.len() - 1u64
+    for i in 0..parts.len() {
+        let piece: str = parts[i]
+        if parts.len() == 1u64 {
+            new_lines.push(concat3(line[0..col], piece, line[col..line.len()]))
+        } else if i == 0u64 {
+            new_lines.push(concat2(line[0..col], piece))
+        } else if i == last {
+            new_lines.push(concat2(piece, line[col..line.len()]))
+        } else {
+            new_lines.push(piece.clone())
+        }
+    }
+    let new_col: u64 = if parts.len() == 1u64 { col + parts[last].len() } else { parts[last].len() }
+    let new_cursor: Cursor = Cursor { row: row + last, col: new_col }
+    let _ = splice_lines(mut e.buffer.lines, row, 1u64, new_lines)
+    push_change(mut e, row, move old_lines, move new_lines, old_cursor, new_cursor, old_ends)
+    true
+}
+
+pub fn Editor.insert_newline(mut e: Editor) -> bool {
+    let row: u64 = e.cursor.row
+    let col: u64 = e.cursor.col
+    let line: str = e.buffer.lines[row].clone()
+    let old_cursor: Cursor = e.cursor
+    let old_ends: bool = e.buffer.ends_with_newline
+    let old_lines: Vec<str> = [line.clone()]
+    let new_lines: Vec<str> = [line[0..col].clone(), line[col..line.len()].clone()]
+    let new_cursor: Cursor = Cursor { row: row + 1u64, col: 0u64 }
+    let _ = splice_lines(mut e.buffer.lines, row, 1u64, new_lines)
+    push_change(mut e, row, move old_lines, move new_lines, old_cursor, new_cursor, old_ends)
+    true
+}
+
+pub fn Editor.backspace(mut e: Editor) -> bool {
+    let row: u64 = e.cursor.row
+    let col: u64 = e.cursor.col
+    let old_cursor: Cursor = e.cursor
+    let old_ends: bool = e.buffer.ends_with_newline
+    if col > 0u64 {
+        let line: str = e.buffer.lines[row].clone()
+        let pcol: u64 = prev_col(line, col)
+        let old_lines: Vec<str> = [line.clone()]
+        let new_lines: Vec<str> = [concat2(line[0..pcol], line[col..line.len()])]
+        let new_cursor: Cursor = Cursor { row, col: pcol }
+        let _ = splice_lines(mut e.buffer.lines, row, 1u64, new_lines)
+        push_change(mut e, row, move old_lines, move new_lines, old_cursor, new_cursor, old_ends)
+        return true
+    }
+    if row > 0u64 {
+        let prev: str = e.buffer.lines[row - 1u64].clone()
+        let cur: str = e.buffer.lines[row].clone()
+        let old_lines: Vec<str> = [prev.clone(), cur.clone()]
+        let new_lines: Vec<str> = [concat2(prev, cur)]
+        let new_cursor: Cursor = Cursor { row: row - 1u64, col: prev.len() }
+        let _ = splice_lines(mut e.buffer.lines, row - 1u64, 2u64, new_lines)
+        push_change(mut e, row - 1u64, move old_lines, move new_lines, old_cursor, new_cursor, old_ends)
+        return true
+    }
+    false
+}
+
+pub fn Editor.delete_forward(mut e: Editor) -> bool {
+    let row: u64 = e.cursor.row
+    let col: u64 = e.cursor.col
+    let old_cursor: Cursor = e.cursor
+    let old_ends: bool = e.buffer.ends_with_newline
+    let line: str = e.buffer.lines[row].clone()
+    if col < line.len() {
+        let ncol: u64 = next_col(line, col)
+        let old_lines: Vec<str> = [line.clone()]
+        let new_lines: Vec<str> = [concat2(line[0..col], line[ncol..line.len()])]
+        let _ = splice_lines(mut e.buffer.lines, row, 1u64, new_lines)
+        push_change(mut e, row, move old_lines, move new_lines, old_cursor, old_cursor, old_ends)
+        return true
+    }
+    if row + 1u64 < e.buffer.lines.len() {
+        let next: str = e.buffer.lines[row + 1u64].clone()
+        let old_lines: Vec<str> = [line.clone(), next.clone()]
+        let new_lines: Vec<str> = [concat2(line, next)]
+        let _ = splice_lines(mut e.buffer.lines, row, 2u64, new_lines)
+        push_change(mut e, row, move old_lines, move new_lines, old_cursor, old_cursor, old_ends)
+        return true
+    }
+    if e.buffer.ends_with_newline {
+        e.buffer.ends_with_newline = false
+        let old_lines: Vec<str> = [line.clone()]
+        let new_lines: Vec<str> = [line.clone()]
+        push_change(mut e, row, move old_lines, move new_lines, old_cursor, old_cursor, old_ends)
+        return true
+    }
+    false
+}
+
+pub fn Editor.move_left(mut e: Editor) {
+    e.goal = Option<u64>.None
+    let line: str = e.buffer.lines[e.cursor.row].clone()
+    if e.cursor.col > 0u64 {
+        e.cursor.col = prev_col(line, e.cursor.col)
+    } else if e.cursor.row > 0u64 {
+        e.cursor.row -= 1u64
+        e.cursor.col = e.buffer.lines[e.cursor.row].len()
+    }
+}
+
+pub fn Editor.move_right(mut e: Editor) {
+    e.goal = Option<u64>.None
+    let line: str = e.buffer.lines[e.cursor.row].clone()
+    if e.cursor.col < line.len() {
+        e.cursor.col = next_col(line, e.cursor.col)
+    } else if e.cursor.row + 1u64 < e.buffer.lines.len() {
+        e.cursor.row += 1u64
+        e.cursor.col = 0u64
+    }
+}
+
+fn current_goal(e: Editor) -> u64 {
+    match e.goal {
+        Option.Some(g) => g,
+        Option.None => {
+            let line: str = e.buffer.lines[e.cursor.row].clone()
+            col_to_scalar(line, e.cursor.col)
+        },
+    }
+}
+
+pub fn Editor.move_up(mut e: Editor) {
+    let g: u64 = current_goal(e)
+    e.goal = Option<u64>.Some { value: g }
+    if e.cursor.row > 0u64 {
+        e.cursor.row -= 1u64
+    }
+    let line: str = e.buffer.lines[e.cursor.row].clone()
+    e.cursor.col = scalar_to_col(line, g)
+}
+
+pub fn Editor.move_down(mut e: Editor) {
+    let g: u64 = current_goal(e)
+    e.goal = Option<u64>.Some { value: g }
+    if e.cursor.row + 1u64 < e.buffer.lines.len() {
+        e.cursor.row += 1u64
+    }
+    let line: str = e.buffer.lines[e.cursor.row].clone()
+    e.cursor.col = scalar_to_col(line, g)
+}
+
+pub fn Editor.move_home(mut e: Editor) {
+    e.goal = Option<u64>.None
+    e.cursor.col = 0u64
+}
+
+pub fn Editor.move_end(mut e: Editor) {
+    e.goal = Option<u64>.None
+    e.cursor.col = e.buffer.lines[e.cursor.row].len()
+}
+
+pub fn Editor.page_up(mut e: Editor, rows: u64) {
+    let step: u64 = if rows == 0u64 { 1u64 } else { rows }
+    let g: u64 = current_goal(e)
+    e.goal = Option<u64>.Some { value: g }
+    e.cursor.row = if e.cursor.row > step { e.cursor.row - step } else { 0u64 }
+    let line: str = e.buffer.lines[e.cursor.row].clone()
+    e.cursor.col = scalar_to_col(line, g)
+}
+
+pub fn Editor.page_down(mut e: Editor, rows: u64) {
+    let step: u64 = if rows == 0u64 { 1u64 } else { rows }
+    let g: u64 = current_goal(e)
+    e.goal = Option<u64>.Some { value: g }
+    let last: u64 = e.buffer.lines.len() - 1u64
+    e.cursor.row = if e.cursor.row + step < last { e.cursor.row + step } else { last }
+    let line: str = e.buffer.lines[e.cursor.row].clone()
+    e.cursor.col = scalar_to_col(line, g)
+}
+
+/// Scalar count of line `row`; used by tests and display helpers.
+pub fn Editor.scalar_len(e: Editor, row: u64) -> u64 {
+    scalar_count(Buffer.line(e.buffer, row))
+}

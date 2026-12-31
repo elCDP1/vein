@@ -1,0 +1,235 @@
+// Unit tests for the pure core: buffer, cursor, editing, undo/redo.
+namespace vein
+
+test "empty buffer has one empty line and round-trips" {
+    let b: Buffer = Buffer.from_text("")
+    assert b.line_count() == 1u64
+    assert b.line(0u64) == ""
+    assert Buffer.to_text(b) == ""
+    let e: Editor = Editor.new("")
+    assert e.line_count() == 1u64
+    assert e.text() == ""
+    assert !e.is_dirty()
+}
+
+test "plain text round-trips with and without final newline" {
+    let a: Buffer = Buffer.from_text("hello\nworld")
+    assert a.line_count() == 2u64
+    assert a.eol == "\n"
+    assert !a.ends_with_newline
+    assert Buffer.to_text(a) == "hello\nworld"
+    let b: Buffer = Buffer.from_text("hello\nworld\n")
+    assert b.line_count() == 2u64
+    assert b.ends_with_newline
+    assert Buffer.to_text(b) == "hello\nworld\n"
+    let c: Buffer = Buffer.from_text("\n")
+    assert c.line_count() == 1u64
+    assert c.ends_with_newline
+    assert Buffer.to_text(c) == "\n"
+}
+
+test "crlf is detected, hidden from lines and preserved on save" {
+    let b: Buffer = Buffer.from_text("one\r\ntwo\r\n")
+    assert b.eol == "\r\n"
+    assert b.line_count() == 2u64
+    assert b.line(0u64) == "one"
+    assert b.line(1u64) == "two"
+    assert Buffer.to_text(b) == "one\r\ntwo\r\n"
+    let e: Editor = Editor.new("x\r\ny")
+    assert e.insert_text("!")
+    assert e.text() == "!x\r\ny"
+    assert e.line_str(0u64) == "!x"
+    assert e.line_str(1u64) == "y"
+}
+
+test "insert and delete scalars in utf-8 text" {
+    let e: Editor = Editor.new("ñandú")
+    e.move_end()
+    assert e.cursor.col == 7u64
+    assert e.insert_text("😀")
+    assert e.text() == "ñandú😀"
+    assert e.backspace()
+    assert e.text() == "ñandú"
+    e.move_home()
+    assert e.insert_text("漢")
+    assert e.text() == "漢ñandú"
+    assert e.position() == (1u64, 2u64)
+    e.move_left()
+    assert e.delete_forward()
+    assert e.text() == "ñandú"
+    assert e.position() == (1u64, 1u64)
+}
+
+test "movement follows scalar boundaries across lines" {
+    let e: Editor = Editor.new("añ😀b\n漢字")
+    e.move_end()
+    assert e.cursor.col == 8u64
+    assert e.position() == (1u64, 5u64)
+    e.move_left()
+    assert e.position() == (1u64, 4u64)
+    e.move_right()
+    assert e.position() == (1u64, 5u64)
+    e.move_right()
+    assert e.cursor == Cursor { row: 1u64, col: 0u64 }
+    e.move_end()
+    assert e.position() == (2u64, 3u64)
+    e.move_left()
+    e.move_left()
+    assert e.position() == (2u64, 1u64)
+    e.move_left()
+    assert e.cursor == Cursor { row: 0u64, col: 8u64 }
+    e.move_home()
+    assert e.cursor == Cursor { row: 0u64, col: 0u64 }
+}
+
+test "up and down keep a goal column and clamp on short lines" {
+    let e: Editor = Editor.new("abcdef\nxy\nabcdef")
+    e.move_end()
+    e.move_left()
+    e.move_left()
+    assert e.position() == (1u64, 5u64)
+    e.move_down()
+    assert e.position() == (2u64, 3u64)
+    e.move_down()
+    assert e.position() == (3u64, 5u64)
+    e.move_up()
+    assert e.position() == (2u64, 3u64)
+    e.move_up()
+    assert e.position() == (1u64, 5u64)
+    e.move_left()
+    e.move_down()
+    assert e.position() == (2u64, 3u64)
+    e.move_down()
+    assert e.position() == (3u64, 4u64)
+}
+
+test "page up and page down move by viewport rows" {
+    let e: Editor = Editor.new("0\n1\n2\n3\n4\n5\n6\n7\n8\n9")
+    e.page_down(5u64)
+    assert e.position() == (6u64, 1u64)
+    e.page_down(5u64)
+    assert e.position() == (10u64, 1u64)
+    e.page_down(5u64)
+    assert e.position() == (10u64, 1u64)
+    e.page_up(4u64)
+    assert e.position() == (6u64, 1u64)
+    e.page_up(99u64)
+    assert e.position() == (1u64, 1u64)
+}
+
+test "newline split, backspace merge and delete forward merge" {
+    let e: Editor = Editor.new("hello world")
+    e.move_end()
+    e.move_left()
+    e.move_left()
+    e.move_left()
+    e.move_left()
+    e.move_left()
+    e.move_left()
+    assert e.insert_newline()
+    assert e.line_count() == 2u64
+    assert e.line_str(0u64) == "hello"
+    assert e.line_str(1u64) == " world"
+    assert e.cursor == Cursor { row: 1u64, col: 0u64 }
+    assert e.backspace()
+    assert e.line_count() == 1u64
+    assert e.text() == "hello world"
+    assert e.cursor == Cursor { row: 0u64, col: 5u64 }
+    assert e.delete_forward()
+    assert e.text() == "helloworld"
+    e.move_home()
+    assert !e.backspace()
+}
+
+test "final newline is managed and undone correctly" {
+    let e: Editor = Editor.new("line")
+    e.move_end()
+    assert e.insert_newline()
+    assert e.text() == "line\n"
+    assert e.line_count() == 2u64
+    assert e.backspace()
+    assert e.text() == "line"
+    assert e.line_count() == 1u64
+    let f: Editor = Editor.new("line\n")
+    f.move_end()
+    assert f.delete_forward()
+    assert f.text() == "line"
+    assert !f.buffer.ends_with_newline
+    assert f.undo()
+    assert f.text() == "line\n"
+    assert f.buffer.ends_with_newline
+    assert f.delete_forward()
+    assert f.text() == "line"
+}
+
+test "multiline paste splits lines and one undo restores it" {
+    let e: Editor = Editor.new("ab")
+    e.move_right()
+    assert e.insert_text("one\ntwo\nthree")
+    assert e.text() == "aone\ntwo\nthreeb"
+    assert e.line_count() == 3u64
+    assert e.position() == (3u64, 6u64)
+    assert e.undo()
+    assert e.text() == "ab"
+    assert e.line_count() == 1u64
+}
+
+test "undo and redo restore text, cursor and dirty state" {
+    let e: Editor = Editor.new("base")
+    e.move_end()
+    assert !e.is_dirty()
+    assert e.insert_text("!")
+    assert e.is_dirty()
+    assert e.insert_newline()
+    assert e.insert_text("more")
+    assert e.text() == "base!\nmore"
+    assert e.undo()
+    assert e.text() == "base!\n"
+    assert e.undo()
+    assert e.text() == "base!"
+    assert e.redo()
+    assert e.text() == "base!\n"
+    assert e.redo()
+    assert e.text() == "base!\nmore"
+    assert !e.redo()
+}
+
+test "saved revision makes undo back to a previous state dirty or clean" {
+    let e: Editor = Editor.new("abc")
+    e.move_end()
+    assert e.insert_text("d")
+    assert e.is_dirty()
+    e.mark_saved()
+    assert !e.is_dirty()
+    assert e.insert_text("e")
+    assert e.is_dirty()
+    assert e.undo()
+    assert !e.is_dirty()
+    assert e.undo()
+    assert e.is_dirty()
+    assert e.redo()
+    assert !e.is_dirty()
+}
+
+test "a new edit clears the redo stack" {
+    let e: Editor = Editor.new("a")
+    e.move_end()
+    assert e.insert_text("b")
+    assert e.insert_text("c")
+    assert e.undo()
+    assert e.text() == "ab"
+    assert e.insert_text("x")
+    assert !e.redo()
+    assert e.text() == "abx"
+}
+
+test "long single line edits work at the end" {
+    let big: str = std.text.repeat("a", 100_000u64)
+    let e: Editor = Editor.new(big)
+    e.move_end()
+    assert e.cursor.col == 100_000u64
+    assert e.insert_text("z")
+    assert e.text().len() == 100_001u64
+    assert e.backspace()
+    assert e.text().len() == 100_000u64
+}
