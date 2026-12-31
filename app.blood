@@ -49,8 +49,10 @@ pub struct App {
     pub disk_exists: bool,
     pub external_text: str,
     pub external_exists: bool,
-    pub warnings: Warnings,
+    pub     warnings: Warnings,
     raw_mixed_eol: bool,
+    save_base_exists: bool,
+    save_base_text: str,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -80,6 +82,8 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         external_exists: false,
         warnings: detected,
         raw_mixed_eol: detected.mixed_eol,
+        save_base_exists: false,
+        save_base_text: "",
         quit_after_save: false,
         quit_now: false,
     }
@@ -290,8 +294,21 @@ pub fn App.set_disk_state(mut a: App, exists: bool, text: str) {
 
 pub fn App.show_save_review(mut a: App) {
     a.mode = Mode.SaveReview
+    a.save_base_exists = a.disk_exists
+    a.save_base_text = a.disk_text.clone()
     a.message = ""
     a.message_is_error = false
+}
+
+/// Re-checks the disk before writing the text the user authorized. If the
+/// disk state differs from the one shown in the dialog, opens the external
+/// change dialog with the new state and returns false.
+pub fn App.confirm_save_target(mut a: App, exists: bool, text: str) -> bool {
+    if exists == a.save_base_exists && text == a.save_base_text {
+        return true
+    }
+    App.show_external_change(mut a, exists, text)
+    false
 }
 
 priv fn App.handle_save_review(mut a: App, ev: terminal.Event) -> Effect {
@@ -303,6 +320,7 @@ priv fn App.handle_save_review(mut a: App, ev: terminal.Event) -> Effect {
     }
     if letter_chord('n', ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
+        a.quit_after_save = false
         a.message = "Save cancelled"
         a.message_is_error = false
         return Effect.Redraw
@@ -313,6 +331,8 @@ priv fn App.handle_save_review(mut a: App, ev: terminal.Event) -> Effect {
 pub fn App.show_external_change(mut a: App, exists: bool, text: str) {
     a.external_exists = exists
     a.external_text = text.clone()
+    a.save_base_exists = exists
+    a.save_base_text = text.clone()
     a.mode = Mode.ExternalChange
     a.message = ""
     a.message_is_error = false
@@ -342,6 +362,7 @@ priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
+        a.quit_after_save = false
         a.message = "Save cancelled"
         a.message_is_error = false
         return Effect.Redraw
