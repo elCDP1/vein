@@ -436,6 +436,43 @@ priv fn append_text(mut s: str, text: str) {
     }
 }
 
+priv fn paste_scalar_ok(code: u32, multiline: bool) -> bool {
+    if code == 0x09u32 {
+        return multiline
+    }
+    if code >= 0x80u32 && code <= 0x9Fu32 {
+        return false
+    }
+    editable_scalar(code)
+}
+
+/// Cleans pasted text for the active target. Editor paste keeps newlines and
+/// tabs and normalizes CRLF/CR to LF; prompt paste is single-line. NUL, DEL,
+/// C0 and C1 controls and excluded scalars are dropped.
+priv fn sanitize_paste(text: str, multiline: bool) -> str {
+    let out: str = std.text.with_capacity(text.len)
+    let after_cr = false
+    for c in text.chars() {
+        if c == '\r' {
+            if multiline && !after_cr {
+                out.push("\n")
+            }
+            after_cr = true
+        } else if c == '\n' {
+            if multiline && !after_cr {
+                out.push("\n")
+            }
+            after_cr = false
+        } else {
+            after_cr = false
+            if paste_scalar_ok(c, multiline) {
+                out.push_scalar(c)
+            }
+        }
+    }
+    out
+}
+
 priv fn drop_last_scalar(mut s: str) {
     if s.len() == 0u64 {
         return
@@ -463,8 +500,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         }
         let raw: str = std.text.from_utf8_lossy(rx[off..off + len])
         if a.mode is .Palette {
-            if raw.len() > 0u64 {
-                append_text(mut a.palette_query, raw)
+            let clean: str = sanitize_paste(raw, false)
+            if clean.len() > 0u64 {
+                append_text(mut a.palette_query, clean)
                 a.palette_index = 0u64
                 App.palette_filter(mut a)
                 return Effect.Redraw
@@ -472,8 +510,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
             return Effect.None
         }
         if a.mode is .SaveAs {
-            if raw.len() > 0u64 {
-                append_text(mut a.prompt, raw)
+            let clean: str = sanitize_paste(raw, false)
+            if clean.len() > 0u64 {
+                append_text(mut a.prompt, clean)
                 a.message = ""
                 a.message_is_error = false
                 return Effect.Redraw
@@ -481,8 +520,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
             return Effect.None
         }
         if a.mode is .Find {
-            if raw.len() > 0u64 {
-                append_text(mut a.find_query, raw)
+            let clean: str = sanitize_paste(raw, false)
+            if clean.len() > 0u64 {
+                append_text(mut a.find_query, clean)
                 a.find_fresh = true
                 a.message = ""
                 a.message_is_error = false
@@ -491,8 +531,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
             return Effect.None
         }
         if a.mode is .Edit {
+            let clean: str = sanitize_paste(raw, true)
             a.message = ""
-            if a.editor.insert_text(raw) {
+            if a.editor.insert_text(clean) {
                 App.refresh_warnings(mut a)
                 App.ensure_visible(mut a)
                 return Effect.Redraw
