@@ -1,0 +1,285 @@
+// Editor application state and key handling. Pure logic: no terminal, no filesystem.
+namespace vein
+
+@derive(Copy, std.Eq)
+pub enum Msg {
+    Noop,
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Mode {
+    Edit,
+    ConfirmQuit,
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Effect {
+    None,
+    Redraw,
+    Save,
+    Quit,
+}
+
+pub struct App {
+    pub path: str,
+    pub editor: Editor,
+    pub mode: Mode,
+    pub width: u64,
+    pub height: u64,
+    pub scroll_top: u64,
+    pub message: str,
+    pub message_is_error: bool,
+    quit_after_save: bool,
+    quit_now: bool,
+}
+
+pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
+    App {
+        path: path.clone(),
+        editor: Editor.new(content),
+        mode: Mode.Edit,
+        width: if cols > 0u64 { cols } else { 80u64 },
+        height: if rows > 0u64 { rows } else { 24u64 },
+        scroll_top: 0u64,
+        message: "",
+        message_is_error: false,
+        quit_after_save: false,
+        quit_now: false,
+    }
+}
+
+pub fn App.is_basic(a: App) -> bool {
+    a.width < 40u64 || a.height < 10u64
+}
+
+pub fn App.text_rows(a: App) -> u64 {
+    if App.is_basic(a) {
+        if a.height > 1u64 { a.height - 1u64 } else { 1u64 }
+    } else if a.height > 2u64 {
+        a.height - 2u64
+    } else {
+        1u64
+    }
+}
+
+pub fn App.set_size(mut a: App, cols: u64, rows: u64) {
+    a.width = if cols > 0u64 { cols } else { 1u64 }
+    a.height = if rows > 0u64 { rows } else { 1u64 }
+}
+
+pub fn App.ensure_visible(mut a: App) {
+    let rows: u64 = App.text_rows(a)
+    let row: u64 = a.editor.cursor.row
+    if row < a.scroll_top {
+        a.scroll_top = row
+    } else if row >= a.scroll_top + rows {
+        a.scroll_top = row - rows + 1u64
+    }
+    let last_row: u64 = a.editor.line_count() - 1u64
+    if a.scroll_top > last_row {
+        a.scroll_top = last_row
+    }
+}
+
+pub fn App.should_quit(a: App) -> bool {
+    a.quit_now
+}
+
+pub fn App.finish_save(mut a: App, ok: bool, err: str) {
+    if ok {
+        a.editor.mark_saved()
+        a.message = "Saved"
+        a.message_is_error = false
+        if a.quit_after_save {
+            a.quit_now = true
+        }
+    } else {
+        a.message = "Save failed: ${err}"
+        a.message_is_error = true
+    }
+    a.quit_after_save = false
+}
+
+priv fn letter_chord(c: u32, ev: terminal.Event) -> bool {
+    tui.matches_chord(tui.chord(c, 0u8), ev) || tui.matches_chord(tui.chord(c, terminal.MOD_SHIFT), ev)
+}
+
+priv fn editable_scalar(code: u32) -> bool {
+    if code < 0x20u32 || code == 127u32 || code > 0x10FFFFu32 {
+        return false
+    }
+    if code >= 0xD800u32 && code <= 0xDFFFu32 {
+        return false
+    }
+    if code >= 0xE000u32 && code <= 0xF8FFu32 {
+        return false
+    }
+    true
+}
+
+pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
+    if ev is terminal.Event.Resize { cols, rows, .. } {
+        let nc: u64 = if cols > 0u32 { cols.to_u64() } else { a.width }
+        let nr: u64 = if rows > 0u32 { rows.to_u64() } else { a.height }
+        App.set_size(mut a, nc, nr)
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if ev is terminal.Event.Paste { span } {
+        if a.mode is .ConfirmQuit {
+            return Effect.None
+        }
+        let off: u64 = span.off.to_u64()
+        let len: u64 = span.len.to_u64()
+        if off + len > rx.len() {
+            return Effect.None
+        }
+        let text: str = std.text.from_utf8_lossy(rx[off..off + len])
+        a.message = ""
+        if a.editor.insert_text(text) {
+            App.ensure_visible(mut a)
+            return Effect.Redraw
+        }
+        return Effect.None
+    }
+    if ev is terminal.Event.Key { code, mods, kind, .. } {
+        if kind == terminal.KEY_RELEASE {
+            return Effect.None
+        }
+        if a.mode is .ConfirmQuit {
+            return App.handle_confirm(mut a, ev)
+        }
+        return App.handle_edit(mut a, ev, code, mods)
+    }
+    Effect.None
+}
+
+priv fn App.handle_confirm(mut a: App, ev: terminal.Event) -> Effect {
+    if letter_chord('s', ev) {
+        a.mode = Mode.Edit
+        a.message = ""
+        if a.path.len() == 0u64 {
+            a.message = "No file name: cannot save"
+            a.message_is_error = true
+            return Effect.Redraw
+        }
+        a.quit_after_save = true
+        return Effect.Save
+    }
+    if letter_chord('n', ev) {
+        a.mode = Mode.Edit
+        a.quit_now = true
+        return Effect.Quit
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.message = ""
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
+priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
+    if tui.matches_chord(tui.chord('q', terminal.MOD_CTRL), ev) || tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+        if a.editor.is_dirty() {
+            a.mode = Mode.ConfirmQuit
+            a.message = ""
+            return Effect.Redraw
+        }
+        return Effect.Quit
+    }
+    a.message = ""
+    if tui.matches_chord(tui.chord('s', terminal.MOD_CTRL), ev) {
+        if a.path.len() == 0u64 {
+            a.message = "No file name: open a file to save"
+            a.message_is_error = true
+            return Effect.Redraw
+        }
+        a.quit_after_save = false
+        return Effect.Save
+    }
+    if tui.matches_chord(tui.chord('z', terminal.MOD_CTRL), ev) {
+        let _ = a.editor.undo()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord('y', terminal.MOD_CTRL), ev) {
+        let _ = a.editor.redo()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    let mask: u8 = terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META
+    if (mods & mask) != 0u8 {
+        return Effect.None
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        let _ = a.editor.insert_newline()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
+        let _ = a.editor.backspace()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DELETE, 0u8), ev) {
+        let _ = a.editor.delete_forward()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0u8), ev) {
+        let _ = a.editor.insert_text("    ")
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_LEFT, 0u8), ev) {
+        a.editor.move_left()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_RIGHT, 0u8), ev) {
+        a.editor.move_right()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
+        a.editor.move_up()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) {
+        a.editor.move_down()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_HOME, 0u8), ev) {
+        a.editor.move_home()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_END, 0u8), ev) {
+        a.editor.move_end()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    let rows: u64 = App.text_rows(a)
+    let page: u64 = if rows > 1u64 { rows - 1u64 } else { 1u64 }
+    if tui.matches_chord(tui.chord(terminal.KEY_PAGE_UP, 0u8), ev) {
+        a.editor.page_up(page)
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_PAGE_DOWN, 0u8), ev) {
+        a.editor.page_down(page)
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if editable_scalar(code) {
+        let s: str = std.text.from_scalar(code)
+        if a.editor.insert_text(s) {
+            App.ensure_visible(mut a)
+            return Effect.Redraw
+        }
+    }
+    Effect.None
+}

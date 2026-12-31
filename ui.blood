@@ -1,0 +1,158 @@
+// Terminal drawing for the editor with pkg/tui. Pure view of App state.
+namespace vein
+
+priv fn digits(n: u64) -> u64 {
+    let x: u64 = if n == 0u64 { 1u64 } else { n }
+    let d = 0u64
+    while x > 0u64 {
+        d += 1u64
+        x /= 10u64
+    }
+    d
+}
+
+priv fn line_number(row: u64, width: u64) -> str {
+    let s: str = "${row + 1u64}"
+    let pad: u64 = if width > s.len() { width - s.len() } else { 0u64 }
+    let out: str = std.text.with_capacity(width + 2u64)
+    for _ in 0..pad {
+        out.push(" ")
+    }
+    out.push(s)
+    out.push(" ")
+    out
+}
+
+priv fn concat_prefix(prefix: str, body: str) -> str {
+    let out: str = std.text.with_capacity(prefix.len + body.len)
+    out.push(prefix)
+    out.push(body)
+    out
+}
+
+priv fn cursor_line(line: str, col: u64) -> str {
+    let c: u64 = if col > line.len() { line.len() } else { col }
+    let out: str = std.text.with_capacity(line.len() + 4u64)
+    out.push(line[0..c])
+    out.push("▏")
+    out.push(line[c..line.len()])
+    out
+}
+
+fn draw_basic(a: App, mut v: tui.View<Msg>) {
+    let t = v.theme()
+    v.col_keyed("root", width: .Fill, height: .Fill) { mut v =>
+        let rows: u64 = App.text_rows(a)
+        let total: u64 = a.editor.line_count()
+        for i in 0..rows {
+            let row: u64 = a.scroll_top + i
+            if row >= total {
+                break
+            }
+            let line: str = a.editor.line_str(row)
+            if row == a.editor.cursor.row {
+                v.text_untrusted(cursor_line(line, a.editor.cursor.col), .{ foreground: t.text.foreground, background: t.selected, width: .Fill, height: .fixed(1) })
+            } else {
+                v.text_untrusted(line, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+            }
+        }
+        if a.height > 1u64 {
+            v.spacer(.Fill, .Fill)
+            v.text("Small terminal: 40x10+ recommended", .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1), dim: true })
+        }
+    }
+}
+
+fn draw_editor(a: App, mut v: tui.View<Msg>) {
+    let t = v.theme()
+    let show_numbers: bool = a.width >= 60u64
+    let total: u64 = a.editor.line_count()
+    let num_width: u64 = digits(total)
+    v.col_keyed("root", width: .Fill, height: .Fill) { mut v =>
+        v.row_keyed("header", width: .Fill, height: .fixed(1), padding: .xy(1, 0), gap: 1) { mut v =>
+            let name: str = if a.path.len() > 0u64 { a.path } else { "[No Name]" }
+            v.text_untrusted(name, .{ foreground: t.text.foreground, bold: true, height: .fixed(1) })
+            if a.editor.is_dirty() {
+                v.text("● modified", .{ foreground: t.accent.foreground, height: .fixed(1) })
+            }
+            v.spacer(.Fill, .fixed(1))
+            let (ln, col) = a.editor.position()
+            v.text("${ln}:${col}", .{ foreground: t.quiet.foreground, height: .fixed(1) })
+        }
+        v.col_keyed("body", width: .Fill, height: .Fill, clip: true) { mut v =>
+            let rows: u64 = App.text_rows(a)
+            for i in 0..rows {
+                let row: u64 = a.scroll_top + i
+                if row >= total {
+                    break
+                }
+                let line: str = a.editor.line_str(row)
+                if row == a.editor.cursor.row {
+                    let shown: str = if show_numbers {
+                        concat_prefix(line_number(row, num_width), cursor_line(line, a.editor.cursor.col))
+                    } else {
+                        cursor_line(line, a.editor.cursor.col)
+                    }
+                    v.text_untrusted(shown, .{ foreground: t.text.foreground, background: t.selected, width: .Fill, height: .fixed(1) })
+                } else {
+                    let shown: str = if show_numbers {
+                        concat_prefix(line_number(row, num_width), line)
+                    } else {
+                        line
+                    }
+                    v.text_untrusted(shown, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                }
+            }
+        }
+        if a.message.len() > 0u64 {
+            let ink = if a.message_is_error { t.danger } else { t.ok }
+            v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
+                v.text_untrusted(a.message, .{ foreground: ink.foreground, attributes: ink.attributes, width: .Fill, height: .fixed(1) })
+            }
+        } else if a.mode is .Edit {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "Ctrl+S", label: "Save" },
+                tui.kit.KeyHint { key: "Ctrl+Z", label: "Undo" },
+                tui.kit.KeyHint { key: "Ctrl+Y", label: "Redo" },
+                tui.kit.KeyHint { key: "Ctrl+Q", label: "Quit" },
+            ]
+            tui.kit.key_hints(mut v, "footer", hints)
+        } else {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "S", label: "Save and quit" },
+                tui.kit.KeyHint { key: "N", label: "Discard" },
+                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
+            ]
+            tui.kit.key_hints(mut v, "footer", hints)
+        }
+    }
+    if a.mode is .ConfirmQuit {
+        let vw: u64 = a.width
+        let dlg_w: u16 = if vw > 48u64 { 44u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+        v.overlay("confirm", tui.Overlay {
+            anchor: .Center,
+            width: .fixed(dlg_w),
+            height: .Hug,
+            background: t.overlay,
+            border: .Rounded,
+            border_color: t.border_focus,
+            padding: .xy(1, 1),
+            gap: 1,
+            backdrop: false,
+            trap_focus: false,
+        }) { mut v =>
+            v.text("Unsaved changes", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
+            v.text("Save changes before quitting?", .{ foreground: t.text.foreground, width: .Fill })
+            v.text("S Save   N Discard   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
+        }
+    }
+}
+
+/// Draws the whole screen from `a`. Repeatable: no state changes.
+pub fn draw(a: App, mut v: tui.View<Msg>) {
+    if App.is_basic(a) {
+        draw_basic(a, mut v)
+    } else {
+        draw_editor(a, mut v)
+    }
+}

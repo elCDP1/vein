@@ -1,0 +1,141 @@
+// Tests for application state, key handling, quit/save flow and paste.
+namespace vein
+
+priv fn key(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn press(mut a: App, code: u32, mods: u8) -> Effect {
+    App.handle_event(mut a, key(code, mods), [])
+}
+
+test "typing inserts text at the cursor and moves it" {
+    let a: App = App.new("f.txt", "", 80u64, 24u64)
+    assert press(mut a, 'h', 0u8) == Effect.Redraw
+    assert press(mut a, 'i', 0u8) == Effect.Redraw
+    assert a.editor.text() == "hi"
+    assert a.editor.is_dirty()
+    assert a.editor.position() == (1u64, 3u64)
+}
+
+test "enter, backspace, delete, tab and navigation keys edit through App" {
+    let a: App = App.new("f.txt", "ab", 80u64, 24u64)
+    assert press(mut a, terminal.KEY_END, 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert press(mut a, 'c', 0u8) == Effect.Redraw
+    assert a.editor.text() == "ab\nc"
+    assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert a.editor.text() == "ab\n"
+    assert press(mut a, terminal.KEY_UP, 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_HOME, 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_DELETE, 0u8) == Effect.Redraw
+    assert a.editor.text() == "b\n"
+    assert press(mut a, terminal.KEY_TAB, 0u8) == Effect.Redraw
+    assert a.editor.text() == "    b\n"
+}
+
+test "ctrl+s requests save; finish_save updates dirty state and message" {
+    let a: App = App.new("f.txt", "abc", 80u64, 24u64)
+    assert press(mut a, 's', terminal.MOD_CTRL) == Effect.Save
+    assert a.editor.is_dirty() == false
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert a.editor.is_dirty()
+    assert press(mut a, 's', terminal.MOD_CTRL) == Effect.Save
+    App.finish_save(mut a, false, "permission denied")
+    assert a.editor.is_dirty()
+    assert a.message_is_error
+    assert a.message == "Save failed: permission denied"
+    assert press(mut a, 's', terminal.MOD_CTRL) == Effect.Save
+    App.finish_save(mut a, true, "")
+    assert !a.editor.is_dirty()
+    assert a.message == "Saved"
+    assert !a.should_quit()
+}
+
+test "unnamed buffer refuses save with a message" {
+    let a: App = App.new("", "abc", 80u64, 24u64)
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert press(mut a, 's', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.message_is_error
+    assert a.message.contains("No file name")
+    assert a.editor.is_dirty()
+}
+
+test "ctrl+q and ctrl+c quit when clean" {
+    let a: App = App.new("f.txt", "abc", 80u64, 24u64)
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Quit
+    let b: App = App.new("f.txt", "abc", 80u64, 24u64)
+    assert press(mut b, 'c', terminal.MOD_CTRL) == Effect.Quit
+}
+
+test "dirty quit asks, escape cancels and n discards" {
+    let a: App = App.new("f.txt", "abc", 80u64, 24u64)
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.ConfirmQuit
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert press(mut a, 'c', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.ConfirmQuit
+    assert press(mut a, 'n', 0u8) == Effect.Quit
+    assert a.should_quit()
+}
+
+test "dirty quit with s saves then quits only when save succeeds" {
+    let a: App = App.new("f.txt", "abc", 80u64, 24u64)
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert press(mut a, 's', 0u8) == Effect.Save
+    assert !a.should_quit()
+    App.finish_save(mut a, false, "disk full")
+    assert !a.should_quit()
+    assert a.mode is Mode.Edit
+    assert a.message_is_error
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert press(mut a, 's', 0u8) == Effect.Save
+    App.finish_save(mut a, true, "")
+    assert a.should_quit()
+}
+
+test "undo and redo shortcuts work and keep the cursor visible" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert a.editor.text() == "xhello"
+    assert press(mut a, 'z', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.editor.text() == "hello"
+    assert press(mut a, 'y', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.editor.text() == "xhello"
+}
+
+test "paste inserts multiline text from the receive buffer" {
+    let a: App = App.new("f.txt", "", 80u64, 24u64)
+    let rx: [u8] = "ab\ncd"
+    let span: std.bytes.Span = std.bytes.Span { off: 0u32, len: 5u32 }
+    let ev: terminal.Event = terminal.Event.Paste { span }
+    assert App.handle_event(mut a, ev, rx) == Effect.Redraw
+    assert a.editor.text() == "ab\ncd"
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.ConfirmQuit
+}
+
+test "resize updates size and keeps the cursor visible" {
+    let a: App = App.new("f.txt", "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14", 80u64, 24u64)
+    for _ in 0..14 {
+        assert press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    }
+    assert a.scroll_top == 0u64
+    let ev: terminal.Event = terminal.Event.Resize { cols: 50u32, rows: 12u32, width: 0u32, height: 0u32, inband: false }
+    assert App.handle_event(mut a, ev, []) == Effect.Redraw
+    assert a.width == 50u64
+    assert a.height == 12u64
+    assert App.text_rows(a) == 10u64
+    assert a.scroll_top == 5u64
+    assert a.editor.cursor.row == 14u64
+}
+
+test "small terminal switches to basic mode and still edits" {
+    let a: App = App.new("f.txt", "hello", 30u64, 8u64)
+    assert App.is_basic(a)
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert a.editor.text() == "xhello"
+}

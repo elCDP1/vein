@@ -1,0 +1,84 @@
+// Headless screen tests for the editor UI using tui.TestApp.
+namespace vein
+
+test "main screen shows file, lines, cursor position and key hints" {
+    let a: App = App.new("notes.txt", "hello\nworld", 80u64, 24u64)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("notes.txt")
+    assert app.contains("hello")
+    assert app.contains("world")
+    assert app.contains("1:1")
+    assert app.contains("Ctrl+S")
+    assert app.contains("Ctrl+Q")
+    assert !app.contains("modified")
+    assert app.row(2u64) == "2 world"
+}
+
+test "modified marker appears after an edit and confirm dialog is drawn" {
+    let a: App = App.new("notes.txt", "hello", 80u64, 24u64)
+    let ev: terminal.Event = terminal.Event.Key { code: 'x', mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, ev, [])
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("modified")
+    assert app.contains("2:1") == false
+    let quit: terminal.Event = terminal.Event.Key { code: 'q', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, quit, [])
+    assert a.mode is Mode.ConfirmQuit
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(a, mut v) }
+    assert app2.contains("Unsaved changes")
+    assert app2.contains("Save changes before quitting?")
+    assert app2.contains("S Save")
+}
+
+test "line numbers are hidden below 60 columns" {
+    let a: App = App.new("f.txt", "hello\nworld", 50u64, 12u64)
+    assert !App.is_basic(a)
+    let app = tui.TestApp.new<Msg>(50u16, 12u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.row(1u64).contains("hello")
+    assert app.row(2u64) == "world"
+    let b: App = App.new("f.txt", "hello\nworld", 80u64, 24u64)
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(b, mut v) }
+    assert app2.row(2u64) == "2 world"
+}
+
+test "small terminal uses basic mode with a warning and no chrome" {
+    let a: App = App.new("f.txt", "hello\nworld", 30u64, 8u64)
+    assert App.is_basic(a)
+    let app = tui.TestApp.new<Msg>(30u16, 8u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("hello")
+    assert !app.contains("modified")
+    assert !app.contains("Ctrl+S")
+    assert app.contains("Small terminal")
+}
+
+test "scrolling draws only visible lines around the cursor" {
+    let lines: str = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14"
+    let a: App = App.new("f.txt", lines, 80u64, 10u64)
+    for _ in 0..12 {
+        let ev: terminal.Event = terminal.Event.Key { code: terminal.KEY_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
+        let _ = App.handle_event(mut a, ev, [])
+    }
+    assert a.scroll_top == 5u64
+    let app = tui.TestApp.new<Msg>(80u16, 10u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("13:1")
+    assert app.row(1u64).contains(" 6 ")
+    assert !app.contains("15 ")
+}
+
+test "message replaces hints in the footer" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    let ev: terminal.Event = terminal.Event.Key { code: 's', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, ev, [])
+    App.finish_save(mut a, true, "")
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Saved")
+    assert !app.contains("Ctrl+S")
+}
