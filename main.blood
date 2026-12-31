@@ -125,9 +125,13 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                         }
                     }
                     if do_save {
-                        if perform_save(mut app) {
-                            quit_ok = true
-                            break false
+                        if app.editor.is_dirty() {
+                            App.show_save_review(mut app)
+                        } else {
+                            if perform_save(mut app) {
+                                quit_ok = true
+                                break false
+                            }
                         }
                     }
                     dirty = true
