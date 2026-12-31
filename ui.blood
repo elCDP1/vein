@@ -147,7 +147,13 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 }
             }
         }
-        if a.mode is .Palette {
+        if a.mode is .Recover {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "R", label: "Restore" },
+                tui.kit.KeyHint { key: "D", label: "Discard" },
+            ]
+            tui.kit.key_hints(mut v, "footer", hints)
+        } else if a.mode is .Palette {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "↑↓", label: "Choose" },
                 tui.kit.KeyHint { key: "Enter", label: "Run" },
@@ -219,6 +225,26 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                     }
                 }
             }
+        }
+    }
+    if a.mode is .Recover {
+        let vw: u64 = a.width
+        let dlg_w: u16 = if vw > 52u64 { 48u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+        v.overlay("recover", tui.Overlay {
+            anchor: .Center,
+            width: .fixed(dlg_w),
+            height: .Hug,
+            background: t.overlay,
+            border: .Rounded,
+            border_color: t.border_focus,
+            padding: .xy(1, 1),
+            gap: 1,
+            backdrop: false,
+            trap_focus: false,
+        }) { mut v =>
+            v.text("Unsaved changes found", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
+            v.text("Restore changes from the last session?", .{ foreground: t.text.foreground, width: .Fill })
+            v.text("R Restore   D Discard", .{ foreground: t.accent.foreground, width: .Fill })
         }
     }
     if a.mode is .ConfirmQuit {

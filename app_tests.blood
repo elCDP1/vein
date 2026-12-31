@@ -323,3 +323,23 @@ test "palette filter returns unique in-range indices" (seed: u64, mut t: std.Tap
         }
     }
 }
+
+test "recovery offer restores or discards journaled text" {
+    let a: App = App.new("f.txt", "disk", 80u64, 24u64)
+    App.offer_recovery(mut a, "journal text")
+    assert a.mode is Mode.Recover
+    assert press(mut a, 'x', 0u8) == Effect.None
+    assert a.mode is Mode.Recover
+    assert press(mut a, 'r', 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.editor.text() == "journal text"
+    assert a.editor.is_dirty()
+    assert a.message == "Recovered"
+    let b: App = App.new("f.txt", "disk", 80u64, 24u64)
+    App.offer_recovery(mut b, "journal text")
+    assert press(mut b, 'd', 0u8) == Effect.ClearJournal
+    assert b.mode is Mode.Edit
+    assert b.editor.text() == "disk"
+    assert !b.editor.is_dirty()
+    assert b.message == "Recovery discarded"
+}

@@ -209,6 +209,11 @@ pub fn Editor.mark_saved(mut e: Editor) {
     e.saved_rev = e.rev
 }
 
+/// Marks the buffer as having unsaved changes, for recovered text.
+pub fn Editor.mark_unsaved(mut e: Editor) {
+    e.saved_rev = std.u64.MAX
+}
+
 priv fn push_change(
     mut e: Editor,
     row: u64,

@@ -1,0 +1,89 @@
+// Crash-recovery journal format. Pure encoding, decoding and key hashing.
+namespace vein
+
+pub struct JournalEntry {
+    pub path: str,
+    pub text: str,
+}
+
+priv fn journal_find_newline(data: str, from: u64) -> Option<u64> {
+    try {
+        let pos: u64 = std.text.find_from(data, "\n", from)?
+        Option<u64>.Some { value: pos }
+    } catch {
+        NotFound { .. } => Option<u64>.None,
+    }
+}
+
+priv fn journal_parse_len(s: str) -> Option<u64> {
+    if s.len() == 0u64 {
+        return Option<u64>.None
+    }
+    let raw: [u8] = s
+    for i in 0..raw.len {
+        if raw[i] < 48u8 || raw[i] > 57u8 {
+            return Option<u64>.None
+        }
+    }
+    Option<u64>.Some { value: std.text.parse_u64(s) ?? 0u64 }
+}
+
+/// Stable key for a file path, used to name its journal entry.
+pub fn journal_key(path: str) -> str {
+    let raw: [u8] = path
+    let h = std.hash.Xxh64.new(0u64)
+    std.hash.Xxh64.update(mut h, raw)
+    "${std.hash.Xxh64.finish(h)}"
+}
+
+pub fn journal_file_name(path: str) -> str {
+    "journal-${journal_key(path)}.txt"
+}
+
+pub fn journal_encode(path: str, text: str) -> str {
+    let out: str = std.text.with_capacity(path.len + text.len + 64u64)
+    out.push("vein-journal-v1\n")
+    std.text.push_u64(mut out, path.len)
+    out.push("\n")
+    out.push(path)
+    std.text.push_u64(mut out, text.len)
+    out.push("\n")
+    out.push(text)
+    out
+}
+
+pub fn journal_decode(data: str) -> Result<JournalEntry, str> {
+    let header: str = "vein-journal-v1\n"
+    if !data.starts_with(header) {
+        return Result.Err { error: "bad journal header" }
+    }
+    let pos: u64 = header.len()
+    let p_end: u64 = match journal_find_newline(data, pos) {
+        Option.Some { value: p } => p,
+        Option.None => return Result.Err { error: "missing path length" },
+    }
+    let plen: u64 = match journal_parse_len(data[pos..p_end]) {
+        Option.Some { value: n } => n,
+        Option.None => return Result.Err { error: "bad path length" },
+    }
+    pos = p_end + 1u64
+    if plen > data.len() - pos || !data.is_char_boundary(pos + plen) {
+        return Result.Err { error: "bad path data" }
+    }
+    let path: str = data[pos..pos + plen].clone()
+    pos += plen
+    let t_end: u64 = match journal_find_newline(data, pos) {
+        Option.Some { value: p } => p,
+        Option.None => return Result.Err { error: "missing text length" },
+    }
+    let tlen: u64 = match journal_parse_len(data[pos..t_end]) {
+        Option.Some { value: n } => n,
+        Option.None => return Result.Err { error: "bad text length" },
+    }
+    pos = t_end + 1u64
+    if tlen != data.len() - pos || !data.is_char_boundary(pos + tlen) {
+        return Result.Err { error: "bad text data" }
+    }
+    let text: str = data[pos..pos + tlen].clone()
+    Result.Ok { value: JournalEntry { path, text } }
+}
