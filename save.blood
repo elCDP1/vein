@@ -1,17 +1,27 @@
 // Linux layer: safe file writing and text loading.
 namespace vein
 
-priv fn resolve_target(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn resolve_target(path: str) -> Result<str, str> needs { std.sys.Fs } {
     let is_link: bool = try {
         let st: std.sys.Stat = std.sys.Fs.lstat(path)?
         st.kind is std.sys.FileKind.Symlink
     } catch {
-        std.sys.IoError { .. } => false,
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return Result.Ok { value: path.clone() }
+            }
+            return Result.Err { error: "cannot check ${path}: ${kind}" }
+        },
     }
     if is_link {
-        return std.path.resolve(path)?
+        let target: str = try {
+            std.path.resolve(path)?
+        } catch {
+            std.sys.IoError { kind, .. } => return Result.Err { error: "cannot resolve ${path}: ${kind}" },
+        }
+        return Result.Ok { value: target }
     }
-    path.clone()
+    Result.Ok { value: path.clone() }
 }
 
 /// Saves `text` to `path` atomically: writes a sibling temporary file, keeps the
@@ -21,8 +31,9 @@ pub fn save_text(path: str, text: str) -> Result<(), str> needs { std.os.Libc, s
     if path.len() == 0u64 {
         return Result.Err { error: "empty file name" }
     }
-    let target: str = try { resolve_target(path)? } catch {
-        std.sys.IoError { kind, .. } => return Result.Err { error: "cannot resolve ${path}: ${kind}" },
+    let target: str = match resolve_target(path) {
+        Result.Ok { value } => value,
+        Result.Err { error } => return Result.Err { error },
     }
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len)
     bytes.push_str(text)
@@ -81,50 +92,120 @@ priv fn journal_state_dir() -> str needs { std.sys.Env } {
     }
 }
 
+priv fn unlink_quiet_at(dir_fd: std.os.DirFd, rel: [u8]) needs { std.os.Libc } {
+    let ok: bool = try {
+        dir_fd.unlink_at_bytes(rel, 0i32)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    let _ = ok
+}
+
 /// Writes a journal entry atomically with mode 0600 inside a 0700 directory.
+/// The directory is opened without following symlinks, and the temporary file,
+/// rename and cleanup all use that directory descriptor.
 pub fn write_journal_in(dir: str, path: str, text: str) -> Result<(), str> needs { std.sys.Fs, std.os.Libc } {
     try {
         std.os.mkdir_all(dir)?
     } catch {
         std.os.Errno { code } => return Result.Err { error: "cannot create journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
     }
-    let dir_fd: std.os.Fd = try {
-        std.os.open(dir, std.os.O_RDONLY | std.os.o_nofollow() | std.os.o_directory(), 0u32)?
+    let dir_fd: std.os.DirFd = try {
+        std.os.DirFd.open_dir_nofollow(dir)?
     } catch {
         std.os.Errno { code } => return Result.Err { error: "cannot open journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
     }
-    defer std.sys.Fs.close_quiet(move dir_fd)
+    defer std.os.DirFd.close_quiet(move dir_fd)
     try {
-        std.os.fchmod(dir_fd.borrow().raw_fd(), 448u32)?
+        std.os.fchmod(dir_fd.raw_fd(), 448u32)?
     } catch {
         std.os.Errno { code } => return Result.Err { error: "cannot protect journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
     }
     let data: str = journal_encode(path, text)
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len)
     bytes.push_str(data)
-    let target: str = journal_file_in(dir, path)
-    try {
-        std.os.replace_file_bytes_with_mode(target, bytes.view_of(), std.os.Durability.Synced, 384u32)?
-        Result.Ok { value: () }
+    let pid: u32 = std.os.current_pid()
+    let tmp_name: str = ".journal-${pid}.tmp"
+    let tmp_raw: [u8] = tmp_name
+    let final_name: str = journal_file_name(path)
+    let final_raw: [u8] = final_name
+    let tmp_fd: std.os.Fd = try {
+        dir_fd.open_at_bytes(tmp_raw, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.o_nofollow() | std.os.O_CLOEXEC, 384u32)?
     } catch {
-        std.os.Errno { code } => Result.Err { error: "cannot write journal: ${std.os.Errno.name(std.os.Errno { code })}" },
+        std.os.Errno { code } => return Result.Err { error: "cannot write journal: ${std.os.Errno.name(std.os.Errno { code })}" },
     }
+    defer std.sys.Fs.close_quiet(move tmp_fd)
+    try {
+        std.os.write_all(tmp_fd, bytes.view_of())?
+        std.os.fchmod(tmp_fd.borrow().raw_fd(), 384u32)?
+        std.os.sync(tmp_fd)?
+    } catch {
+        std.os.Errno { code } => {
+            unlink_quiet_at(dir_fd, tmp_raw)
+            return Result.Err { error: "cannot write journal: ${std.os.Errno.name(std.os.Errno { code })}" }
+        },
+    }
+    try {
+        dir_fd.rename_at_bytes(tmp_raw, dir_fd, final_raw)?
+    } catch {
+        std.os.Errno { code } => {
+            unlink_quiet_at(dir_fd, tmp_raw)
+            return Result.Err { error: "cannot write journal: ${std.os.Errno.name(std.os.Errno { code })}" }
+        },
+    }
+    try {
+        dir_fd.sync()?
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "cannot sync journal: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    Result.Ok { value: () }
 }
 
-pub fn read_journal_in(dir: str, path: str) -> Option<str> needs { std.sys.Fs } {
-    let target: str = journal_file_in(dir, path)
-    let exists: bool = try {
-        std.sys.Fs.exists(target)?
+/// Reads a journal entry through a no-follow directory descriptor and a
+/// no-follow file descriptor. Symlinks, non-regular files and invalid UTF-8
+/// are ignored.
+pub fn read_journal_in(dir: str, path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let dir_fd: std.os.DirFd = try {
+        std.os.DirFd.open_dir_nofollow(dir)?
     } catch {
-        std.sys.IoError { .. } => false,
+        std.os.Errno { .. } => return Option<str>.None,
     }
-    if !exists {
+    defer std.os.DirFd.close_quiet(move dir_fd)
+    let final_name: str = journal_file_name(path)
+    let final_raw: [u8] = final_name
+    let fd: std.os.Fd = try {
+        dir_fd.open_at_bytes(final_raw, std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK, 0u32)?
+    } catch {
+        std.os.Errno { .. } => return Option<str>.None,
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st: std.sys.Stat = try {
+        std.sys.stat_meta(fd.borrow().fstat()?)
+    } catch {
+        std.os.Errno { .. } => return Option<str>.None,
+    }
+    if !(st.kind is std.sys.FileKind.File) {
         return Option<str>.None
     }
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: [u8; 4096] = [0u8; 4096]
+    let done: bool = false
+    while !done {
+        let n: u64 = try {
+            fd.read(mut chunk)?
+        } catch {
+            std.os.Errno { .. } => return Option<str>.None,
+        }
+        if n == 0u64 {
+            done = true
+        } else {
+            data.push_bytes(chunk[0..n])
+        }
+    }
     let raw: str = try {
-        std.sys.Fs.read_text(target)?
+        data.into_str()?
     } catch {
-        std.sys.IoError { .. } => return Option<str>.None,
         std.Malformed { .. } => return Option<str>.None,
     }
     match journal_decode(raw) {
@@ -151,7 +232,7 @@ pub fn write_journal(path: str, text: str) -> Result<(), str> needs { std.sys.En
     write_journal_in(dir, path, text)
 }
 
-pub fn read_journal(path: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+pub fn read_journal(path: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     let dir: str = journal_state_dir()
     if dir.len() == 0u64 {
         return Option<str>.None

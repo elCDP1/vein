@@ -217,6 +217,104 @@ test "journal stays private after a recovery update" {
     }
 }
 
+test "save_text reports an lstat error instead of writing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-save-lstat")?
+        defer td.close_quiet()
+        let blocker: str = std.path.join(td.path(), "blocker")
+        std.sys.write_text(blocker, "not a directory")?
+        let path: str = std.path.join(blocker, "file.txt")
+        let result: bool = match save_text(path, "new") {
+            Result.Ok { .. } => false,
+            Result.Err { error } => error.contains("cannot check"),
+        }
+        assert result
+    }
+}
+
+test "save_text follows a broken symlink and creates its target" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-save-broken")?
+        defer td.close_quiet()
+        let link: str = std.path.join(td.path(), "broken.txt")
+        let missing: str = std.path.join(td.path(), "missing.txt")
+        std.os.symlink("missing.txt", link)?
+        match save_text(link, "new") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        assert std.sys.Fs.lstat(link)?.kind is std.sys.FileKind.Symlink
+        let text: str = std.sys.Fs.read_text(missing)?
+        assert text == "new"
+    }
+}
+
+test "journal read ignores symlinked file and symlinked directory" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-symlink-read")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        let outside: str = std.path.join(td.path(), "outside.txt")
+        std.os.mkdir_all(dir)?
+        let encoded: str = journal_encode("f.txt", "secret text")
+        std.sys.write_text(outside, encoded)?
+        std.os.symlink(outside, journal_file_in(dir, "f.txt"))?
+        assert read_journal_in(dir, "f.txt").is_none()
+        let dir_link: str = std.path.join(td.path(), "state-link")
+        std.os.symlink("state", dir_link)?
+        let outside_dir: str = std.path.join(td.path(), "outside-dir")
+        std.os.mkdir_all(outside_dir)?
+        std.sys.write_text(journal_file_in(outside_dir, "f.txt"), encoded)?
+        let outside_link: str = std.path.join(td.path(), "outside-link")
+        std.os.symlink("outside-dir", outside_link)?
+        assert read_journal_in(outside_link, "f.txt").is_none()
+    }
+}
+
+test "journal tightens permissions and leaves no temporary files" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-perms")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        std.os.mkdir_all(dir)?
+        let dir_fd = std.os.open(dir, std.os.O_RDONLY, 0u32)?
+        defer std.sys.Fs.close_quiet(move dir_fd)
+        std.os.fchmod(dir_fd.borrow().raw_fd(), 511u32)?
+        let target: str = journal_file_in(dir, "f.txt")
+        std.sys.write_text(target, journal_encode("f.txt", "old"))?
+        let file_fd = std.os.open(target, std.os.O_RDONLY, 0u32)?
+        defer std.sys.Fs.close_quiet(move file_fd)
+        std.os.fchmod(file_fd.borrow().raw_fd(), 420u32)?
+        match write_journal_in(dir, "f.txt", "new") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        let dst: std.sys.Stat = std.sys.Fs.lstat(dir)?
+        assert (dst.mode & 511u16) == 448u16
+        let fst: std.sys.Stat = std.sys.Fs.lstat(target)?
+        assert (fst.mode & 511u16) == 384u16
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+        assert entries.len() == 1u64
+    }
+}
+
+test "journal write failure leaves no temporary file behind" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-tempfail")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        let target: str = journal_file_in(dir, "f.txt")
+        std.os.mkdir_all(dir)?
+        std.os.mkdir(target, 448u32)?
+        match write_journal_in(dir, "f.txt", "text") {
+            Result.Ok { .. } => assert false,
+            Result.Err { .. } => (),
+        }
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+        assert entries.len() == 1u64
+    }
+}
+
 test "read_disk_state reports missing, existing and binary files" {
     provide { std.sys.Host, std.os.Libc } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-disk-state")?
