@@ -1,0 +1,59 @@
+// Tests for dangerous character detection.
+namespace vein
+
+test "warnings detect clean text" {
+    let w: Warnings = analyze("plain text\nwith two lines\n")
+    assert w.invisible == 0u64
+    assert w.bidi == 0u64
+    assert !w.mixed_eol
+    assert !Warnings.has_any(w)
+    assert Warnings.summary(w) == "Warning: "
+}
+
+test "warnings count invisible and bidi characters" {
+    let w: Warnings = analyze("a​b﻿c‮d⁦e­")
+    assert w.invisible == 3u64
+    assert w.bidi == 2u64
+    assert !w.mixed_eol
+    assert Warnings.has_any(w)
+    assert Warnings.summary(w) == "Warning: invisible chars 3, bidi controls 2"
+    let b: Warnings = analyze("‎‏؜‪‫‬⁧⁨⁩")
+    assert b.bidi == 9u64
+    assert b.invisible == 0u64
+    assert Warnings.summary(b) == "Warning: bidi controls 9"
+}
+
+test "warnings detect mixed line endings" {
+    assert analyze("a\r\nb\r\n").mixed_eol == false
+    assert analyze("a\nb\n").mixed_eol == false
+    assert analyze("a\rb").mixed_eol == false
+    assert analyze("a\r\nb\n").mixed_eol == true
+    assert analyze("a\r\nb\r").mixed_eol == true
+    assert analyze("a\nb\rc").mixed_eol == true
+    let w: Warnings = analyze("a\r\nb\n")
+    assert Warnings.summary(w) == "Warning: mixed line endings"
+    let both: Warnings = analyze("a\r\nb\n​")
+    assert Warnings.summary(both) == "Warning: invisible chars 1, mixed line endings"
+}
+
+test "warnings count random dangerous scalars" (seed: u64, mut t: std.Tape) {
+    let alphabet: [str; 8] = ["a", "b", "​", "‮", "﻿", "⁦", "c", "d"]
+    let text: str = std.text.with_capacity(32u64)
+    let inv = 0u64
+    let bidi = 0u64
+    let n: u64 = t.pick(24u64)
+    for _ in 0..n {
+        let piece: str = alphabet[t.pick(8u64)]
+        text.push(piece)
+        if piece == "​" || piece == "﻿" {
+            inv += 1u64
+        } else if piece == "‮" || piece == "⁦" {
+            bidi += 1u64
+        }
+    }
+    let w: Warnings = analyze(text)
+    assert w.invisible == inv
+    assert w.bidi == bidi
+    assert !w.mixed_eol
+    assert Warnings.has_any(w) == (inv > 0u64 || bidi > 0u64)
+}

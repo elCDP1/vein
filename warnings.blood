@@ -1,0 +1,79 @@
+// Pure detection of dangerous characters in editor text.
+namespace vein
+
+@derive(std.Eq, std.Show, Copy)
+pub struct Warnings {
+    pub invisible: u64 = 0u64,
+    pub bidi: u64 = 0u64,
+    pub mixed_eol: bool = false,
+}
+
+priv fn invisible_scalar(c: u32) -> bool {
+    c == 0x00ADu32 || c == 0x034Fu32 || c == 0x180Eu32 || c == 0x200Bu32 || c == 0x200Cu32 || c == 0x200Du32 || c == 0x2060u32 || c == 0xFEFFu32 || (c >= 0x2061u32 && c <= 0x2064u32)
+}
+
+priv fn bidi_scalar(c: u32) -> bool {
+    c == 0x061Cu32 || c == 0x200Eu32 || c == 0x200Fu32 || (c >= 0x202Au32 && c <= 0x202Eu32) || (c >= 0x2066u32 && c <= 0x2069u32)
+}
+
+pub fn analyze(text: str) -> Warnings {
+    let invisible = 0u64
+    let bidi = 0u64
+    let crlf = 0u64
+    let lf = 0u64
+    let cr = 0u64
+    let prev_cr = false
+    for c in text.chars() {
+        if invisible_scalar(c) {
+            invisible += 1u64
+        }
+        if bidi_scalar(c) {
+            bidi += 1u64
+        }
+        if c == '\n' {
+            if prev_cr {
+                crlf += 1u64
+            } else {
+                lf += 1u64
+            }
+            prev_cr = false
+        } else {
+            if prev_cr {
+                cr += 1u64
+            }
+            prev_cr = c == '\r'
+        }
+    }
+    if prev_cr {
+        cr += 1u64
+    }
+    let mixed: bool = (crlf > 0u64 && (lf > 0u64 || cr > 0u64)) || (lf > 0u64 && cr > 0u64)
+    Warnings { invisible, bidi, mixed_eol: mixed }
+}
+
+pub fn Warnings.has_any(w: Warnings) -> bool {
+    w.invisible > 0u64 || w.bidi > 0u64 || w.mixed_eol
+}
+
+pub fn Warnings.summary(w: Warnings) -> str {
+    let s: str = "Warning: "
+    let first = true
+    if w.invisible > 0u64 {
+        s.push("invisible chars ${w.invisible}")
+        first = false
+    }
+    if w.bidi > 0u64 {
+        if !first {
+            s.push(", ")
+        }
+        s.push("bidi controls ${w.bidi}")
+        first = false
+    }
+    if w.mixed_eol {
+        if !first {
+            s.push(", ")
+        }
+        s.push("mixed line endings")
+    }
+    s
+}
