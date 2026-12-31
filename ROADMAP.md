@@ -51,6 +51,8 @@ merge of external changes.
 
 ## v0.3 - configurable syntax highlighting and themes (planned)
 
+Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.md`.
+
 - Configurable syntax highlighting with per-language palettes in TOML, without
   recompiling.
 - Legible with truecolor and 256 colors; the language name is always visible.
