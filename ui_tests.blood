@@ -54,7 +54,7 @@ test "small terminal uses basic mode with a warning and no chrome" {
     assert app.contains("hello")
     assert !app.contains("modified")
     assert !app.contains("Ctrl+S")
-    assert app.contains("Small terminal")
+    assert app.contains("40x10+ recommended")
 }
 
 test "scrolling draws only visible lines around the cursor" {

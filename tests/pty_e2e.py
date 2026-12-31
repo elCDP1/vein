@@ -1,0 +1,552 @@
+import os, pty, select, fcntl, termios, struct, time, sys, signal, re, shutil, tempfile, unicodedata, codecs, subprocess
+
+BIN = sys.argv[1]
+TMP = tempfile.mkdtemp(prefix='vein-e2e-')
+
+class Screen:
+    def __init__(self, cols, rows):
+        self.dec = codecs.getincrementaldecoder('utf-8')('replace')
+        self.pending = ''
+        self.resize(cols, rows)
+
+    def resize(self, cols, rows):
+        self.cols = cols
+        self.rows = rows
+        self.grid = [[' '] * cols for _ in range(rows)]
+        self.r = 0
+        self.c = 0
+
+    def clear(self):
+        self.grid = [[' '] * self.cols for _ in range(self.rows)]
+        self.r = 0
+        self.c = 0
+
+    def feed(self, data):
+        s = self.pending + self.dec.decode(data)
+        self.pending = ''
+        i = 0
+        n = len(s)
+        while i < n:
+            ch = s[i]
+            if ch == '\x1b':
+                if i + 1 >= n:
+                    self.pending = s[i:]
+                    return
+                nxt = s[i + 1]
+                if nxt == '[':
+                    j = i + 2
+                    while j < n and not ('\x40' <= s[j] <= '\x7e'):
+                        j += 1
+                    if j >= n:
+                        self.pending = s[i:]
+                        return
+                    self.csi(s[i + 2:j], s[j])
+                    i = j + 1
+                elif nxt in 'P]^_':
+                    if nxt == ']':
+                        j = i + 2
+                        end = -1
+                        while j < n:
+                            if s[j] == '\x07':
+                                end = j + 1
+                                break
+                            if s[j] == '\x1b' and j + 1 < n and s[j + 1] == '\\':
+                                end = j + 2
+                                break
+                            j += 1
+                    else:
+                        end = s.find('\x1b\\', i + 2)
+                        end = end + 2 if end != -1 else -1
+                    if end == -1:
+                        self.pending = s[i:]
+                        return
+                    i = end
+                elif nxt in '()':
+                    if i + 2 >= n:
+                        self.pending = s[i:]
+                        return
+                    i += 3
+                else:
+                    i += 2
+            elif ch == '\r':
+                self.c = 0
+                i += 1
+            elif ch == '\n':
+                self.r = min(self.r + 1, self.rows - 1)
+                i += 1
+            elif ch == '\b':
+                self.c = max(0, self.c - 1)
+                i += 1
+            elif ord(ch) < 32:
+                i += 1
+            else:
+                self.put(ch)
+                i += 1
+
+    def put(self, ch):
+        w = 2 if (unicodedata.east_asian_width(ch) in ('W', 'F') and ord(ch) >= 0x1100) else 1
+        if self.r >= self.rows or self.c >= self.cols:
+            return
+        if self.c + w > self.cols:
+            return
+        self.grid[self.r][self.c] = ch
+        if w == 2:
+            self.grid[self.r][self.c + 1] = ''
+        self.c += w
+
+    def csi(self, body, final):
+        priv = ''
+        while body and body[0] in '?><=':
+            priv += body[0]
+            body = body[1:]
+        body = body.lstrip('!')
+        nums = []
+        for part in body.split(';') if body else []:
+            try:
+                nums.append(int(part) if part else 0)
+            except ValueError:
+                nums.append(0)
+        def p(idx, default=1):
+            v = nums[idx] if idx < len(nums) else 0
+            return v if v != 0 else default
+        if final in ('h', 'l') and priv == '?' and nums and nums[0] == 1049 and final == 'h':
+            self.clear()
+            return
+        if final in ('H', 'f'):
+            self.r = min(max(p(0) - 1, 0), self.rows - 1)
+            self.c = min(max(p(1) - 1, 0), self.cols - 1)
+        elif final == 'G':
+            self.c = min(max(p(0) - 1, 0), self.cols - 1)
+        elif final == 'd':
+            self.r = min(max(p(0) - 1, 0), self.rows - 1)
+        elif final == 'A':
+            self.r = max(0, self.r - p(0))
+        elif final == 'B':
+            self.r = min(self.rows - 1, self.r + p(0))
+        elif final == 'C':
+            self.c = min(self.cols - 1, self.c + p(0))
+        elif final == 'D':
+            self.c = max(0, self.c - p(0))
+        elif final == 'E':
+            self.r = min(self.rows - 1, self.r + p(0))
+            self.c = 0
+        elif final == 'F':
+            self.r = max(0, self.r - p(0))
+            self.c = 0
+        elif final == 'X':
+            for k in range(self.c, min(self.cols, self.c + p(0))):
+                self.grid[self.r][k] = ' '
+        elif final == 'K':
+            mode = nums[0] if nums else 0
+            if mode == 0:
+                for k in range(self.c, self.cols):
+                    self.grid[self.r][k] = ' '
+            elif mode == 1:
+                for k in range(0, self.c + 1):
+                    self.grid[self.r][k] = ' '
+            else:
+                self.grid[self.r] = [' '] * self.cols
+        elif final == 'J':
+            mode = nums[0] if nums else 0
+            if mode == 2:
+                self.clear()
+            elif mode == 0:
+                for k in range(self.c, self.cols):
+                    self.grid[self.r][k] = ' '
+                for rr in range(self.r + 1, self.rows):
+                    self.grid[rr] = [' '] * self.cols
+
+    def row(self, r):
+        if r < 0 or r >= self.rows:
+            return ''
+        return ''.join(self.grid[r]).rstrip()
+
+    def text(self):
+        return '\n'.join(self.row(r) for r in range(self.rows))
+
+    def contains(self, sub):
+        return sub in self.text()
+
+class Session:
+    def __init__(self, args, cols=80, rows=24, cwd=None):
+        self.out = bytearray()
+        self.screen = Screen(cols, rows)
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+            os.environ['TERM'] = 'xterm-256color'
+            os.environ['COLORTERM'] = 'truecolor'
+            os.environ['LANG'] = 'C.UTF-8'
+            if cwd:
+                os.chdir(cwd)
+            os.execv(BIN, [BIN] + args)
+        self.status = None
+        self.exit_code = None
+
+    def drain(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            r, _, _ = select.select([self.fd], [], [], 0.03)
+            if r:
+                try:
+                    data = os.read(self.fd, 65536)
+                except OSError:
+                    break
+                if not data:
+                    break
+                self.out.extend(data)
+                self.screen.feed(data)
+        return self.screen
+
+    def send(self, data, wait=0.25):
+        if isinstance(data, str):
+            data = data.encode()
+        os.write(self.fd, data)
+        return self.drain(wait)
+
+    def resize(self, cols, rows, wait=0.35):
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+        self.screen.resize(cols, rows)
+        try:
+            os.kill(self.pid, signal.SIGWINCH)
+        except ProcessLookupError:
+            pass
+        return self.drain(wait)
+
+    def finish(self, timeout=4.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.drain(0.05)
+            try:
+                pid, status = os.waitpid(self.pid, os.WNOHANG)
+            except ChildProcessError:
+                self.exit_code = 0
+                break
+            if pid == self.pid:
+                self.exit_code = os.waitstatus_to_exitcode(status)
+                break
+        if self.exit_code is None:
+            try:
+                os.kill(self.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                os.waitpid(self.pid, 0)
+            except ChildProcessError:
+                pass
+            self.exit_code = 'TIMEOUT'
+        self.drain(0.15)
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+        return self.exit_code
+
+    def raw(self):
+        return bytes(self.out)
+
+    def scr(self):
+        return self.screen
+
+results = []
+def check(name, cond, detail=''):
+    results.append((name, bool(cond), detail))
+    print(('PASS ' if cond else 'FAIL ') + name + ((' :: ' + str(detail)) if (detail and not cond) else ''))
+
+def restored(raw):
+    t = raw.decode('utf-8', 'replace')
+    return ('\x1b[?1049l' in t) and ('\x1b[?25h' in t)
+
+# 1. No arguments
+s = Session([])
+sc = s.drain(0.7)
+check('no-args: shows [No Name] and 1:1', sc.contains('[No Name]') and sc.row(0).endswith('1:1'), repr(sc.row(0)))
+sc = s.send('hello', 0.4)
+check('no-args: typing shows modified and cursor 1:6', '● modified' in sc.row(0) and sc.row(0).endswith('1:6') and 'hello' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x13', 0.4)
+check('no-args: Ctrl+S refuses without a name', sc.contains('No file name'), repr(sc.row(23)))
+sc = s.send(b'\x03', 0.4)
+check('no-args: Ctrl+C on dirty asks to confirm', sc.contains('Unsaved changes') and sc.contains('Save changes before quitting?'), repr(sc.text()[-300:]))
+sc = s.send(b'\x1b', 0.4)
+check('no-args: Escape cancels dialog', not sc.contains('Unsaved changes') and sc.contains('Ctrl+S') and sc.contains('hello'), repr(sc.text()[-300:]))
+sc = s.send(b'\x11', 0.4)
+check('no-args: Ctrl+Q asks to confirm', sc.contains('Unsaved changes'))
+sc = s.send('N', 0.5)
+code = s.finish()
+check('no-args: N discards and exits 0', code == 0, code)
+check('no-args: terminal restored', restored(s.raw()))
+
+# 2. Main flow
+p = os.path.join(TMP, 'main.txt')
+open(p, 'wb').write(b'alpha\nbeta\ngamma\n')
+s = Session([p])
+sc = s.drain(0.7)
+check('main: shows file lines and header', p in sc.row(0) and sc.row(0).endswith('1:1') and 'alpha' in sc.row(1) and 'beta' in sc.row(2) and 'gamma' in sc.row(3), (repr(sc.row(0)), repr(sc.row(1))))
+check('main: shows key hints', 'Ctrl+S' in sc.row(23) and 'Save' in sc.row(23) and 'Ctrl+Q' in sc.row(23), repr(sc.row(23)))
+check('main: shows line numbers and cursor marker', sc.row(1) == '1 \u258falpha', repr(sc.row(1)))
+sc = s.send('X', 0.4)
+check('main: edit marks modified and moves cursor', '● modified' in sc.row(0) and sc.row(0).endswith('1:2') and sc.row(1) == '1 X\u258falpha', (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x1a', 0.4)
+check('main: Ctrl+Z restores text and dirty marker', '● modified' not in sc.row(0) and sc.row(0).endswith('1:1') and sc.row(1) == '1 \u258falpha', (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x19', 0.4)
+check('main: Ctrl+Y reapplies edit', '● modified' in sc.row(0) and sc.row(0).endswith('1:2') and sc.row(1) == '1 X\u258falpha', (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x13', 0.4)
+check('main: Ctrl+S shows Saved', 'Saved' in sc.row(23), repr(sc.row(23)))
+check('main: file content saved', open(p, 'rb').read() == b'Xalpha\nbeta\ngamma\n', open(p, 'rb').read())
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('main: Ctrl+Q on clean exits 0 without dialog', code == 0, (code, sc.text()[-200:]))
+check('main: terminal restored', restored(s.raw()))
+
+# 3. Empty existing file
+p = os.path.join(TMP, 'empty.txt')
+open(p, 'wb').close()
+s = Session([p])
+sc = s.drain(0.7)
+check('empty: opens empty file', p in sc.row(0) and sc.row(0).endswith('1:1') and '\u258f' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send('hi', 0.4)
+check('empty: typing works', 'hi' in sc.row(1) and sc.row(0).endswith('1:3'), (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x13', 0.4)
+check('empty: Saved shown', 'Saved' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('empty: saves and exits 0', code == 0 and open(p, 'rb').read() == b'hi', (code, open(p, 'rb').read()))
+check('empty: terminal restored', restored(s.raw()))
+
+# 4. Nonexistent file
+p = os.path.join(TMP, 'newfile.txt')
+s = Session([p])
+sc = s.drain(0.7)
+check('newfile: opens empty buffer', p in sc.row(0) and sc.row(0).endswith('1:1'), repr(sc.row(0)))
+sc = s.send('new file', 0.3)
+sc = s.send(b'\r', 0.3)
+sc = s.send('second', 0.3)
+check('newfile: Enter splits lines, cursor 2:7', sc.row(0).endswith('2:7') and 'second' in sc.row(2) and 'new file' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1)), repr(sc.row(2))))
+sc = s.send(b'\x13', 0.5)
+check('newfile: Ctrl+S creates file', os.path.exists(p) and open(p, 'rb').read() == b'new file\nsecond', open(p, 'rb').read() if os.path.exists(p) else 'missing')
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('newfile: exits 0', code == 0, code)
+check('newfile: terminal restored', restored(s.raw()))
+
+# 5. UTF-8
+p = os.path.join(TMP, 'utf8.txt')
+open(p, 'wb').close()
+s = Session([p])
+s.drain(0.7)
+sc = s.send('ñé😀漢', 0.5)
+check('utf8: shows scalars and scalar column 1:5', 'ñé😀漢' in sc.row(1) and sc.row(0).endswith('1:5'), (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x13', 0.4)
+s.drain(0.2)
+raw = open(p, 'rb').read()
+check('utf8: saves exact bytes', raw == 'ñé😀漢'.encode('utf-8'), raw)
+sc = s.send(b'\x1b[D', 0.3)
+check('utf8: left arrow moves one scalar back to 1:4', sc.row(0).endswith('1:4') and '▏漢' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x1b[D', 0.3)
+check('utf8: left arrow over emoji to 1:3', sc.row(0).endswith('1:3') and '▏😀' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x7f', 0.3)
+check('utf8: backspace deletes previous scalar', sc.row(0).endswith('1:2') and sc.row(1) == '1 ñ▏😀漢', (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x13', 0.4)
+s.drain(0.2)
+raw = open(p, 'rb').read()
+check('utf8: saved after backspace', raw == 'ñ😀漢'.encode('utf-8'), raw)
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('utf8: exit 0 and restored', code == 0 and restored(s.raw()), code)
+
+# 6. CRLF preserved
+p = os.path.join(TMP, 'crlf.txt')
+open(p, 'wb').write(b'one\r\ntwo\r\n')
+s = Session([p])
+sc = s.drain(0.7)
+check('crlf: shows lines without CR cells', sc.row(1) == '1 \u258fone' and sc.row(2) == '2 two', (repr(sc.row(1)), repr(sc.row(2))))
+s.send('X', 0.3)
+s.send(b'\x13', 0.4)
+s.drain(0.2)
+raw = open(p, 'rb').read()
+check('crlf: save preserves CRLF', raw == b'Xone\r\ntwo\r\n', raw)
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('crlf: exit 0', code == 0, code)
+
+# 7. No final newline
+p = os.path.join(TMP, 'nonl.txt')
+open(p, 'wb').write(b'abc')
+s = Session([p])
+s.drain(0.7)
+s.send('Z', 0.3)
+s.send(b'\x13', 0.4)
+s.drain(0.2)
+raw = open(p, 'rb').read()
+check('no-final-newline: preserved on save', raw == b'Zabc', raw)
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('no-final-newline: exit 0', code == 0, code)
+
+# 8. Long line
+p = os.path.join(TMP, 'long.txt')
+long_line = 'a' * 5000
+open(p, 'wb').write((long_line + '\n').encode())
+s = Session([p])
+sc = s.drain(0.8)
+check('long-line: opens', p in sc.row(0) and sc.row(0).endswith('1:1') and 'Ctrl+S' in sc.row(23), repr(sc.row(0)))
+s.send('X', 0.4)
+sc = s.send(b'\x13', 0.5)
+s.drain(0.2)
+raw = open(p, 'rb').read()
+check('long-line: edit and save work', raw == ('X' + long_line + '\n').encode() and 'Saved' in sc.row(23), (len(raw), repr(sc.row(23))))
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('long-line: exit 0 and restored', code == 0 and restored(s.raw()), code)
+
+# 9. Large file
+p = os.path.join(TMP, 'large.txt')
+with open(p, 'wb') as f:
+    for i in range(20000):
+        f.write(f'line {i:05d} some text for the buffer\n'.encode())
+s = Session([p])
+sc = s.drain(1.0)
+check('large: opens 20000 lines', p in sc.row(0) and 'Ctrl+S' in sc.row(23) and 'line 00000' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1))))
+s.send('X', 0.4)
+sc = s.send(b'\x1b[6~', 0.5)
+check('large: PageDown moves to line 22 keeping goal column', sc.row(0).endswith('22:2') and '00021' in sc.row(22), (repr(sc.row(0)), repr(sc.row(22)), repr(sc.text()[-300:])))
+sc = s.send(b'\x1b[H', 0.4)
+check('large: Home moves to column 1', sc.row(0).endswith('22:1'), repr(sc.row(0)))
+sc = s.send(b'\x13', 0.7)
+s.drain(0.2)
+raw = open(p, 'rb').read()
+check('large: save keeps 20000 lines and first edit', raw.startswith(b'Xline 00000') and raw.count(b'\n') == 20000, (raw[:30], raw.count(b'\n'), len(raw)))
+s.send(b'\x11', 0.4)
+code = s.finish()
+check('large: exit 0', code == 0, code)
+
+# 10. Directory without write permission
+d = os.path.join(TMP, 'ro')
+os.mkdir(d)
+p = os.path.join(d, 'locked.txt')
+open(p, 'wb').write(b'keep me\n')
+os.chmod(d, 0o500)
+try:
+    s = Session([p])
+    sc = s.drain(0.7)
+    check('no-perm: opens file', 'keep me' in sc.row(1) and sc.row(0).endswith('1:1'), (repr(sc.row(0)), repr(sc.row(1))))
+    s.send('X', 0.3)
+    sc = s.send(b'\x13', 0.5)
+    check('no-perm: Ctrl+S reports Save failed', 'Save failed' in sc.row(23), repr(sc.row(23)))
+    check('no-perm: file unchanged', open(p, 'rb').read() == b'keep me\n', open(p, 'rb').read())
+    check('no-perm: no temp files left', sorted(os.listdir(d)) == ['locked.txt'], os.listdir(d))
+    s.send(b'\x11', 0.4)
+    sc = s.send('N', 0.5)
+    code = s.finish()
+    check('no-perm: discard exits 0', code == 0, code)
+    check('no-perm: terminal restored', restored(s.raw()))
+finally:
+    os.chmod(d, 0o700)
+
+# 11. Binary / invalid UTF-8
+p = os.path.join(TMP, 'bin.dat')
+open(p, 'wb').write(b'hello\x00world')
+s = Session([p])
+code = s.finish(3.0)
+t = s.raw().decode('utf-8', 'replace')
+check('binary: exits 1 with error message', code == 1 and 'binary file' in t, (code, repr(t[-200:])))
+p = os.path.join(TMP, 'bad.txt')
+open(p, 'wb').write(b'ok\n\xff\xfe\n')
+s = Session([p])
+code = s.finish(3.0)
+t = s.raw().decode('utf-8', 'replace')
+check('bad-utf8: exits 1 with error message', code == 1 and 'UTF-8' in t, (code, repr(t[-200:])))
+p = os.path.join(TMP, 'noperm.txt')
+open(p, 'wb').write(b'secret\n')
+os.chmod(p, 0o000)
+s = Session([p])
+code = s.finish(3.0)
+t = s.raw().decode('utf-8', 'replace')
+check('unreadable: exits 1 with error message', code == 1 and 'cannot read' in t, (code, repr(t[-200:])))
+os.chmod(p, 0o600)
+
+# 12. Small terminal
+p = os.path.join(TMP, 'small.txt')
+open(p, 'wb').write(b'small file\nsecond\n')
+s = Session([p], cols=30, rows=8)
+sc = s.drain(0.7)
+check('small: basic mode with warning', '40x10+ recommended' in sc.row(7) and '\u258f' in sc.row(0) and 'second' in sc.row(1) and 'Ctrl+S' not in sc.text(), repr(sc.text()))
+s.send('X', 0.3)
+s.send(b'\x13', 0.4)
+s.drain(0.2)
+raw = open(p, 'rb').read()
+check('small: edits and saves', raw == b'Xsmall file\nsecond\n', raw)
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('small: exit 0 and restored', code == 0 and restored(s.raw()), code)
+
+# 13. Resize
+p = os.path.join(TMP, 'resize.txt')
+open(p, 'wb').write(b'resize one\nresize two\n')
+s = Session([p], cols=80, rows=24)
+sc = s.drain(0.7)
+check('resize: starts with header', p in sc.row(0) and 'Ctrl+S' in sc.row(23), repr(sc.row(0)))
+sc = s.resize(30, 8)
+check('resize: shrinks to basic mode', '40x10+ recommended' in sc.row(7) and 'Ctrl+S' not in sc.text(), repr(sc.text()))
+sc = s.resize(100, 30)
+check('resize: grows back to full UI', p in sc.row(0) and sc.row(0).endswith('1:1') and 'Ctrl+S' in sc.row(29) and 'resize one' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1)), repr(sc.row(29))))
+sc = s.send('Q', 0.3)
+check('resize: editing works after resize', sc.row(0).endswith('1:2') and 'Q' in sc.row(1), (repr(sc.row(0)), repr(sc.row(1))))
+sc = s.send(b'\x13', 0.4)
+s.drain(0.2)
+check('resize: save works after resize', open(p, 'rb').read() == b'Qresize one\nresize two\n', open(p, 'rb').read())
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('resize: exit 0 and restored', code == 0 and restored(s.raw()), code)
+
+# 14. Ctrl+C clean
+p = os.path.join(TMP, 'ctrl_c.txt')
+open(p, 'wb').write(b'clean\n')
+s = Session([p])
+s.drain(0.6)
+s.send(b'\x03', 0.5)
+code = s.finish()
+check('ctrl+c clean: exits 0 directly', code == 0 and not s.screen.contains('Unsaved changes'), (code, s.screen.text()[-200:]))
+check('ctrl+c clean: terminal restored', restored(s.raw()))
+
+# 15. Symlink
+d = os.path.join(TMP, 'sym')
+os.mkdir(d)
+target = os.path.join(d, 'target.txt')
+link = os.path.join(d, 'link.txt')
+open(target, 'wb').write(b'orig\n')
+os.symlink('target.txt', link)
+s = Session([link])
+s.drain(0.6)
+s.send('X', 0.3)
+s.send(b'\x13', 0.5)
+s.drain(0.2)
+check('symlink: link is still a symlink', os.path.islink(link))
+check('symlink: target has saved content', open(target, 'rb').read() == b'Xorig\n', open(target, 'rb').read())
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('symlink: exit 0', code == 0, code)
+
+# 16. Non-tty invocation
+r = subprocess.run([BIN, os.path.join(TMP, 'main.txt')], capture_output=True)
+check('non-tty: exits 2 with message', r.returncode == 2 and b'needs a terminal' in r.stderr, (r.returncode, r.stderr))
+
+# 17. Ctrl+Q with dirty buffer, S saves and quits
+p = os.path.join(TMP, 'savequit.txt')
+open(p, 'wb').write(b'old\n')
+s = Session([p])
+s.drain(0.6)
+s.send('N', 0.3)
+s.send(b'\x11', 0.4)
+sc = s.screen
+check('savequit: dialog shown', sc.contains('Unsaved changes'))
+s.send('S', 0.6)
+code = s.finish()
+check('savequit: S saves and exits 0', code == 0 and open(p, 'rb').read() == b'Nold\n', (code, open(p, 'rb').read()))
+check('savequit: terminal restored', restored(s.raw()))
+
+# Summary
+failed = [r for r in results if not r[1]]
+print(f'\nTOTAL {len(results)} passed {len(results)-len(failed)} failed {len(failed)}')
+shutil.rmtree(TMP, ignore_errors=True)
+sys.exit(1 if failed else 0)

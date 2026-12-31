@@ -1,0 +1,65 @@
+// Linux layer: safe file writing and text loading.
+namespace vein
+
+priv fn resolve_target(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let is_link: bool = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(path)?
+        st.kind is std.sys.FileKind.Symlink
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if is_link {
+        return std.path.resolve(path)?
+    }
+    path.clone()
+}
+
+/// Saves `text` to `path` atomically: writes a sibling temporary file, keeps the
+/// target's permission bits, and renames over the resolved target. A symlink is
+/// followed, so the link itself stays. A failure leaves the target unchanged.
+pub fn save_text(path: str, text: str) -> Result<(), str> needs { std.os.Libc, std.sys.Fs } {
+    if path.len() == 0u64 {
+        return Result.Err { error: "empty file name" }
+    }
+    let target: str = try { resolve_target(path)? } catch {
+        std.sys.IoError { kind, .. } => return Result.Err { error: "cannot resolve ${path}: ${kind}" },
+    }
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len)
+    bytes.push_str(text)
+    try {
+        std.os.replace_file_bytes_with_mode(target, bytes.view_of(), std.os.Durability.Synced, 420u32)?
+        Result.Ok { value: () }
+    } catch {
+        std.os.Errno { code } => Result.Err { error: "${std.os.Errno.name(std.os.Errno { code })}: $path" },
+    }
+}
+
+fn has_nul(s: str) -> bool {
+    let raw: [u8] = s
+    for i in 0..raw.len {
+        if raw[i] == 0u8 {
+            return true
+        }
+    }
+    false
+}
+
+/// Reads a UTF-8 text file. A missing file is a new empty buffer; binary (NUL
+/// bytes) and invalid UTF-8 files are refused with a message.
+pub fn load_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let content: str = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return Result.Ok { value: "" }
+            }
+            return Result.Err { error: "cannot read $path: ${kind}" }
+        },
+        std.Malformed { .. } => return Result.Err { error: "$path is not valid UTF-8 text" },
+    }
+    if has_nul(content) {
+        return Result.Err { error: "$path looks like a binary file" }
+    }
+    Result.Ok { value: content }
+}

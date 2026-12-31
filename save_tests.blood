@@ -1,0 +1,121 @@
+// Tests for the Linux layer: safe saving, permissions, symlinks and text loading.
+namespace vein
+
+test "save_text creates a new file and reads it back" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-save-new")?
+        defer td.close_quiet()
+        let path: str = std.path.join(td.path(), "new.txt")
+        match save_text(path, "hello\nworld\n") {
+            Result.Ok { .. } => (),
+            Result.Err { error } => { let _ = error; assert false },
+        }
+        assert std.sys.Fs.exists(path)?
+        let text: str = std.sys.Fs.read_text(path)?
+        assert text == "hello\nworld\n"
+    }
+}
+
+test "save_text overwrites an existing file and keeps its permissions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-save-perm")?
+        defer td.close_quiet()
+        let path: str = std.path.join(td.path(), "perm.txt")
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateTrunc, 416u32)?
+        std.sys.Fs.close_quiet(move fd)
+        std.sys.write_text(path, "old")?
+        let before: std.sys.Stat = std.sys.Fs.lstat(path)?
+        assert (before.mode & 511u16) == 416u16
+        match save_text(path, "new") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        let after: std.sys.Stat = std.sys.Fs.lstat(path)?
+        assert (after.mode & 511u16) == 416u16
+        let text: str = std.sys.Fs.read_text(path)?
+        assert text == "new"
+    }
+}
+
+test "save_text keeps a symlink and updates its target" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-save-link")?
+        defer td.close_quiet()
+        let target: str = std.path.join(td.path(), "target.txt")
+        let link: str = std.path.join(td.path(), "link.txt")
+        std.sys.write_text(target, "old")?
+        std.os.symlink("target.txt", link)?
+        assert std.sys.Fs.lstat(link)?.kind is std.sys.FileKind.Symlink
+        match save_text(link, "through link") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        assert std.sys.Fs.lstat(link)?.kind is std.sys.FileKind.Symlink
+        let text: str = std.sys.Fs.read_text(target)?
+        assert text == "through link"
+        let via_link: str = std.sys.Fs.read_text(link)?
+        assert via_link == "through link"
+    }
+}
+
+test "a failed save leaves the target and directory untouched" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-save-fail")?
+        defer td.close_quiet()
+        let dir: str = td.path()
+        let path: str = std.path.join(dir, "keep.txt")
+        std.sys.write_text(path, "keep me")?
+        let dir_fd = std.os.open(dir, std.os.O_RDONLY, 0u32)?
+        defer std.sys.Fs.close_quiet(move dir_fd)
+        std.os.fchmod(dir_fd.borrow().raw_fd(), 320u32)?
+        let failed: bool = match save_text(path, "new") {
+            Result.Ok { .. } => false,
+            Result.Err { .. } => true,
+        }
+        std.os.fchmod(dir_fd.borrow().raw_fd(), 448u32)?
+        assert failed
+        let text: str = std.sys.Fs.read_text(path)?
+        assert text == "keep me"
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+        assert entries.len() == 1u64
+    }
+}
+
+test "load_text treats a missing file as an empty buffer" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-load-missing")?
+        defer td.close_quiet()
+        let path: str = std.path.join(td.path(), "missing.txt")
+        match load_text(path) {
+            Result.Ok { value } => assert value == "",
+            Result.Err { .. } => assert false,
+        }
+    }
+}
+
+test "load_text rejects binary and invalid UTF-8 files" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-load-bad")?
+        defer td.close_quiet()
+        let bin: str = std.path.join(td.path(), "bin.dat")
+        let bad: str = std.path.join(td.path(), "bad.txt")
+        let ok: str = std.path.join(td.path(), "ok.txt")
+        let bin_bytes: Vec<u8> = [0u8, 1u8, 2u8, 0u8]
+        std.sys.Fs.write(bin, bin_bytes)?
+        let bad_bytes: Vec<u8> = [255u8, 254u8]
+        std.sys.Fs.write(bad, bad_bytes)?
+        std.sys.write_text(ok, "fine\n")?
+        match load_text(bin) {
+            Result.Ok { .. } => assert false,
+            Result.Err { error } => assert error.contains("binary"),
+        }
+        match load_text(bad) {
+            Result.Ok { .. } => assert false,
+            Result.Err { error } => assert error.contains("UTF-8"),
+        }
+        match load_text(ok) {
+            Result.Ok { value } => assert value == "fine\n",
+            Result.Err { .. } => assert false,
+        }
+    }
+}

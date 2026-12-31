@@ -58,7 +58,7 @@ fn draw_basic(a: App, mut v: tui.View<Msg>) {
         }
         if a.height > 1u64 {
             v.spacer(.Fill, .Fill)
-            v.text("Small terminal: 40x10+ recommended", .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1), dim: true })
+            v.text("40x10+ recommended", .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1), dim: true })
         }
     }
 }

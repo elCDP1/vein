@@ -223,6 +223,73 @@ test "a new edit clears the redo stack" {
     assert e.text() == "abx"
 }
 
+test "random edits preserve invariants and undo/redo round-trips" (seed: u64, mut t: std.Tape) {
+    let scalars: [str; 8] = ["a", "Z", " ", "ñ", "é", "😀", "漢", "1"]
+    let e: Editor = Editor.new("")
+    for _ in 0..24 {
+        let op: u64 = t.pick(9u64)
+        match op {
+            0u64 => {
+                let s: str = scalars[t.pick(8u64)]
+                let _ = e.insert_text(s)
+            },
+            1u64 => { let _ = e.insert_newline() },
+            2u64 => { let _ = e.backspace() },
+            3u64 => { let _ = e.delete_forward() },
+            4u64 => e.move_left(),
+            5u64 => e.move_right(),
+            6u64 => e.move_up(),
+            7u64 => e.move_down(),
+            _ => { let _ = e.undo() },
+        }
+        assert e.cursor.row < e.line_count()
+        let line: str = e.line_str(e.cursor.row)
+        assert e.cursor.col <= line.len()
+        assert line.is_char_boundary(e.cursor.col)
+        let text: str = e.text()
+        assert Buffer.to_text(Buffer.from_text(text)) == text
+    }
+    while e.undo() {
+        assert e.cursor.row < e.line_count()
+    }
+    assert e.text() == ""
+    assert !e.is_dirty()
+    while e.redo() { }
+    let replayed: str = e.text()
+    while e.undo() { }
+    assert e.text() == ""
+    while e.redo() { }
+    assert e.text() == replayed
+}
+
+test "buffer round-trips random text" (seed: u64, mut t: std.Tape) {
+    let alphabet: [str; 7] = ["a", "b", " ", "ñ", "é", "😀", "漢"]
+    let crlf: bool = t.bool()
+    let eol: str = if crlf { "\r\n" } else { "\n" }
+    let nlines: u64 = t.pick(8u64) + 1u64
+    let text: str = std.text.with_capacity(64u64)
+    for i in 0..nlines {
+        if i > 0u64 {
+            text.push(eol)
+        }
+        let n: u64 = t.pick(12u64)
+        for _ in 0..n {
+            text.push(alphabet[t.pick(7u64)])
+        }
+    }
+    let trailing: bool = t.bool()
+    if trailing {
+        text.push(eol)
+    }
+    let b: Buffer = Buffer.from_text(text)
+    if std.text.contains(text, "\r\n") {
+        assert b.eol == "\r\n"
+    } else {
+        assert b.eol == "\n"
+    }
+    assert Buffer.to_text(b) == text
+}
+
 test "long single line edits work at the end" {
     let big: str = std.text.repeat("a", 100_000u64)
     let e: Editor = Editor.new(big)
