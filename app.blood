@@ -49,11 +49,14 @@ pub struct App {
     pub disk_exists: bool,
     pub external_text: str,
     pub external_exists: bool,
+    pub warnings: Warnings,
+    raw_mixed_eol: bool,
     quit_after_save: bool,
     quit_now: bool,
 }
 
 pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
+    let detected: Warnings = analyze(content)
     App {
         path: path.clone(),
         editor: Editor.new(content),
@@ -75,6 +78,8 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         disk_exists: path.len() > 0u64,
         external_text: "",
         external_exists: false,
+        warnings: detected,
+        raw_mixed_eol: detected.mixed_eol,
         quit_after_save: false,
         quit_now: false,
     }
@@ -86,12 +91,15 @@ pub fn App.is_basic(a: App) -> bool {
 
 pub fn App.text_rows(a: App) -> u64 {
     if App.is_basic(a) {
-        if a.height > 1u64 { a.height - 1u64 } else { 1u64 }
-    } else if a.height > 2u64 {
-        a.height - 2u64
-    } else {
-        1u64
+        return if a.height > 1u64 { a.height - 1u64 } else { 1u64 }
     }
+    let chrome: u64 = if Warnings.has_any(a.warnings) { 3u64 } else { 2u64 }
+    if a.height > chrome { a.height - chrome } else { 1u64 }
+}
+
+pub fn App.refresh_warnings(mut a: App) {
+    let d: Warnings = analyze(a.editor.text())
+    a.warnings = Warnings { invisible: d.invisible, bidi: d.bidi, mixed_eol: d.mixed_eol || a.raw_mixed_eol }
 }
 
 pub fn App.set_size(mut a: App, cols: u64, rows: u64) {
@@ -312,11 +320,14 @@ pub fn App.show_external_change(mut a: App, exists: bool, text: str) {
 
 priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
     if letter_chord('r', ev) {
-        a.editor = Editor.new(a.external_text)
+        let reloaded_text: str = a.external_text.clone()
+        a.editor = Editor.new(reloaded_text)
         a.editor.mark_saved()
         a.disk_exists = a.external_exists
         a.disk_text = a.external_text.clone()
         a.external_text = ""
+        a.raw_mixed_eol = analyze(reloaded_text).mixed_eol
+        App.refresh_warnings(mut a)
         a.mode = Mode.Edit
         a.message = "Reloaded from disk"
         a.message_is_error = false
@@ -347,9 +358,12 @@ pub fn App.offer_recovery(mut a: App, text: str) {
 
 priv fn App.handle_recover(mut a: App, ev: terminal.Event) -> Effect {
     if letter_chord('r', ev) {
-        a.editor = Editor.new(a.recovery_text)
+        let restored_text: str = a.recovery_text.clone()
+        a.editor = Editor.new(restored_text)
         a.editor.mark_unsaved()
         a.recovery_text = ""
+        a.raw_mixed_eol = analyze(restored_text).mixed_eol
+        App.refresh_warnings(mut a)
         a.mode = Mode.Edit
         a.message = "Recovered"
         a.message_is_error = false
@@ -375,6 +389,8 @@ pub fn App.finish_save(mut a: App, ok: bool, err: str) {
         a.editor.mark_saved()
         a.disk_text = a.editor.text()
         a.disk_exists = true
+        a.raw_mixed_eol = false
+        App.refresh_warnings(mut a)
         a.message = "Saved"
         a.message_is_error = false
         if a.quit_after_save {
@@ -445,6 +461,7 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         let text: str = std.text.from_utf8_lossy(rx[off..off + len])
         a.message = ""
         if a.editor.insert_text(text) {
+            App.refresh_warnings(mut a)
             App.ensure_visible(mut a)
             return Effect.Redraw
         }
@@ -650,11 +667,13 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
     }
     if tui.matches_chord(tui.chord('z', terminal.MOD_CTRL), ev) {
         let _ = a.editor.undo()
+        App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord('y', terminal.MOD_CTRL), ev) {
         let _ = a.editor.redo()
+        App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
@@ -663,21 +682,25 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
         let _ = a.editor.insert_newline()
+        App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
         let _ = a.editor.backspace()
+        App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_DELETE, 0u8), ev) {
         let _ = a.editor.delete_forward()
+        App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0u8), ev) {
         let _ = a.editor.insert_text("    ")
+        App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
@@ -726,6 +749,7 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
     if editable_scalar(code) {
         let s: str = std.text.from_scalar(code)
         if a.editor.insert_text(s) {
+            App.refresh_warnings(mut a)
             App.ensure_visible(mut a)
             return Effect.Redraw
         }

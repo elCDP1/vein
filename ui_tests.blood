@@ -173,3 +173,16 @@ test "save review dialog shows diff, counts and keys" {
     assert app.contains("N Cancel")
     assert app.contains("Esc Cancel")
 }
+
+test "warning banner shows counts and reduces text rows" {
+    let a: App = App.new("f.txt", "one​two‮", 80u64, 24u64)
+    assert App.text_rows(a) == 21u64
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Warning: invisible chars 1, bidi controls 1")
+    assert app.contains("1:1")
+    let clean: App = App.new("g.txt", "plain", 80u64, 24u64)
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(clean, mut v) }
+    assert !app2.contains("Warning:")
+}

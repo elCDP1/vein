@@ -118,6 +118,11 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             let (ln, col) = a.editor.position()
             v.text("${ln}:${col}", .{ foreground: t.quiet.foreground, height: .fixed(1) })
         }
+        if Warnings.has_any(a.warnings) {
+            v.row_keyed("warnings", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
+                v.text_untrusted(Warnings.summary(a.warnings), .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1) })
+            }
+        }
         v.col_keyed("body", width: .Fill, height: .Fill, clip: true) { mut v =>
             let rows: u64 = App.text_rows(a)
             for i in 0..rows {

@@ -397,3 +397,27 @@ test "save review confirms with y or enter and cancels with n or escape" {
     assert a.message == "Save cancelled"
     assert a.editor.text() == "xold"
 }
+
+test "dangerous characters set warnings on load and refresh after edits" {
+    let a: App = App.new("f.txt", "a​b", 80u64, 24u64)
+    assert a.warnings.invisible == 1u64
+    assert App.text_rows(a) == 21u64
+    assert press(mut a, terminal.KEY_END, 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_LEFT, 0u8) == Effect.Redraw
+    assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert a.warnings.invisible == 0u64
+    assert App.text_rows(a) == 22u64
+    assert press(mut a, 0x200Bu32, 0u8) == Effect.Redraw
+    assert a.warnings.invisible == 1u64
+    assert App.text_rows(a) == 21u64
+    assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert a.warnings.invisible == 0u64
+    let mixed: App = App.new("m.txt", "a\r\nb\n", 80u64, 24u64)
+    assert mixed.warnings.mixed_eol
+    assert App.text_rows(mixed) == 21u64
+    App.show_save_review(mut mixed)
+    assert press(mut mixed, 'y', 0u8) == Effect.SaveNow
+    App.finish_save(mut mixed, true, "")
+    assert !mixed.warnings.mixed_eol
+    assert App.text_rows(mixed) == 22u64
+}
