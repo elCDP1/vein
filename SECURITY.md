@@ -3,7 +3,8 @@
 ## Supported versions
 
 Only the latest state of the `linux` branch (and the `main` core it builds on)
-is supported. v0.1 is the current version.
+is supported. v0.2 is implemented and unreleased; the latest release recorded
+in `CHANGELOG.md` is v0.1.0.
 
 ## Reporting a vulnerability
 
@@ -34,3 +35,17 @@ Vein is a local terminal text editor. Its main security and safety goals are:
 Reports about these properties, file handling, terminal escape injection, or
 path handling are in scope. Vulnerabilities in Blood or its standard packages
 should be reported to the Blood project.
+
+## Known limitations
+
+- Vein rechecks the file on disk before writing and shows the diff the user
+  confirms. Blood 0.0.28 has no compare-and-swap file replacement, so a small
+  window remains between that recheck and the final rename. A local process
+  that can write to the same directory could still replace the file in that
+  window.
+- Journal files are read and written through descriptors opened with
+  `O_NOFOLLOW` inside a private (`0700`) state directory. Parent directories
+  of the state directory and the environment variables that select it
+  (`VEIN_STATE_DIR`, `XDG_STATE_HOME`, `HOME`) are trusted.
+- Saving a symlink follows its target by design, including a broken symlink
+  whose target does not exist yet.

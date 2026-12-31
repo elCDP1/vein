@@ -32,6 +32,10 @@ terminal output):
 
 ## Status
 
+Latest published release: `0.1.0` (see `CHANGELOG.md`). Current development:
+v0.2 is implemented on `main` and `linux` and is not released yet. No release
+tags are created for v0.2.
+
 ### Implemented (v0.1)
 
 - Open a file from the command line (`vein file.txt`) or start an unnamed buffer.

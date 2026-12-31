@@ -287,6 +287,20 @@ test "paste normalizes CRLF and CR newlines without doubling lines" {
     assert a.editor.line_count() == 3u64
 }
 
+test "typing C1 controls is ignored in the editor and prompts" {
+    let a: App = App.new("f.txt", "base", 80u64, 24u64)
+    assert press(mut a, 0x9Bu32, 0u8) == Effect.None
+    assert a.editor.text() == "base"
+    assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    assert press(mut a, 0x9Bu32, 0u8) == Effect.None
+    assert a.palette_query == ""
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert press(mut a, 's', terminal.MOD_ALT) == Effect.Redraw
+    assert press(mut a, 0x9Bu32, 0u8) == Effect.None
+    assert a.prompt == "f.txt"
+    assert a.editor.text() == "base"
+}
+
 test "resize updates size and keeps the cursor visible" {
     let a: App = App.new("f.txt", "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14", 80u64, 24u64)
     for _ in 0..14 {
