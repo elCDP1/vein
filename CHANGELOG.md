@@ -3,7 +3,25 @@
 All notable changes to Vein are recorded here. The format follows Keep a
 Changelog and the project uses semantic versions.
 
-## [Unreleased]
+## [Unreleased] (v0.2)
+
+### Fixed
+
+- Paste in a dialog follows the active mode and never edits the document from
+  the command palette, recovery, external-change or save-review dialogs.
+- Pasted text drops NUL, DEL, C0 and C1 control characters; it keeps newlines
+  and tabs and converts CRLF/CR to LF. Typing C1 controls is also ignored.
+- Saving rechecks the file on disk before writing, blocks on read errors and
+  keeps the document modified when a save fails.
+- Recovery journal failures show a warning, retry on later edits and clear the
+  warning after a successful write.
+- The journal directory, temporary file and rename use no-follow descriptors;
+  journal reads reject symlinks, non-regular files and invalid UTF-8. A failed
+  symlink check stops a save.
+- The save flow redraws fully when the mode changes, so no dialog text stays
+  behind.
+- CI uses `actions/checkout` pinned to v7.0.1 and runs the 300-case fuzz level.
+- The skill installer verifies the pinned archive checksum.
 
 ### Added
 

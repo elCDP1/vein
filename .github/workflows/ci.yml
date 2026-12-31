@@ -11,7 +11,7 @@ jobs:
   core:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Blood 0.0.28
         run: |
           set -euo pipefail
@@ -44,9 +44,9 @@ jobs:
         run: blood test
       - name: Lint
         run: blood lint
-      - name: Short fuzz
+      - name: Fuzz 300
         if: github.ref == 'refs/heads/linux' || github.base_ref == 'linux'
-        run: blood test --fuzz 50
+        run: blood test --fuzz 300
       - name: Build and pty tests
         if: github.ref == 'refs/heads/linux' || github.base_ref == 'linux'
         run: |

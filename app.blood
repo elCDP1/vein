@@ -452,6 +452,9 @@ priv fn editable_scalar(code: u32) -> bool {
     if code < 0x20u32 || code == 127u32 || code > 0x10FFFFu32 {
         return false
     }
+    if code >= 0x80u32 && code <= 0x9Fu32 {
+        return false
+    }
     if code >= 0xD800u32 && code <= 0xDFFFu32 {
         return false
     }
