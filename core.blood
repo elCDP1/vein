@@ -180,7 +180,7 @@ pub fn Editor.new(content: str) -> Editor {
 }
 
 pub fn Editor.line_count(e: Editor) -> u64 {
-    e.buffer.lines.len()
+    Buffer.line_count(e.buffer)
 }
 
 pub fn Editor.line_str(e: Editor, row: u64) -> str {
