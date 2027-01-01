@@ -118,3 +118,17 @@ Rule: `main` has no platform `if` or platform files. If something from
   window between disk recheck and rename cannot be closed.
 - Legacy recovery entries with a non-canonical relative stored path are not
   restored; they are reported and kept on disk.
+
+## v0.4 notes
+
+- `HighlightCache` stores per-line text, spans and entry/exit lexer state. A
+  single mutation keeps the valid prefix, shifts candidate rows by the line
+  count delta and reuses a row only when text and entry state match. Multiple
+  unsynced revisions reset conservatively. Theme/depth changes keep the cache;
+  `draw` never lexes.
+- The event loop writes the journal after 250 ms idle or 1 s maximum, and flushes
+  on save, clean exit and watched signals (`std.sys.Signals`); handlers do no
+  I/O. SaveReview/ExternalChange diffs are computed in `App.refresh_review_diff`
+  and only read in `draw`.
+- `Editor` keeps exclusive selection anchors in undo entries; `App` owns the
+  clipboard, mouse mapping and replace/go-to-line modes.
