@@ -198,6 +198,7 @@ class Session:
             os.environ['TERM'] = 'xterm-256color'
             os.environ['COLORTERM'] = 'truecolor'
             os.environ['LANG'] = 'C.UTF-8'
+            os.environ.pop('NO_COLOR', None)
             if env:
                 for k, v in env.items():
                     os.environ[k] = v
