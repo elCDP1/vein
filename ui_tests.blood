@@ -8,7 +8,7 @@ test "main screen shows file, lines, cursor position and key hints" {
     assert app.contains("notes.txt")
     assert app.contains("hello")
     assert app.contains("world")
-    assert app.contains("1:1")
+    assert app.contains("Ln 1, Col 1")
     assert app.contains("Ctrl+S")
     assert app.contains("Ctrl+Q")
     assert !app.contains("modified")
@@ -22,7 +22,7 @@ test "modified marker appears after an edit and confirm dialog is drawn" {
     let app = tui.TestApp.new<Msg>(80u16, 24u16)
     app.draw { mut v => draw(a, mut v) }
     assert app.contains("modified")
-    assert app.contains("2:1") == false
+    assert app.contains("Ln 2, Col 1") == false
     let quit: terminal.Event = terminal.Event.Key { code: 'q', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
     let _ = App.handle_event(mut a, quit, [])
     assert a.mode is Mode.ConfirmQuit
@@ -68,7 +68,7 @@ test "scrolling draws only visible lines around the cursor" {
     assert a.scroll_top == 5u64
     let app = tui.TestApp.new<Msg>(80u16, 10u16)
     app.draw { mut v => draw(a, mut v) }
-    assert app.contains("13:1")
+    assert app.contains("Ln 13, Col 1")
     assert app.row(1u64).contains(" 6 ")
     assert !app.contains("15 ")
 }
@@ -180,7 +180,7 @@ test "warning banner shows counts and reduces text rows" {
     let app = tui.TestApp.new<Msg>(80u16, 24u16)
     app.draw { mut v => draw(a, mut v) }
     assert app.contains("Warning: invisible chars 1, bidi controls 1")
-    assert app.contains("1:1")
+    assert app.contains("Ln 1, Col 1")
     let clean: App = App.new("g.txt", "plain", 80u64, 24u64)
     let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
     app2.draw { mut v => draw(clean, mut v) }

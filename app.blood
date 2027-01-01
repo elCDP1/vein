@@ -73,14 +73,42 @@ pub struct App {
     pub theme_index: u64,
     pub theme_selection: u64,
     pub depth: std.sys.ColorDepth,
+    pub preview_lines: Vec<str>,
+    pub preview_spans: Vec<LineSpans>,
     pub highlight: HighlightCache,
     quit_after_save: bool,
     quit_now: bool,
 }
 
+priv fn preview_sample() -> Vec<str> {
+    let lines: Vec<str> = [
+        "// theme preview sample",
+        "struct Point { x: i64 }",
+        "fn add(a: i64, b: i64) -> i64 { a + b }",
+        "let total: i64 = add(1, 42);",
+        "let label: str = \"hello\";",
+    ]
+    lines
+}
+
+/// Lexes the theme preview once at startup. Later draws only read the cached
+/// spans and apply the active theme colors.
+fn build_preview() -> (Vec<str>, Vec<LineSpans>) {
+    let lines: Vec<str> = preview_sample()
+    let spans_out: Vec<LineSpans> = Vec.with_capacity<LineSpans>(lines.len())
+    let lexer: syntax.Lexer = syntax.start("rust")
+    for i in 0..lines.len() {
+        let spans: Vec<syntax.Span> = Vec.with_capacity<syntax.Span>(6u64)
+        syntax.lex_line(mut lexer, lines[i], mut spans)
+        spans_out.push(LineSpans { spans })
+    }
+    (lines, spans_out)
+}
+
 pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
     let detected: Warnings = analyze(content)
     let lang: Language = detect_language(path)
+    let (preview_lines, preview_spans) = build_preview()
     App {
         path: path.clone(),
         editor: Editor.new(content),
@@ -117,6 +145,8 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         theme_index: 0u64,
         theme_selection: 0u64,
         depth: .Truecolor,
+        preview_lines,
+        preview_spans,
         highlight: HighlightCache.new(lang),
         quit_after_save: false,
         quit_now: false,
@@ -222,6 +252,24 @@ pub fn App.text_rows(a: App) -> u64 {
     if a.height > chrome { a.height - chrome } else { 1u64 }
 }
 
+/// 1-based visual `(line, column)` where the column counts terminal cells
+/// with tab stops and wide grapheme clusters.
+pub fn App.visual_position(a: App) -> (u64, u64) {
+    a.editor.visual_position()
+}
+
+/// End-of-line style shown in the status bar. Mixed is reported while the
+/// buffer holds both endings; saving normalizes to the buffer EOL.
+pub fn App.eol_label(a: App) -> str {
+    if a.warnings.mixed_eol {
+        "Mixed"
+    } else if a.editor.buffer.eol == "\r\n" {
+        "CRLF"
+    } else {
+        "LF"
+    }
+}
+
 pub fn App.refresh_warnings(mut a: App) {
     let d: Warnings = analyze(a.editor.text())
     a.warnings = Warnings { invisible: d.invisible, bidi: d.bidi, mixed_eol: d.mixed_eol || a.raw_mixed_eol }
@@ -263,13 +311,13 @@ pub fn App.ensure_visible(mut a: App) {
         0u64
     }
     let view_cols: u64 = if a.width > prefix { a.width - prefix } else { 1u64 }
-    let cursor_cell: u64 = ui.tokens.str_width_with(line[0..a.editor.cursor.col], ui.tokens.WidthMethod.Wcwidth)
+    let cursor_cell: u64 = visual_col_at(line, a.editor.cursor.col, TAB_WIDTH)
     if cursor_cell < a.scroll_left {
         a.scroll_left = cursor_cell
     } else if cursor_cell + 1u64 > a.scroll_left + view_cols {
         a.scroll_left = cursor_cell + 1u64 - view_cols
     }
-    let line_cells: u64 = ui.tokens.str_width_with(line, ui.tokens.WidthMethod.Wcwidth)
+    let line_cells: u64 = line_cells(line)
     if line_cells + 1u64 <= view_cols {
         a.scroll_left = 0u64
     }
@@ -289,12 +337,24 @@ pub fn App.commands() -> Vec<tui.CommandSpec> {
     cmds
 }
 
-priv fn App.palette_filter(mut a: App) {
+priv fn App.palette_filter(mut a: App, keep_id: u32) {
     let cmds: Vec<tui.CommandSpec> = App.commands()
     tui.filter_commands(cmds, a.palette_query, mut a.palette_matches)
     if a.palette_matches.len() == 0u64 {
         a.palette_index = 0u64
-    } else if a.palette_index >= a.palette_matches.len() {
+        return
+    }
+    let found = false
+    if keep_id != 0u32 {
+        for i in 0..a.palette_matches.len() {
+            if cmds[a.palette_matches[i]].id == keep_id {
+                a.palette_index = i
+                found = true
+                break
+            }
+        }
+    }
+    if !found && a.palette_index >= a.palette_matches.len() {
         a.palette_index = a.palette_matches.len() - 1u64
     }
 }
@@ -305,7 +365,7 @@ priv fn App.open_palette(mut a: App) {
     a.palette_index = 0u64
     a.message = ""
     a.message_is_error = false
-    App.palette_filter(mut a)
+    App.palette_filter(mut a, 0u32)
 }
 
 priv fn App.run_command(mut a: App, id: u32) -> Effect {
@@ -398,18 +458,28 @@ priv fn App.handle_palette(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
         return App.run_command(mut a, id)
     }
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
+        let cmds_b: Vec<tui.CommandSpec> = App.commands()
+        let prev_id: u32 = if a.palette_matches.len() > 0u64 && a.palette_index < a.palette_matches.len() {
+            cmds_b[a.palette_matches[a.palette_index]].id
+        } else {
+            0u32
+        }
         drop_last_scalar(mut a.palette_query)
-        a.palette_index = 0u64
-        App.palette_filter(mut a)
+        App.palette_filter(mut a, prev_id)
         return Effect.Redraw
     }
     if (mods & command_mask()) != 0u8 {
         return Effect.None
     }
     if editable_scalar(code) {
+        let cmds_b: Vec<tui.CommandSpec> = App.commands()
+        let prev_id: u32 = if a.palette_matches.len() > 0u64 && a.palette_index < a.palette_matches.len() {
+            cmds_b[a.palette_matches[a.palette_index]].id
+        } else {
+            0u32
+        }
         append_code(mut a.palette_query, code)
-        a.palette_index = 0u64
-        App.palette_filter(mut a)
+        App.palette_filter(mut a, prev_id)
         return Effect.Redraw
     }
     Effect.None
@@ -786,9 +856,14 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if a.mode is .Palette {
             let clean: str = sanitize_paste(raw, false)
             if clean.len() > 0u64 {
+                let cmds_b: Vec<tui.CommandSpec> = App.commands()
+                let prev_id: u32 = if a.palette_matches.len() > 0u64 && a.palette_index < a.palette_matches.len() {
+                    cmds_b[a.palette_matches[a.palette_index]].id
+                } else {
+                    0u32
+                }
                 append_text(mut a.palette_query, clean)
-                a.palette_index = 0u64
-                App.palette_filter(mut a)
+                App.palette_filter(mut a, prev_id)
                 return Effect.Redraw
             }
             return Effect.None
