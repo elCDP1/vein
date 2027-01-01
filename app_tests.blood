@@ -337,7 +337,7 @@ test "command palette filters, navigates and runs commands" {
     let a: App = App.new("f.txt", "hello", 80u64, 24u64)
     assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
     assert a.mode is Mode.Palette
-    assert a.palette_matches.len() == 17u64
+    assert a.palette_matches.len() == 23u64
     let cmds: Vec<tui.CommandSpec> = App.commands()
     assert cmds[0].shortcut == "Ctrl+S"
     assert cmds[1].shortcut == "Alt+S"
@@ -346,7 +346,7 @@ test "command palette filters, navigates and runs commands" {
     assert press(mut a, terminal.KEY_UP, 0u8) == Effect.Redraw
     assert a.palette_index == 0u64
     assert press(mut a, terminal.KEY_UP, 0u8) == Effect.Redraw
-    assert a.palette_index == 16u64
+    assert a.palette_index == 22u64
     assert press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
     assert a.palette_index == 0u64
     for ch in "undo".chars() {

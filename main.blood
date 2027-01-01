@@ -74,6 +74,8 @@ fn apply_config(mut app: App, terminal_depth: std.sys.ColorDepth) -> Result<(), 
             }
             App.set_depth(mut app, resolve_depth_config(depth_setting, terminal_depth))
             App.set_mouse(mut app, cfg.mouse)
+            App.set_review_before_save(mut app, cfg.review_before_save)
+            App.set_wrap(mut app, cfg.wrap)
             Result.Ok { value: () }
         },
         Result.Err { error } => Result.Err { error },
@@ -245,7 +247,16 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                     if App.has_pending_path(app) {
                         let target: str = App.save_target(app)
                         match read_disk_state(target) {
-                            Result.Ok { value: state } => App.show_save_as_review(mut app, state.exists, state.text),
+                            Result.Ok { value: state } => {
+                                if app.review_before_save {
+                                    App.show_save_as_review(mut app, state.exists, state.text)
+                                } else {
+                                    if perform_save(mut app, session) {
+                                        quit_ok = true
+                                        break false
+                                    }
+                                }
+                            },
                             Result.Err { error } => App.finish_save(mut app, false, error),
                         }
                         dirty = true
@@ -271,7 +282,14 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                         }
                         if do_save {
                             if app.editor.is_dirty() {
-                                App.show_save_review(mut app)
+                                if app.review_before_save {
+                                    App.show_save_review(mut app)
+                                } else {
+                                    if perform_save(mut app, session) {
+                                        quit_ok = true
+                                        break false
+                                    }
+                                }
                             } else {
                                 if perform_save(mut app, session) {
                                     quit_ok = true

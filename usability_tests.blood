@@ -1,0 +1,192 @@
+// Tests for v0.5 usability: help, find highlights, line actions, wrap, settings.
+namespace vein
+
+priv fn u_key(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn u_press(mut a: App, code: u32, mods: u8) -> Effect {
+    App.handle_event(mut a, u_key(code, mods), [])
+}
+
+test "move line up and down, duplicate and toggle comment are single undo steps" {
+    let e: Editor = Editor.new("one\ntwo\nthree")
+    e.move_down()
+    assert e.move_line_up()
+    assert e.text() == "two\none\nthree"
+    assert e.cursor.row == 0u64
+    assert e.move_line_down()
+    assert e.text() == "one\ntwo\nthree"
+    assert e.cursor.row == 1u64
+    assert e.duplicate_line()
+    assert e.text() == "one\ntwo\ntwo\nthree"
+    assert e.cursor.row == 2u64
+    assert e.undo()
+    assert e.text() == "one\ntwo\nthree"
+    let top: Editor = Editor.new("first\nsecond")
+    assert !top.move_line_up()
+    top.move_down()
+    assert !top.move_line_down()
+
+    let py: Editor = Editor.new("  x = 1\n\n  y = 2")
+    py.select_all()
+    assert py.toggle_comment("# ")
+    assert py.text() == "  # x = 1\n\n  # y = 2"
+    assert py.toggle_comment("# ")
+    assert py.text() == "  x = 1\n\n  y = 2"
+    assert py.undo()
+    assert py.text() == "  # x = 1\n\n  # y = 2"
+    let c: Editor = Editor.new("int main(void) {}")
+    assert c.toggle_comment("// ")
+    assert c.text() == "// int main(void) {}"
+    assert c.toggle_comment("// ")
+    assert c.text() == "int main(void) {}"
+    assert Language.comment_prefix(.Python) == "# "
+    assert Language.comment_prefix(.C) == "// "
+}
+
+test "help lists every palette command shortcut and scrolls" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert u_press(mut a, terminal.KEY_F1, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Help
+    let lines: Vec<str> = App.help_lines(a)
+    let joined: str = std.text.join(lines, "\n")
+    let cmds: Vec<tui.CommandSpec> = App.commands()
+    for i in 0..cmds.len() {
+        assert std.text.contains(joined, cmds[i].title)
+        if cmds[i].shortcut.len() > 0u64 {
+            assert std.text.contains(joined, cmds[i].shortcut)
+        }
+    }
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Shortcuts")
+    assert app.contains("Ctrl+S")
+    assert a.help_scroll == 0u64
+    let _ = u_press(mut a, terminal.KEY_DOWN, 0u8)
+    assert a.help_scroll == 1u64
+    let _ = u_press(mut a, terminal.KEY_END, 0u8)
+    assert a.help_scroll > 0u64
+    let _ = u_press(mut a, terminal.KEY_HOME, 0u8)
+    assert a.help_scroll == 0u64
+    assert u_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+}
+
+test "find highlights all matches, shows counter and supports case sensitivity" {
+    let a: App = App.new("f.txt", "Alpha alpha ALPHA\nalpha", 80u64, 24u64)
+    assert u_press(mut a, 'f', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "alpha".chars() {
+        let code: u32 = ch
+        assert u_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert a.find_matches.len() == 4u64
+    assert !a.find_case_sensitive
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("1/4")
+    assert app.contains("Alt+C")
+    assert u_press(mut a, 'c', terminal.MOD_ALT) == Effect.Redraw
+    assert a.find_case_sensitive
+    assert a.find_matches.len() == 2u64
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(a, mut v) }
+    assert app2.contains("1/2")
+    assert u_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.editor.cursor.row == 0u64 && a.editor.cursor.col == 6u64
+    assert u_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.editor.cursor.row == 1u64 && a.editor.cursor.col == 0u64
+    assert u_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.find_matches.len() == 0u64
+}
+
+test "review_before_save and wrap settings parse with safe defaults" {
+    let d: Settings = default_settings()
+    assert d.review_before_save
+    assert !d.wrap
+    let res: Result<Settings, str> = parse_settings("review_before_save = false\nwrap = true\n")
+    match res {
+        Result.Ok { value } => {
+            assert !value.review_before_save
+            assert value.wrap
+        }
+        Result.Err { .. } => assert false,
+    }
+    let bad: Result<Settings, str> = parse_settings("review_before_save = \"yes\"\n")
+    match bad {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => (),
+    }
+    let bad_wrap: Result<Settings, str> = parse_settings("wrap = 1\n")
+    match bad_wrap {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => (),
+    }
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert a.review_before_save
+    App.set_review_before_save(mut a, false)
+    assert !a.review_before_save
+    assert u_press(mut a, 's', terminal.MOD_CTRL) == Effect.Save
+}
+
+test "legacy ctrl+backspace byte 0x08 maps to plain backspace and does not collide" {
+    let ta = tui.TestApp.new<Msg>(80u16, 24u16)
+    let evs: Vec<terminal.Event> = ta.feed_bytes(b"\x08")
+    assert evs.len() == 1u64
+    if evs[0] is terminal.Event.Key { code, mods, .. } {
+        assert code == terminal.KEY_BACKSPACE
+        assert mods == 0u8
+    } else {
+        assert false
+    }
+    let a: App = App.new("f.txt", "alpha beta", 80u64, 24u64)
+    assert u_press(mut a, terminal.KEY_END, 0u8) == Effect.Redraw
+    assert App.handle_event(mut a, evs[0], []) == Effect.Redraw
+    assert a.editor.text() == "alpha bet"
+    assert a.mode is Mode.Edit
+    assert !a.editor.is_dirty() == false
+    let tb = tui.TestApp.new<Msg>(80u16, 24u16)
+    let evs7: Vec<terminal.Event> = tb.feed_bytes(b"\x7f")
+    assert evs7.len() == 1u64
+    if evs7[0] is terminal.Event.Key { code, mods, .. } {
+        assert code == terminal.KEY_BACKSPACE
+        assert mods == 0u8
+    } else {
+        assert false
+    }
+}
+
+test "confirm dialog is compact without leftover blank rows" {
+    let a: App = App.new("f.txt", "old", 80u64, 24u64)
+    assert u_press(mut a, 'x', 0u8) == Effect.Redraw
+    assert u_press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.ConfirmQuit
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    let title_row = 99u64
+    for r in 0..24u64 {
+        if app.row(r).contains("Unsaved changes") {
+            title_row = r
+        }
+    }
+    assert title_row < 24u64
+    let prompt_row: str = app.row(title_row + 1u64)
+    assert prompt_row.contains("Save changes before quitting?")
+}
+
+test "visual wrap draws long lines on continuation rows and toggles with Alt+Z" {
+    let long: str = "${std.text.repeat("a", 80u64)}END"
+    let a: App = App.new("f.txt", long, 40u64, 12u64)
+    App.set_wrap(mut a, true)
+    assert a.wrap
+    let app = tui.TestApp.new<Msg>(40u16, 12u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("END")
+    assert a.scroll_left == 0u64
+    let app_small = tui.TestApp.new<Msg>(40u16, 12u16)
+    App.set_wrap(mut a, false)
+    app_small.draw { mut v => draw(a, mut v) }
+    assert !app_small.contains("END")
+    assert u_press(mut a, 'z', terminal.MOD_ALT) == Effect.Redraw
+    assert a.wrap
+}

@@ -186,7 +186,7 @@ test "palette shows descriptions, scrolls dynamically and preserves selection" {
     assert app.contains("reload colors.toml and settings.toml")
     assert app.contains("Ctrl+R")
     assert !app.contains("more above")
-    assert !app.contains("more below")
+    assert app.contains("more below")
 
     let small: App = App.new("f.txt", "hello", 80u64, 12u64)
     let _ = dt_press(mut small, 'p', terminal.MOD_CTRL)

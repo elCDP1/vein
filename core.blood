@@ -7,6 +7,20 @@ pub struct Cursor {
     pub col: u64 = 0u64,
 }
 
+/// One non-overlapping plain-text match, with byte column and byte length.
+@derive(Copy)
+pub struct FindMatch {
+    pub row: u64,
+    pub col: u64,
+    pub len: u64,
+}
+
+@derive(Copy, std.Eq)
+pub enum FindDirection {
+    Forward,
+    Backward,
+}
+
 pub struct Buffer {
     pub lines: Vec<str>,
     pub eol: str,
@@ -1338,6 +1352,299 @@ pub fn Editor.replace_all(mut e: Editor, needle: str, replacement: str) -> u64 {
     let _ = splice_lines(mut e.buffer.lines, 0u64, e.buffer.lines.len(), new_lines)
     push_change(mut e, 0u64, old_lines, new_lines, old_cursor, old_anchor, new_cursor, Option<Cursor>.None, ends, ends)
     count
+}
+
+/// Moves the current line or selected line block one line up in one undo step.
+pub fn Editor.move_line_up(mut e: Editor) -> bool {
+    let (first, last) = selection_rows(e)
+    if first == 0u64 {
+        return false
+    }
+    let region_start: u64 = first - 1u64
+    let count: u64 = last - first + 2u64
+    let old_cursor: Cursor = e.cursor
+    let old_anchor: Option<Cursor> = e.anchor
+    let old_lines: Vec<str> = Vec.with_capacity<str>(count)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(count)
+    for r in region_start..last + 1u64 {
+        old_lines.push(e.buffer.lines[r].clone())
+    }
+    for r in first..last + 1u64 {
+        new_lines.push(e.buffer.lines[r].clone())
+    }
+    new_lines.push(e.buffer.lines[region_start].clone())
+    let ends: bool = e.buffer.ends_with_newline
+    let _ = splice_lines(mut e.buffer.lines, region_start, count, new_lines)
+    let new_cursor: Cursor = Cursor {
+        row: if old_cursor.row >= first && old_cursor.row <= last {
+            old_cursor.row - 1u64
+        } else if old_cursor.row == region_start {
+            last
+        } else {
+            old_cursor.row
+        },
+        col: old_cursor.col,
+    }
+    let new_anchor: Option<Cursor> = match old_anchor {
+        Option.Some { value: a } => Option<Cursor>.Some { value: Cursor {
+            row: if a.row >= first && a.row <= last {
+                a.row - 1u64
+            } else if a.row == region_start {
+                last
+            } else {
+                a.row
+            },
+            col: a.col,
+        } },
+        Option.None => Option<Cursor>.None,
+    }
+    push_change(mut e, region_start, old_lines, new_lines, old_cursor, old_anchor, new_cursor, new_anchor, ends, ends)
+    true
+}
+
+/// Moves the current line or selected line block one line down in one undo step.
+pub fn Editor.move_line_down(mut e: Editor) -> bool {
+    let (first, last) = selection_rows(e)
+    let total: u64 = e.buffer.lines.len()
+    if last + 1u64 >= total {
+        return false
+    }
+    let count: u64 = last - first + 2u64
+    let old_cursor: Cursor = e.cursor
+    let old_anchor: Option<Cursor> = e.anchor
+    let old_lines: Vec<str> = Vec.with_capacity<str>(count)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(count)
+    for r in first..last + 2u64 {
+        old_lines.push(e.buffer.lines[r].clone())
+    }
+    new_lines.push(e.buffer.lines[last + 1u64].clone())
+    for r in first..last + 1u64 {
+        new_lines.push(e.buffer.lines[r].clone())
+    }
+    let ends: bool = e.buffer.ends_with_newline
+    let _ = splice_lines(mut e.buffer.lines, first, count, new_lines)
+    let new_cursor: Cursor = Cursor {
+        row: if old_cursor.row >= first && old_cursor.row <= last {
+            old_cursor.row + 1u64
+        } else if old_cursor.row == last + 1u64 {
+            first
+        } else {
+            old_cursor.row
+        },
+        col: old_cursor.col,
+    }
+    let new_anchor: Option<Cursor> = match old_anchor {
+        Option.Some { value: a } => Option<Cursor>.Some { value: Cursor {
+            row: if a.row >= first && a.row <= last {
+                a.row + 1u64
+            } else if a.row == last + 1u64 {
+                first
+            } else {
+                a.row
+            },
+            col: a.col,
+        } },
+        Option.None => Option<Cursor>.None,
+    }
+    push_change(mut e, first, old_lines, new_lines, old_cursor, old_anchor, new_cursor, new_anchor, ends, ends)
+    true
+}
+
+/// Duplicates the current line or selected line block below itself in one step.
+pub fn Editor.duplicate_line(mut e: Editor) -> bool {
+    let (first, last) = selection_rows(e)
+    let count: u64 = last - first + 1u64
+    let old_cursor: Cursor = e.cursor
+    let old_anchor: Option<Cursor> = e.anchor
+    let old_lines: Vec<str> = Vec.with_capacity<str>(count)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(count * 2u64)
+    for r in first..last + 1u64 {
+        let line: str = e.buffer.lines[r].clone()
+        old_lines.push(line.clone())
+        new_lines.push(line)
+    }
+    for r in first..last + 1u64 {
+        new_lines.push(e.buffer.lines[r].clone())
+    }
+    let ends: bool = e.buffer.ends_with_newline
+    let _ = splice_lines(mut e.buffer.lines, first, count, new_lines)
+    let new_cursor: Cursor = Cursor {
+        row: if old_cursor.row >= first && old_cursor.row <= last { old_cursor.row + count } else { old_cursor.row },
+        col: old_cursor.col,
+    }
+    push_change(mut e, first, old_lines, new_lines, old_cursor, old_anchor, new_cursor, Option<Cursor>.None, ends, ends)
+    true
+}
+
+priv fn leading_indent(line: str) -> u64 {
+    let i = 0u64
+    while i < line.len() {
+        let b: u8 = line.byte(i)
+        if b == 32u8 || b == 9u8 {
+            i += 1u64
+        } else {
+            break
+        }
+    }
+    i
+}
+
+/// Comments or uncomments the current line or selected line block with
+/// `prefix` (for example `"// "` or `"# "`) in one undo step.
+pub fn Editor.toggle_comment(mut e: Editor, prefix: str) -> bool {
+    let marker: str = std.text.trim(prefix)
+    if marker.len() == 0u64 {
+        return false
+    }
+    let (first, last) = selection_rows(e)
+    let old_cursor: Cursor = e.cursor
+    let old_anchor: Option<Cursor> = e.anchor
+    let old_lines: Vec<str> = Vec.with_capacity<str>(last - first + 1u64)
+    let all_commented = true
+    let any_nonblank = false
+    for r in first..last + 1u64 {
+        let line: str = e.buffer.lines[r].clone()
+        old_lines.push(line.clone())
+        let indent: u64 = leading_indent(line)
+        let rest: str = line[indent..line.len()].clone()
+        if rest.trim().len() == 0u64 {
+            continue
+        }
+        any_nonblank = true
+        if !rest.starts_with(marker) {
+            all_commented = false
+        }
+    }
+    if !any_nonblank {
+        return false
+    }
+    let new_lines2: Vec<str> = Vec.with_capacity<str>(last - first + 1u64)
+    let cursor_row: u64 = old_cursor.row
+    let anchor_row: u64 = match old_anchor { Option.Some { value: a } => a.row, Option.None => old_cursor.row }
+    let cursor_delta: i64 = 0i64
+    let anchor_delta: i64 = 0i64
+    for r in first..last + 1u64 {
+        let line: str = e.buffer.lines[r].clone()
+        let indent: u64 = leading_indent(line)
+        let rest: str = line[indent..line.len()].clone()
+        if rest.trim().len() == 0u64 {
+            new_lines2.push(line)
+            continue
+        }
+        if all_commented {
+            let mut_end: u64 = indent + marker.len()
+            if mut_end < line.len() && line.byte(mut_end) == 32u8 {
+                mut_end += 1u64
+            }
+            let removed: i64 = (mut_end - indent).to_i64()
+            let rebuilt: str = concat3(line[0..indent].clone(), line[mut_end..line.len()].clone(), "")
+            new_lines2.push(rebuilt)
+            if r == cursor_row { cursor_delta = -removed }
+            if r == anchor_row { anchor_delta = -removed }
+        } else {
+            let rebuilt: str = concat3(line[0..indent].clone(), prefix, rest)
+            new_lines2.push(rebuilt)
+            if r == cursor_row { cursor_delta = prefix.len.to_i64() }
+            if r == anchor_row { anchor_delta = prefix.len.to_i64() }
+        }
+    }
+    let ends: bool = e.buffer.ends_with_newline
+    let _ = splice_lines(mut e.buffer.lines, first, last - first + 1u64, new_lines2)
+    let new_cursor_col: u64 = if old_cursor.col.to_i64() + cursor_delta < 0i64 {
+        0u64
+    } else {
+        (old_cursor.col.to_i64() + cursor_delta).to_u64()
+    }
+    let new_cursor: Cursor = Cursor { row: old_cursor.row, col: new_cursor_col }
+    let new_anchor: Option<Cursor> = match old_anchor {
+        Option.Some { value: a } => {
+            let col: u64 = if a.col.to_i64() + anchor_delta < 0i64 { 0u64 } else { (a.col.to_i64() + anchor_delta).to_u64() }
+            Option<Cursor>.Some { value: Cursor { row: a.row, col } }
+        }
+        Option.None => Option<Cursor>.None,
+    }
+    push_change(mut e, first, old_lines, new_lines2, old_cursor, old_anchor, new_cursor, new_anchor, ends, ends)
+    true
+}
+
+/// Finds every non-overlapping plain-text match in the buffer. With
+/// `case_sensitive = false` matching is case-insensitive when lowercasing
+/// keeps byte lengths; otherwise it falls back to case-sensitive matching.
+pub fn Editor.find_matches(e: Editor, needle: str, case_sensitive: bool) -> Vec<FindMatch> {
+    let out: Vec<FindMatch> = Vec.new<FindMatch>()
+    if needle.len() == 0u64 {
+        return out
+    }
+    let needle_cmp: str = if case_sensitive {
+        needle.clone()
+    } else {
+        let low: str = std.text.lower(needle)
+        if low.len() == needle.len() { low } else { needle.clone() }
+    }
+    for r in 0..e.buffer.lines.len() {
+        let line: str = e.buffer.lines[r].clone()
+        let hay: str = if case_sensitive {
+            line.clone()
+        } else {
+            let low: str = std.text.lower(line)
+            if low.len() == line.len() { low } else { line.clone() }
+        }
+        let pos = 0u64
+        while pos <= hay.len() {
+            match find_from_opt(hay, needle_cmp, pos) {
+                Option.Some { value: found } => {
+                    out.push(FindMatch { row: r, col: found, len: needle_cmp.len() })
+                    pos = found + needle_cmp.len()
+                    if pos <= found {
+                        break
+                    }
+                }
+                Option.None => break,
+            }
+        }
+    }
+    out
+}
+
+/// Moves the cursor to the next (or previous) match from a match list,
+/// wrapping around. With `skip_current`, a match at the cursor is skipped.
+pub fn Editor.find_pick(mut e: Editor, matches: Vec<FindMatch>, direction: FindDirection, skip_current: bool) -> bool {
+    if matches.len() == 0u64 {
+        return false
+    }
+    let cur: Cursor = e.cursor
+    let mut_pick: Option<FindMatch> = Option<FindMatch>.None
+    if direction is .Backward {
+        for i in 0..matches.len() {
+            let m: FindMatch = matches[i]
+            let before: bool = m.row < cur.row || (m.row == cur.row && (if skip_current { m.col < cur.col } else { m.col <= cur.col }))
+            if before {
+                mut_pick = Option<FindMatch>.Some { value: m }
+            }
+        }
+        if mut_pick is Option.None {
+            mut_pick = Option<FindMatch>.Some { value: matches[matches.len() - 1u64] }
+        }
+    } else {
+        for i in 0..matches.len() {
+            let m: FindMatch = matches[i]
+            let after: bool = m.row > cur.row || (m.row == cur.row && (if skip_current { m.col > cur.col } else { m.col >= cur.col }))
+            if after {
+                mut_pick = Option<FindMatch>.Some { value: m }
+                break
+            }
+        }
+        if mut_pick is Option.None {
+            mut_pick = Option<FindMatch>.Some { value: matches[0] }
+        }
+    }
+    match mut_pick {
+        Option.Some { value: m } => {
+            set_find(mut e, m.row, m.col)
+            true
+        }
+        Option.None => false,
+    }
 }
 
 /// Cuts the active selection, returning its text (empty when there is none).

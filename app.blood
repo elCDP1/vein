@@ -25,6 +25,7 @@ pub enum Mode {
     Themes,
     GoToLine,
     Replace,
+    Help,
 }
 
 /// Maximum raw bytes accepted from an OSC 52 clipboard reply. Larger replies
@@ -63,6 +64,11 @@ pub struct App {
     pub prompt: str,
     pub find_query: str,
     pub find_fresh: bool,
+    pub find_case_sensitive: bool,
+    pub find_matches: Vec<FindMatch>,
+    pub help_scroll: u64,
+    pub review_before_save: bool,
+    pub wrap: bool,
     pub palette_query: str,
     pub palette_index: u64,
     pub palette_matches: Vec<u64>,
@@ -153,6 +159,11 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         prompt: "",
         find_query: "",
         find_fresh: true,
+        find_case_sensitive: false,
+        find_matches: Vec.new<FindMatch>(),
+        help_scroll: 0u64,
+        review_before_save: true,
+        wrap: false,
         palette_query: "",
         palette_index: 0u64,
         palette_matches: Vec.new<u64>(),
@@ -262,6 +273,94 @@ pub fn App.ensure_highlight(mut a: App) {
     a.highlight.ensure(a.editor, want)
 }
 
+priv fn App.open_help(mut a: App) {
+    a.mode = Mode.Help
+    a.help_scroll = 0u64
+    a.message = ""
+    a.message_is_error = false
+}
+
+/// Shortcut reference generated from the same command table as the palette.
+pub fn App.help_lines(a: App) -> Vec<str> {
+    let lines: Vec<str> = Vec.new<str>()
+    let cmds: Vec<tui.CommandSpec> = App.commands()
+    for i in 0..cmds.len() {
+        let c: tui.CommandSpec = cmds[i]
+        let key: str = if c.shortcut.len() > 0u64 { c.shortcut.clone() } else { "-" }
+        lines.push("${key}  ${c.title} - ${c.hint}")
+    }
+    lines.push("↑↓  Move cursor")
+    lines.push("Shift+arrows  Select text")
+    lines.push("Home/End  Line start or end")
+    lines.push("PageUp/PageDown  Move by page")
+    lines.push("Enter  New line (keeps indent)")
+    lines.push("Tab  Indent selection or insert spaces")
+    lines.push("Backspace/Delete  Delete character")
+    lines.push("Esc  Close dialog or cancel")
+    lines
+}
+
+pub fn App.help_visible_rows(a: App) -> u64 {
+    if a.height > 14u64 {
+        a.height - 8u64
+    } else if a.height > 8u64 {
+        a.height - 6u64
+    } else {
+        2u64
+    }
+}
+
+priv fn App.help_max_scroll(a: App) -> u64 {
+    let total: u64 = App.help_lines(a).len()
+    let vis: u64 = App.help_visible_rows(a)
+    if total > vis { total - vis } else { 0u64 }
+}
+
+priv fn App.handle_help(mut a: App, ev: terminal.Event) -> Effect {
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) || tui.matches_chord(tui.chord(terminal.KEY_F1, 0u8), ev) {
+        a.mode = Mode.Edit
+        return Effect.Redraw
+    }
+    let max_scroll: i64 = App.help_max_scroll(a).to_i64()
+    let cur: i64 = a.help_scroll.to_i64()
+    let page: i64 = App.help_visible_rows(a).to_i64()
+    let target = cur
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
+        target = cur - 1i64
+    } else if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) {
+        target = cur + 1i64
+    } else if tui.matches_chord(tui.chord(terminal.KEY_PAGE_UP, 0u8), ev) {
+        target = cur - page
+    } else if tui.matches_chord(tui.chord(terminal.KEY_PAGE_DOWN, 0u8), ev) {
+        target = cur + page
+    } else if tui.matches_chord(tui.chord(terminal.KEY_HOME, 0u8), ev) {
+        target = 0i64
+    } else if tui.matches_chord(tui.chord(terminal.KEY_END, 0u8), ev) {
+        target = max_scroll
+    } else {
+        return Effect.None
+    }
+    if target < 0i64 {
+        a.help_scroll = 0u64
+    } else if target > max_scroll {
+        a.help_scroll = max_scroll.to_u64()
+    } else {
+        a.help_scroll = target.to_u64()
+    }
+    Effect.Redraw
+}
+
+pub fn App.set_review_before_save(mut a: App, on: bool) {
+    a.review_before_save = on
+}
+
+pub fn App.set_wrap(mut a: App, on: bool) {
+    a.wrap = on
+    if on {
+        a.scroll_left = 0u64
+    }
+}
+
 priv fn App.open_themes(mut a: App) {
     a.mode = Mode.Themes
     a.theme_selection = a.theme_index
@@ -357,16 +456,6 @@ priv fn num_digits(n: u64) -> u64 {
 pub fn App.ensure_visible(mut a: App) {
     let rows: u64 = App.text_rows(a)
     let row: u64 = a.editor.cursor.row
-    if row < a.scroll_top {
-        a.scroll_top = row
-    } else if row >= a.scroll_top + rows {
-        a.scroll_top = row - rows + 1u64
-    }
-    let last_row: u64 = a.editor.line_count() - 1u64
-    if a.scroll_top > last_row {
-        a.scroll_top = last_row
-    }
-    let line: str = a.editor.line_str(row)
     let prefix: u64 = if App.is_basic(a) {
         0u64
     } else if a.width >= 60u64 {
@@ -375,6 +464,41 @@ pub fn App.ensure_visible(mut a: App) {
         0u64
     }
     let view_cols: u64 = if a.width > prefix { a.width - prefix } else { 1u64 }
+    let last_row: u64 = a.editor.line_count() - 1u64
+    if a.wrap {
+        a.scroll_left = 0u64
+        if row < a.scroll_top {
+            a.scroll_top = row
+        }
+        let line: str = a.editor.line_str(row)
+        let cursor_cell: u64 = visual_col_at(line, a.editor.cursor.col, TAB_WIDTH)
+        let segs: u64 = wrap_segments(line, view_cols)
+        let cur_seg: u64 = if cursor_cell / view_cols < segs { cursor_cell / view_cols } else { segs - 1u64 }
+        let need = 0u64
+        let r = a.scroll_top
+        while r < row {
+            need += wrap_segments(a.editor.line_str(r), view_cols)
+            r += 1u64
+        }
+        need += cur_seg + 1u64
+        while need > rows && a.scroll_top < row {
+            need -= wrap_segments(a.editor.line_str(a.scroll_top), view_cols)
+            a.scroll_top += 1u64
+        }
+        if a.scroll_top > last_row {
+            a.scroll_top = last_row
+        }
+        return
+    }
+    if row < a.scroll_top {
+        a.scroll_top = row
+    } else if row >= a.scroll_top + rows {
+        a.scroll_top = row - rows + 1u64
+    }
+    if a.scroll_top > last_row {
+        a.scroll_top = last_row
+    }
+    let line: str = a.editor.line_str(row)
     let cursor_cell: u64 = visual_col_at(line, a.editor.cursor.col, TAB_WIDTH)
     if cursor_cell < a.scroll_left {
         a.scroll_left = cursor_cell
@@ -386,6 +510,46 @@ pub fn App.ensure_visible(mut a: App) {
         a.scroll_left = 0u64
     }
 }
+
+priv fn App.open_find(mut a: App) {
+    a.mode = Mode.Find
+    a.find_query = ""
+    a.find_fresh = true
+    a.find_case_sensitive = false
+    a.find_matches.clear()
+    a.message = ""
+    a.message_is_error = false
+}
+
+/// Recomputes the highlighted match list for the active find query.
+pub fn App.refresh_find_matches(mut a: App) {
+    if a.find_query.len() == 0u64 {
+        a.find_matches.clear()
+        return
+    }
+    a.find_matches = a.editor.find_matches(a.find_query, a.find_case_sensitive)
+}
+
+/// Find counter and case indicator, for example `3/12 Aa`.
+pub fn App.find_status(a: App) -> str {
+    let total: u64 = a.find_matches.len()
+    let pos = 1u64
+    if !a.find_fresh && total > 0u64 {
+        for i in 0..total {
+            let m: FindMatch = a.find_matches[i]
+            if m.row == a.editor.cursor.row && m.col == a.editor.cursor.col {
+                pos = i + 1u64
+            }
+        }
+    }
+    let mark: str = if a.find_case_sensitive { "Aa" } else { "aa" }
+    if total == 0u64 {
+        "0/0 ${mark}"
+    } else {
+        "${pos}/${total} ${mark}"
+    }
+}
+
 
 pub fn App.commands() -> Vec<tui.CommandSpec> {
     let cmds: Vec<tui.CommandSpec> = [
@@ -406,6 +570,12 @@ pub fn App.commands() -> Vec<tui.CommandSpec> {
         tui.CommandSpec { id: 15u32, title: "Copy", hint: "copy selection", shortcut: "Ctrl+C", group: "Edit" },
         tui.CommandSpec { id: 16u32, title: "Cut", hint: "cut selection", shortcut: "Ctrl+X", group: "Edit" },
         tui.CommandSpec { id: 17u32, title: "Paste", hint: "paste from terminal or internal clipboard", shortcut: "Ctrl+V", group: "Edit" },
+        tui.CommandSpec { id: 18u32, title: "Help", hint: "show all shortcuts", shortcut: "F1", group: "Help" },
+        tui.CommandSpec { id: 19u32, title: "Duplicate line", hint: "duplicate the current line or selection", shortcut: "Ctrl+D", group: "Edit" },
+        tui.CommandSpec { id: 20u32, title: "Toggle comment", hint: "comment or uncomment selected lines", shortcut: "Ctrl+/", group: "Edit" },
+        tui.CommandSpec { id: 21u32, title: "Toggle wrap", hint: "wrap long lines visually", shortcut: "Alt+Z", group: "View" },
+        tui.CommandSpec { id: 22u32, title: "Move line up", hint: "move the current line or selection up", shortcut: "Alt+Up", group: "Edit" },
+        tui.CommandSpec { id: 23u32, title: "Move line down", hint: "move the current line or selection down", shortcut: "Alt+Down", group: "Edit" },
     ]
     cmds
 }
@@ -459,9 +629,7 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             Effect.Redraw
         },
         3u32 => {
-            a.mode = Mode.Find
-            a.find_query = ""
-            a.find_fresh = true
+            App.open_find(mut a)
             Effect.Redraw
         },
         4u32 => {
@@ -521,6 +689,54 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
         15u32 => App.copy_action(mut a, false),
         16u32 => App.copy_action(mut a, true),
         17u32 => App.begin_paste(mut a),
+        18u32 => {
+            App.open_help(mut a)
+            Effect.Redraw
+        },
+        19u32 => {
+            if a.editor.duplicate_line() {
+                App.refresh_warnings(mut a)
+                App.ensure_visible(mut a)
+                a.message = "Line duplicated"
+                a.message_is_error = false
+            }
+            Effect.Redraw
+        },
+        20u32 => {
+            if a.editor.toggle_comment(a.language.comment_prefix()) {
+                App.refresh_warnings(mut a)
+                App.ensure_visible(mut a)
+                a.message = "Comment toggled"
+                a.message_is_error = false
+            }
+            Effect.Redraw
+        },
+        21u32 => {
+            a.wrap = !a.wrap
+            if a.wrap { a.scroll_left = 0u64 }
+            a.message = if a.wrap { "Wrap enabled" } else { "Wrap disabled" }
+            a.message_is_error = false
+            App.ensure_visible(mut a)
+            Effect.Redraw
+        },
+        22u32 => {
+            if a.editor.move_line_up() {
+                App.refresh_warnings(mut a)
+                App.ensure_visible(mut a)
+                a.message = "Line moved up"
+                a.message_is_error = false
+            }
+            Effect.Redraw
+        },
+        23u32 => {
+            if a.editor.move_line_down() {
+                App.refresh_warnings(mut a)
+                App.ensure_visible(mut a)
+                a.message = "Line moved down"
+                a.message_is_error = false
+            }
+            Effect.Redraw
+        },
         _ => Effect.None,
     }
 }
@@ -1583,6 +1799,10 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if kind == terminal.KEY_RELEASE {
             return Effect.None
         }
+        if !(a.mode is .Help) && tui.matches_chord(tui.chord(terminal.KEY_F1, 0u8), ev) {
+            App.open_help(mut a)
+            return Effect.Redraw
+        }
         if !(a.mode is .Palette) && (a.mode is .Edit || a.mode is .Find || a.mode is .SaveAs) && tui.matches_chord(tui.chord('p', terminal.MOD_CTRL), ev) {
             App.open_palette(mut a)
             return Effect.Redraw
@@ -1616,6 +1836,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         }
         if a.mode is .Replace {
             return App.handle_replace(mut a, ev, code, mods)
+        }
+        if a.mode is .Help {
+            return App.handle_help(mut a, ev)
         }
         return App.handle_edit(mut a, ev, code, mods)
     }
@@ -1692,6 +1915,16 @@ priv fn App.handle_save_as(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
 priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
+        a.find_query = ""
+        a.find_matches.clear()
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord('c', terminal.MOD_ALT), ev) {
+        a.find_case_sensitive = !a.find_case_sensitive
+        a.find_fresh = true
+        App.refresh_find_matches(mut a)
         a.message = ""
         a.message_is_error = false
         return Effect.Redraw
@@ -1700,21 +1933,11 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         if a.find_query.len() == 0u64 {
             return Effect.None
         }
-        let query: str = a.find_query.clone()
+        App.refresh_find_matches(mut a)
         let backward: bool = (mods & terminal.MOD_SHIFT) != 0u8
-        let found: bool = if backward {
-            if a.find_fresh {
-                a.editor.find_backward(query, false)
-            } else {
-                a.editor.find_backward(query, true)
-            }
-        } else {
-            if a.find_fresh {
-                a.editor.find_forward(query, false)
-            } else {
-                a.editor.find_forward(query, true)
-            }
-        }
+        let direction: FindDirection = if backward { .Backward } else { .Forward }
+        let skip: bool = !a.find_fresh
+        let found: bool = a.editor.find_pick(a.find_matches, direction, skip)
         if found {
             a.find_fresh = false
             a.message = ""
@@ -1729,6 +1952,7 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
         drop_last_scalar(mut a.find_query)
         a.find_fresh = true
+        App.refresh_find_matches(mut a)
         a.message = ""
         a.message_is_error = false
         return Effect.Redraw
@@ -1739,6 +1963,7 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
     if editable_scalar(code) {
         append_code(mut a.find_query, code)
         a.find_fresh = true
+        App.refresh_find_matches(mut a)
         a.message = ""
         a.message_is_error = false
         return Effect.Redraw
@@ -1784,11 +2009,53 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         return Effect.ReloadColors
     }
     if tui.matches_chord(tui.chord('f', terminal.MOD_CTRL), ev) {
-        a.mode = Mode.Find
-        a.find_query = ""
-        a.find_fresh = true
-        a.message = ""
+        App.open_find(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, terminal.MOD_ALT), ev) {
+        if a.editor.move_line_up() {
+            App.refresh_warnings(mut a)
+            App.ensure_visible(mut a)
+            a.message = "Line moved up"
+            a.message_is_error = false
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, terminal.MOD_ALT), ev) {
+        if a.editor.move_line_down() {
+            App.refresh_warnings(mut a)
+            App.ensure_visible(mut a)
+            a.message = "Line moved down"
+            a.message_is_error = false
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord('d', terminal.MOD_CTRL), ev) {
+        if a.editor.duplicate_line() {
+            App.refresh_warnings(mut a)
+            App.ensure_visible(mut a)
+            a.message = "Line duplicated"
+            a.message_is_error = false
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord('/', terminal.MOD_CTRL), ev) {
+        if a.editor.toggle_comment(a.language.comment_prefix()) {
+            App.refresh_warnings(mut a)
+            App.ensure_visible(mut a)
+            a.message = "Comment toggled"
+            a.message_is_error = false
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord('z', terminal.MOD_ALT), ev) {
+        a.wrap = !a.wrap
+        if a.wrap {
+            a.scroll_left = 0u64
+        }
+        a.message = if a.wrap { "Wrap enabled" } else { "Wrap disabled" }
         a.message_is_error = false
+        App.ensure_visible(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord('s', terminal.MOD_ALT), ev) {

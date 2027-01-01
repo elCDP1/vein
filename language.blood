@@ -104,6 +104,15 @@ pub fn Language.highlighted(l: Language) -> bool {
     Language.lexer_name(l).len() > 0u64
 }
 
+/// Line comment prefix used by the toggle-comment action.
+pub fn Language.comment_prefix(l: Language) -> str {
+    match l {
+        .Python | .Shell | .Toml | .Yaml | .Rattle => "# ",
+        .Plain | .Markdown => "# ",
+        _ => "// ",
+    }
+}
+
 priv fn extension_lower(path: str) -> str {
     let slash: i64 = -1i64
     let dot: i64 = -1i64
