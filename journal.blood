@@ -28,6 +28,27 @@ priv fn journal_parse_len(s: str) -> Option<u64> {
     Option<u64>.Some { value: std.text.parse_u64(s) ?? 0u64 }
 }
 
+/// Deferred journal debounce and maximum delay.
+pub const JOURNAL_DEBOUNCE_NS: u64 = 250000000u64
+pub const JOURNAL_MAX_NS: u64 = 1000000000u64
+
+/// Next event-loop deadline for a dirty journal, or 0 when nothing is pending.
+pub fn journal_due_time(now: u64, dirty_until: u64, max_deadline: u64) -> u64 {
+    if dirty_until == 0u64 && max_deadline == 0u64 {
+        return 0u64
+    }
+    if dirty_until == 0u64 { return max_deadline }
+    if max_deadline == 0u64 { return dirty_until }
+    if dirty_until < max_deadline { dirty_until } else { max_deadline }
+}
+
+/// Marks a journal change: resets inactivity debounce while keeping the first max deadline.
+pub fn journal_mark_dirty(now: u64, max_deadline: u64) -> (u64, u64) {
+    let until: u64 = now + JOURNAL_DEBOUNCE_NS
+    let max: u64 = if max_deadline == 0u64 { now + JOURNAL_MAX_NS } else { max_deadline }
+    (until, max)
+}
+
 /// Stable key for a file path, used to name its journal entry.
 pub fn journal_key(path: str) -> str {
     let raw: [u8] = path

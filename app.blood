@@ -100,6 +100,11 @@ pub struct App {
     pub replace_count: u64,
     dragging: bool,
     drag_anchor: Cursor,
+    pub diff_cache: DiffResult,
+    pub diff_cache_old: str,
+    pub diff_cache_new: str,
+    pub diff_cache_valid: bool,
+    pub diff_computations: u64,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -183,6 +188,11 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         replace_count: 0u64,
         dragging: false,
         drag_anchor: Cursor {},
+        diff_cache: DiffResult { lines: Vec.new<DiffLine>(), removed: 0u64, added: 0u64 },
+        diff_cache_old: "",
+        diff_cache_new: "",
+        diff_cache_valid: false,
+        diff_computations: 0u64,
         quit_after_save: false,
         quit_now: false,
     }
@@ -567,12 +577,27 @@ pub fn App.set_disk_state(mut a: App, exists: bool, text: str) {
     a.disk_text = text.clone()
 }
 
+/// Recomputes the review/external diff only when its inputs changed.
+pub fn App.refresh_review_diff(mut a: App) {
+    let old_text: str = if a.mode is Mode.ExternalChange { a.disk_text.clone() } else { a.save_base_text.clone() }
+    let new_text: str = if a.mode is Mode.ExternalChange { a.external_text.clone() } else { a.editor.text() }
+    if a.diff_cache_valid && old_text == a.diff_cache_old && new_text == a.diff_cache_new {
+        return
+    }
+    a.diff_cache = diff_lines(old_text, new_text)
+    a.diff_cache_old = old_text
+    a.diff_cache_new = new_text
+    a.diff_cache_valid = true
+    a.diff_computations = a.diff_computations + 1u64
+}
+
 pub fn App.show_save_review(mut a: App) {
     a.mode = Mode.SaveReview
     a.save_base_exists = a.disk_exists
     a.save_base_text = a.disk_text.clone()
     a.message = ""
     a.message_is_error = false
+    App.refresh_review_diff(mut a)
 }
 
 /// Shows the save review for a pending Save As target. The document keeps its
@@ -583,6 +608,7 @@ pub fn App.show_save_as_review(mut a: App, exists: bool, text: str) {
     a.mode = Mode.SaveReview
     a.message = ""
     a.message_is_error = false
+    App.refresh_review_diff(mut a)
 }
 
 /// Path that the next save writes to: the pending Save As target when one is
@@ -614,6 +640,7 @@ pub fn App.confirm_save_target(mut a: App, exists: bool, text: str) -> bool {
         a.save_base_text = text.clone()
         a.message = "Target changed on disk; review again"
         a.message_is_error = true
+        App.refresh_review_diff(mut a)
         return false
     }
     App.show_external_change(mut a, exists, text)
@@ -646,6 +673,7 @@ pub fn App.show_external_change(mut a: App, exists: bool, text: str) {
     a.mode = Mode.ExternalChange
     a.message = ""
     a.message_is_error = false
+    App.refresh_review_diff(mut a)
 }
 
 priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
