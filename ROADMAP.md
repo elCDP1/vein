@@ -49,14 +49,21 @@ Out of v0.2: per-hunk selection in the save review, highlighting dangerous
 characters in place, automatic removal of dangerous characters, and automatic
 merge of external changes.
 
-## v0.3 - configurable syntax highlighting and themes (planned)
+## v0.3 - configurable syntax highlighting and themes (implemented, unreleased)
 
 Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.md`.
 
-- Configurable syntax highlighting with per-language palettes in TOML, without
-  recompiling.
-- Legible with truecolor and 256 colors; the language name is always visible.
-- Theme panel with live preview.
+- Syntax highlighting by extension with language label always visible,
+  including monochrome and basic mode.
+- Built-in Blood Dark and Paper Light themes, per-language palettes, optional
+  Custom theme from `colors.toml`, and Mono/C16/C256/Truecolor depth.
+- Strict TOML configuration with limits and symlink rejection; `colors.toml`
+  is read-only and the active theme is saved to `settings.toml`.
+- Theme panel with live preview (`Ctrl+G`), Reload colors (`Ctrl+R`), lazy
+  line lexing and incremental highlight cache.
+- C++ uses the C lexer as basic compatibility; Java, Rattle and Markdown stay
+  plain text with their language label. Hard links and unnamed-buffer
+  recovery are documented limitations.
 
 ## v0.4 - integrated terminal and desktop themes (planned)
 

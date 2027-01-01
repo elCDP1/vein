@@ -3,8 +3,8 @@
 ## Supported versions
 
 Only the latest state of the `linux` branch (and the `main` core it builds on)
-is supported. v0.2 is implemented and unreleased; the latest release recorded
-in `CHANGELOG.md` is v0.1.0.
+is supported. v0.2 and v0.3 are implemented and unreleased; `0.1.0` is the
+package version in `package.blood`, and no tag or release has been published.
 
 ## Reporting a vulnerability
 
@@ -48,4 +48,18 @@ should be reported to the Blood project.
   of the state directory and the environment variables that select it
   (`VEIN_STATE_DIR`, `XDG_STATE_HOME`, `HOME`) are trusted.
 - Saving a symlink follows its target by design, including a broken symlink
-  whose target does not exist yet.
+  whose target does not exist yet. Existing read-only files are refused before
+  writing.
+- Recovery journals are keyed by canonical path and session. Hard-linked paths
+  have different canonical path keys and therefore separate journals; hard
+  links are not detected. Legacy recovery entries with a non-canonical relative
+  stored path are reported and kept on disk, not restored. Unnamed buffers do
+  not write journals because recovery is keyed by path.
+- Configuration files are read from `$VEIN_CONFIG_DIR`, `$XDG_CONFIG_HOME/vein`
+  or `~/.config/vein`. Symlinked directories and files, non-regular files and
+  files over 256 KiB (`colors.toml`) or 4 KiB (`settings.toml`) are rejected.
+  Invalid configuration reports an error and keeps the previous palette
+  unchanged. Parent directories and the environment variables that select the
+  config and state directories are trusted.
+- Theme preview changes only the drawn colors; `settings.toml` is written
+  atomically with mode 0600 only when a theme is applied.

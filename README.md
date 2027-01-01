@@ -32,9 +32,9 @@ terminal output):
 
 ## Status
 
-Latest published release: `0.1.0` (see `CHANGELOG.md`). Current development:
-v0.2 is implemented on `main` and `linux` and is not released yet. No release
-tags are created for v0.2.
+No release has been published yet and no release tags exist. The package
+version in `package.blood` is `0.1.0`; v0.2 and v0.3 are implemented on `main`
+and `linux` and remain unreleased (see `CHANGELOG.md`).
 
 ### Implemented (v0.1)
 
@@ -74,10 +74,47 @@ tags are created for v0.2.
   characters, bidirectional controls and mixed line endings; it refreshes as
   the buffer changes.
 
+### Implemented (v0.3, unreleased)
+
+- Syntax highlighting for C, C++ (basic C compatibility lexer), Rust, Python,
+  JavaScript/TypeScript, Blood, TOML, YAML, JSON and shell; files are detected
+  by extension and unsupported extensions stay plain text. Java, Rattle
+  (`.rt`) and Markdown show their language label and stay plain text.
+- Language label in the header on every depth, including monochrome and basic
+  mode (`[C]`, `[Python]`, `[Blood]`, `[Text]`...).
+- Built-in `Blood Dark` and `Paper Light` themes with per-language tone
+  palettes, plus an optional `Custom` theme loaded from `colors.toml`.
+- Strict TOML configuration with `#RRGGBB` colors and rejection of unknown
+  keys; `colors.toml` is read-only and the active theme is saved to
+  `settings.toml`.
+- `Mono`, `C16`, `C256` and `Truecolor` color depth selection from
+  `settings.toml` (`auto` follows the terminal), with readable fallbacks.
+- Theme panel (`Ctrl+G` or palette "Themes") with `↑↓` live preview, `Enter`
+  to apply and save, and `Esc` to cancel. Palette "Reload colors" (`Ctrl+R`)
+  reloads configuration without restarting; errors keep the previous palette.
+- Lazy line lexing with per-line checkpoints outside `draw`, incremental
+  invalidation from the changed row, and no re-lexing on redraw or theme
+  changes.
+
+### Data-integrity fixes (unreleased)
+
+- Save As keeps its target pending until the save succeeds; cancelling keeps
+  the original path and Ctrl+S saves there.
+- Read-only files (such as `0444`) refuse writes, keep the buffer modified,
+  and still allow Save As to another path.
+- Recovery journals use a canonical absolute path key: relative, absolute and
+  symlinked equivalents share one recovery; identical relative names in
+  different directories do not collide. Legacy relative entries are reported
+  and kept, not restored.
+- Journals are per session: concurrent instances do not overwrite or clear
+  each other's recovery; multiple recoveries report and keep the unoffered
+  entries.
+- Hard links are a documented limitation (different paths, separate journals).
+
 ### Planned (not implemented yet)
 
-- v0.3: configurable syntax highlighting with per-language palettes in TOML.
-- v0.4: integrated terminal panel.
+- v0.4: integrated terminal panel, Hyprland desktop theme import, indentation
+  and bracket closing.
 - Later: validation of TOML/JSON/YAML on save, secret warnings, named
   checkpoints, and saving files that require root.
 
@@ -118,7 +155,37 @@ The output binary is `vein` in the repository root. It is ignored by Git.
 - Saving writes a temporary file in the same directory, fsyncs it and renames
   it over the target. Existing permissions stay. A final symlink is followed.
   If saving fails, the target on disk is unchanged and the error is shown in
-  the footer.
+  the footer. Existing read-only files are refused.
+
+## Configuration
+
+Vein reads two optional TOML files from `$VEIN_CONFIG_DIR`, else
+`$XDG_CONFIG_HOME/vein`, else `~/.config/vein`:
+
+- `colors.toml` (read by Vein, never written, limit 256 KiB): optional
+  `[interface]` and `[language.NAME]` `#RRGGBB` colors; adds the `Custom`
+  theme. Unknown keys and bad colors reject the whole file.
+- `settings.toml` (limit 4 KiB, written atomically with mode 0600 when a theme
+  is applied): `theme` selects a built-in or `Custom` theme; `depth` is
+  `auto`, `mono`, `c16`, `c256` or `truecolor`. Unknown keys are rejected.
+
+Symlinked or non-regular configuration files are rejected, and invalid files
+show an error while keeping the previous palette. `colors.toml` example:
+
+```toml
+[interface]
+background = "#101014"
+text = "#e6e6f0"
+accent = "#ff4d6d"
+
+[language.C]
+keyword = "#ff79c6"
+string = "#f1fa8c"
+comment = "#6272a4"
+number = "#bd93f9"
+function = "#8be9fd"
+type = "#8be9fd"
+```
 
 ## Key bindings
 
@@ -126,7 +193,9 @@ The output binary is `vein` in the repository root. It is ignored by Git.
 |-----|--------|
 | `Ctrl+S` | Save; opens the save-as prompt when the buffer has no file name |
 | `Alt+S` | Save as |
-| `Ctrl+P` | Command palette with fuzzy search and shortcut hints |
+| `Ctrl+P` | Command palette with fuzzy search, themes, reload colors and shortcut hints |
+| `Ctrl+G` | Theme panel: `↑↓` preview, `Enter` apply and save, `Esc` cancel |
+| `Ctrl+R` | Reload `colors.toml` and `settings.toml` without restarting |
 | `Ctrl+F` | Find: type text, `Enter` next match, `Shift+Enter` previous match, `Esc` close |
 | `Ctrl+Q` | Quit (asks before discarding unsaved changes) |
 | `Ctrl+C` | Quit when clean; asks before discarding when modified |
@@ -166,24 +235,29 @@ python3 tests/pty_e2e.py ./vein
 sequences and random text round-trips).
 
 `tests/pty_e2e.py ./vein` runs the real binary in a pseudoterminal with a
-built-in screen reconstruction. It covers empty and missing files, UTF-8, CRLF,
-no final newline, long lines and horizontal scroll, a 20000-line file,
-unreadable and read-only directories, binary and invalid UTF-8 files, small
-terminals, resizing, `Ctrl+C`, the quit dialog, save as, find, symlinks,
+built-in screen reconstruction (244 checks). It covers empty and missing files,
+UTF-8, CRLF, no final newline, long lines and horizontal scroll, a 20000-line
+file, unreadable and read-only directories, binary and invalid UTF-8 files,
+small terminals, resizing, `Ctrl+C`, the quit dialog, save as, find, symlinks,
 palette, crash recovery, external changes, save review, dangerous character
-warnings and terminal restoration. It uses only files under the system temporary directory
-and requires Python 3 on a POSIX system.
+warnings, terminal restoration, pending Save As, read-only targets, canonical
+per-session journals, multiple recoveries, syntax highlighting, custom colors,
+theme preview/apply/save, reload colors, invalid configuration and rejected
+symlinked configuration. It uses only files under the system temporary
+directory and requires Python 3 on a POSIX system.
 
 On `main` (no binary): `blood check`, `blood test`, `blood lint`.
 
 ## Architecture
 
 - `main` holds the pure core: buffer, cursor, editing, undo/redo, find,
+  language detection, highlight cache, themes and strict TOML parsing,
   application state, key handling, UI drawing and their tests. It has no
   operating-system code.
 - `linux` adds `main.blood` (entry point and terminal loop), `save.blood`
-  (safe file loading and saving), `save_tests.blood`, the Linux `package.blood`
-  entry, and `tests/pty_e2e.py`.
+  (safe file loading, saving and recovery journals), `config.blood`
+  (configuration paths, limits and atomic settings), their tests, the Linux
+  `package.blood` entry, and `tests/pty_e2e.py`.
 
 `main` is merged into `linux`, never the other way.
 
@@ -195,8 +269,8 @@ See `docs/ARQUITECTURA.md` and `docs/UI.md` for details.
 - v0.2: command palette with fuzzy search, crash recovery, external change
   warning, review changes before saving, dangerous character warnings
   (implemented).
-- v0.3: configurable syntax highlighting with per-language palettes in TOML
-  (planned).
+- v0.3: configurable syntax highlighting, built-in themes, strict TOML color
+  configuration and theme panel (implemented, unreleased).
 - v0.4: integrated terminal panel (planned).
 - Later: TOML/JSON/YAML validation on save, secret warnings, named checkpoints,
   saving files that require root (planned).
@@ -211,7 +285,9 @@ See `ROADMAP.md` for details and `docs/IDEAS.md` for evaluated ideas.
 - `docs/IDEAS.md`: evaluated ideas.
 - `docs/UI.md`: interface sketches and rules.
 - `docs/ARQUITECTURA.md`: what goes in `main` and what goes in `linux`.
-- `.agents/SKILLS.md`: local skills and how to install them.
+- `docs/THREAT_MODEL.md`: assets, surfaces and controls with status.
+- `docs/reports/2027-01-01-v0.3.md`: final v0.3 and integrity report.
+- `.agents/SKILLS.md`: local skills and how to install and verify them.
 
 ## License
 
