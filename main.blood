@@ -13,7 +13,7 @@ pub fn main() -> u8 {
                 return 0
             }
             if flag == "--help" || flag == "-h" {
-                let help: str = "Vein ${VERSION} - terminal text editor\nUsage: vein [FILE]\n\nOptions:\n  -h, --help       Show this help and exit\n  -V, --version    Show version and exit\n\nKeys: Ctrl+S save, Ctrl+F find, Ctrl+P commands, F1 help,\n      Ctrl+T integrated terminal, Ctrl+Q quit.\nConfig: $$VEIN_CONFIG_DIR or $$XDG_CONFIG_HOME/vein/settings.toml\n"
+                let help: str = "Vein ${VERSION} - terminal text editor\nUsage: vein [FILE]\n\nOptions:\n  -h, --help       Show this help and exit\n  -V, --version    Show version and exit\n\nKeys: Ctrl+S save, Ctrl+F find, Ctrl+P commands menu, F1 help,\n      Ctrl+T integrated terminal, Ctrl+Q quit.\nSettings: open the Commands menu (Ctrl+P) and run Settings.\nConfig: $$VEIN_CONFIG_DIR or $$XDG_CONFIG_HOME/vein/settings.toml\n"
                 let hb: [u8] = help
                 let _ = try { std.sys.Stdio.write_out(hb)?; true } catch { std.sys.IoError { .. } => false }
                 return 0
@@ -87,7 +87,8 @@ fn apply_config(mut app: App, terminal_depth: std.sys.ColorDepth) -> Result<(), 
             if !App.configure_themes(mut app, custom, selected) {
                 return Result.Err { error: "settings.toml: unknown theme `${selected}`" }
             }
-            App.set_depth(mut app, resolve_depth_config(depth_setting, terminal_depth))
+            App.set_depth_setting(mut app, depth_setting, terminal_depth)
+            App.set_keymap(mut app, cfg.keys)
             App.set_mouse(mut app, cfg.mouse)
             App.set_review_before_save(mut app, cfg.review_before_save)
             App.set_wrap(mut app, cfg.wrap)
@@ -212,6 +213,11 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { pty.PtySys, 
     let term_disk_last: str = ""
     let term_exit_label: str = ""
     while host.is_tty() {
+        let loop_now: u64 = host.now()
+        App.set_clock(mut app, loop_now)
+        if App.expire_message(mut app, loop_now) {
+            dirty = true
+        }
         if rt.modes.want != 0u8 {
             if !host.apply(mut rt.modes) {
                 break
@@ -229,8 +235,10 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { pty.PtySys, 
         let jdue: u64 = journal_due_time(host.now(), if journal_pending { journal_until } else { 0u64 }, if journal_pending { journal_max } else { 0u64 })
         let kd1: u64 = if clipboard_deadline > 0u64 && (kd0 == 0u64 || clipboard_deadline < kd0) { clipboard_deadline } else { kd0 }
         let kd2: u64 = if jdue > 0u64 && (kd1 == 0u64 || jdue < kd1) { jdue } else { kd1 }
+        let msg_deadline: u64 = App.message_deadline(app)
+        let kd2m: u64 = if msg_deadline > 0u64 && (kd2 == 0u64 || msg_deadline < kd2) { msg_deadline } else { kd2 }
         let signal_cap: u64 = host.now() + 100000000u64
-        let base_cap: u64 = if kd2 == 0u64 || kd2 > signal_cap { signal_cap } else { kd2 }
+        let base_cap: u64 = if kd2m == 0u64 || kd2m > signal_cap { signal_cap } else { kd2m }
         let term_cap: u64 = if app.terminal_open { host.now() + 16000000u64 } else { 0u64 }
         let kd: u64 = if term_cap > 0u64 && (base_cap == 0u64 || term_cap < base_cap) { term_cap } else { base_cap }
         host.sync_input_deadline(kd)
@@ -346,14 +354,22 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { pty.PtySys, 
             }
             let _ = rt.route_event(ev)
             let focus_shell: bool = app.mode is Mode.Edit && app.terminal_open && app.terminal_focus
-            let ctrl_t: bool = false
+            let terminal_key: bool = false
+            let commands_key: bool = false
             let is_shell_input: bool = ev is terminal.Event.Key { .. } || ev is terminal.Event.Paste { .. }
             if ev is terminal.Event.Key { kind: key_kind, .. } {
-                if key_kind != terminal.KEY_RELEASE && tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
-                    ctrl_t = true
+                if key_kind != terminal.KEY_RELEASE {
+                    if App.matches_command(app, 24u32, ev) {
+                        terminal_key = true
+                    }
+                    if App.matches_command(app, 25u32, ev) {
+                        commands_key = true
+                    }
                 }
             }
-            let eff: Effect = if focus_shell && !ctrl_t && is_shell_input {
+            let terminal_unbound: bool = keymap_shortcut(app.keys, 24u32).len() == 0u64
+            let menu_escape: bool = terminal_unbound && commands_key
+            let eff: Effect = if focus_shell && !terminal_key && !menu_escape && is_shell_input {
                 let payload: str = if ev is terminal.Event.Key { code, mods, kind, .. } {
                     if kind == terminal.KEY_RELEASE { "" } else { terminal_key_bytes(code, mods) }
                 } else if ev is terminal.Event.Paste { span } {
@@ -472,15 +488,37 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { pty.PtySys, 
                 },
                 Effect.SaveTheme => {
                     match save_theme(App.active_theme_name(app)) {
-                        Result.Ok { .. } => App.show_message(mut app, "Theme saved", false),
+                        Result.Ok { .. } => {
+                            if app.message.starts_with("Theme not saved") {
+                                App.clear_message(mut app)
+                            }
+                            App.flash_message(mut app, "Theme saved", false)
+                        }
                         Result.Err { error } => App.show_message(mut app, "Theme not saved: $error", true),
+                    }
+                    tui.Runtime.set_theme(mut rt, App.active_tui_theme(app))
+                    dirty = true
+                },
+                Effect.SaveSettings => {
+                    match save_settings(App.export_settings(app)) {
+                        Result.Ok { .. } => {
+                            if app.message.starts_with("Settings not saved") {
+                                App.clear_message(mut app)
+                            }
+                        }
+                        Result.Err { error } => App.show_message(mut app, "Settings not saved: $error", true),
                     }
                     tui.Runtime.set_theme(mut rt, App.active_tui_theme(app))
                     dirty = true
                 },
                 Effect.ReloadColors => {
                     match apply_config(mut app, rt.theme().depth) {
-                        Result.Ok { .. } => App.show_message(mut app, "Colors reloaded", false),
+                        Result.Ok { .. } => {
+                            if app.message.starts_with("Colors unchanged") {
+                                App.clear_message(mut app)
+                            }
+                            App.flash_message(mut app, "Colors reloaded", false)
+                        }
                         Result.Err { error } => App.show_message(mut app, "Colors unchanged: $error", true),
                     }
                     tui.Runtime.set_theme(mut rt, App.active_tui_theme(app))

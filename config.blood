@@ -10,6 +10,7 @@ pub struct Config {
     pub mouse: bool,
     pub review_before_save: bool,
     pub wrap: bool,
+    pub keys: Vec<KeyBinding>,
     pub custom: Option<ThemeDef>,
 }
 
@@ -170,7 +171,7 @@ pub fn load_config_in(dir: str) -> Result<Config, str> needs { std.os.Libc, std.
     if !found {
         return Result.Err { error: "settings.toml: unknown theme `${settings.theme}`" }
     }
-    Result.Ok { value: Config { theme: settings.theme, depth: settings.depth, mouse: settings.mouse, review_before_save: settings.review_before_save, wrap: settings.wrap, custom } }
+    Result.Ok { value: Config { theme: settings.theme, depth: settings.depth, mouse: settings.mouse, review_before_save: settings.review_before_save, wrap: settings.wrap, keys: settings.keys, custom } }
 }
 
 pub fn load_config() -> Result<Config, str> needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
@@ -187,8 +188,8 @@ fn unlink_quiet(dir_fd: std.os.DirFd, rel: [u8]) needs { std.os.Libc } {
     let _ = ok
 }
 
-priv fn settings_text(theme: str, depth: str, mouse: bool, review_before_save: bool, wrap: bool) -> str {
-    let out: str = std.text.with_capacity(theme.len + depth.len + 110u64)
+priv fn settings_text(theme: str, depth: str, mouse: bool, review_before_save: bool, wrap: bool, keys: Vec<KeyBinding>) -> str {
+    let out: str = std.text.with_capacity(theme.len + depth.len + 1200u64)
     out.push("theme = \"")
     out.push(theme)
     out.push("\"\ndepth = \"")
@@ -199,44 +200,41 @@ priv fn settings_text(theme: str, depth: str, mouse: bool, review_before_save: b
     out.push(if review_before_save { "true" } else { "false" })
     out.push("\nwrap = ")
     out.push(if wrap { "true" } else { "false" })
-    out.push("\n")
+    out.push("\n\n[keys]\n")
+    let defs: Vec<CommandDef> = command_defs()
+    for i in 0..defs.len() {
+        out.push(defs[i].slug)
+        out.push(" = \"")
+        out.push(keymap_shortcut(keys, defs[i].id))
+        out.push("\"\n")
+    }
     out
 }
 
-/// Persists the active theme to `settings.toml` in `dir`, keeping the current
-/// `depth` value. Writes atomically with mode 0600 inside a 0700 directory and
-/// rejects symlinked config paths.
-pub fn save_theme_in(dir: str, name: str) -> Result<(), str> needs { std.os.Libc, std.sys.Fs } {
+priv fn validate_theme_name(name: str) -> Result<(), str> {
+    if name.len() == 0u64 || name.contains("\"") || name.contains("\n") || name.contains("\\") {
+        return Result.Err { error: "settings.toml: invalid theme name" }
+    }
+    Result.Ok { value: () }
+}
+
+/// Persists a complete settings snapshot atomically with mode 0600 inside a
+/// 0700 directory. The generated document is validated before any write and
+/// symlinked config paths are rejected.
+pub fn save_settings_in(dir: str, snapshot: Settings) -> Result<(), str> needs { std.os.Libc, std.sys.Fs } {
     if dir.len() == 0u64 {
         return Result.Err { error: "settings.toml: no configuration directory" }
     }
-    if name.len() == 0u64 || name.contains("\"") || name.contains("\n") {
-        return Result.Err { error: "settings.toml: invalid theme name" }
-    }
-    let depth: str = default_settings().depth
-    let mouse: bool = default_settings().mouse
-    let review_before_save: bool = default_settings().review_before_save
-    let wrap: bool = default_settings().wrap
-    let settings_path: str = std.path.join(dir, "settings.toml")
-    match read_config_file(settings_path, SETTINGS_LIMIT, "settings.toml") {
-        Result.Ok { value } => {
-            match value {
-                Option.Some { value: text } => {
-                    match parse_settings(text) {
-                        Result.Ok { value: parsed } => {
-                            depth = parsed.depth
-                            mouse = parsed.mouse
-                            review_before_save = parsed.review_before_save
-                            wrap = parsed.wrap
-                        },
-                        Result.Err { error } => return Result.Err { error },
-                    }
-                }
-                Option.None => (),
-            }
-        }
+    match validate_theme_name(snapshot.theme) {
+        Result.Ok { .. } => (),
         Result.Err { error } => return Result.Err { error },
     }
+    let data: str = settings_text(snapshot.theme, snapshot.depth, snapshot.mouse, snapshot.review_before_save, snapshot.wrap, snapshot.keys)
+    match parse_settings(data) {
+        Result.Ok { .. } => (),
+        Result.Err { error } => return Result.Err { error },
+    }
+    let settings_path: str = std.path.join(dir, "settings.toml")
     let dir_exists: bool = try {
         let st: std.sys.Stat = std.sys.Fs.lstat(dir)?
         if st.kind is std.sys.FileKind.Symlink {
@@ -291,7 +289,6 @@ pub fn save_theme_in(dir: str, name: str) -> Result<(), str> needs { std.os.Libc
         },
     }
     let _ = existing
-    let data: str = settings_text(name, depth, mouse, review_before_save, wrap)
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len)
     bytes.push_str(data)
     let pid: u32 = std.os.current_pid()
@@ -329,17 +326,48 @@ pub fn save_theme_in(dir: str, name: str) -> Result<(), str> needs { std.os.Libc
     Result.Ok { value: () }
 }
 
+pub fn save_settings(snapshot: Settings) -> Result<(), str> needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
+    save_settings_in(config_dir(), snapshot)
+}
+
+/// Persists the active theme to `settings.toml` in `dir`, keeping every other
+/// setting (depth, behavior flags and keybindings). Writes atomically with
+/// mode 0600 inside a 0700 directory and rejects symlinked config paths.
+pub fn save_theme_in(dir: str, name: str) -> Result<(), str> needs { std.os.Libc, std.sys.Fs } {
+    if dir.len() == 0u64 {
+        return Result.Err { error: "settings.toml: no configuration directory" }
+    }
+    match validate_theme_name(name) {
+        Result.Ok { .. } => (),
+        Result.Err { error } => return Result.Err { error },
+    }
+    let current: Settings = default_settings()
+    let settings_path: str = std.path.join(dir, "settings.toml")
+    match read_config_file(settings_path, SETTINGS_LIMIT, "settings.toml") {
+        Result.Ok { value } => {
+            match value {
+                Option.Some { value: text } => {
+                    match parse_settings(text) {
+                        Result.Ok { value: parsed } => current = parsed,
+                        Result.Err { error } => return Result.Err { error },
+                    }
+                }
+                Option.None => (),
+            }
+        }
+        Result.Err { error } => return Result.Err { error },
+    }
+    save_settings_in(dir, Settings {
+        theme: name.clone(),
+        depth: current.depth,
+        mouse: current.mouse,
+        review_before_save: current.review_before_save,
+        wrap: current.wrap,
+        keys: current.keys,
+    })
+}
+
 pub fn save_theme(name: str) -> Result<(), str> needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
     save_theme_in(config_dir(), name)
 }
 
-/// Resolves the configured depth string against the terminal's own depth.
-pub fn resolve_depth_config(setting: str, terminal_depth: std.sys.ColorDepth) -> std.sys.ColorDepth {
-    if setting == "auto" {
-        return terminal_depth
-    }
-    match parse_depth(setting) {
-        Option.Some { value: depth } => depth,
-        Option.None => terminal_depth,
-    }
-}

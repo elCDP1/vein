@@ -185,15 +185,25 @@ test "save_theme writes atomically with private modes and keeps depth" {
     }
 }
 
-test "resolve_depth_config handles auto and explicit values" {
-    provide { std.sys.Host, std.os.Libc } {
-    assert resolve_depth_config("auto", .Truecolor) is std.sys.ColorDepth.Truecolor
-    assert resolve_depth_config("auto", .C256) is std.sys.ColorDepth.C256
-    assert resolve_depth_config("mono", .Truecolor) is std.sys.ColorDepth.Mono
-    assert resolve_depth_config("c16", .Truecolor) is std.sys.ColorDepth.C16
-    assert resolve_depth_config("c256", .Truecolor) is std.sys.ColorDepth.C256
-    assert resolve_depth_config("truecolor", .Mono) is std.sys.ColorDepth.Truecolor
-    }
+test "set_depth_setting handles auto, explicit and invalid values" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.set_depth_setting(mut a, "auto", .Truecolor)
+    assert a.depth is std.sys.ColorDepth.Truecolor
+    assert a.depth_setting == "auto"
+    App.set_depth_setting(mut a, "auto", .C256)
+    assert a.depth is std.sys.ColorDepth.C256
+    App.set_depth_setting(mut a, "mono", .Truecolor)
+    assert a.depth is std.sys.ColorDepth.Mono
+    assert a.depth_setting == "mono"
+    App.set_depth_setting(mut a, "c16", .Truecolor)
+    assert a.depth is std.sys.ColorDepth.C16
+    App.set_depth_setting(mut a, "c256", .Truecolor)
+    assert a.depth is std.sys.ColorDepth.C256
+    App.set_depth_setting(mut a, "truecolor", .Mono)
+    assert a.depth is std.sys.ColorDepth.Truecolor
+    App.set_depth_setting(mut a, "nonsense", .C16)
+    assert a.depth is std.sys.ColorDepth.C16
+    assert a.depth_setting == "auto"
 }
 
 test "settings mouse defaults true, parses boolean and is preserved on save" {
