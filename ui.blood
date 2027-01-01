@@ -247,7 +247,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         }
     }
     if a.mode is .SaveReview {
-        let d: DiffResult = diff_lines(a.disk_text, a.editor.text())
+        let d: DiffResult = diff_lines(a.save_base_text, a.editor.text())
         let vw: u64 = a.width
         let vh: u64 = a.height
         let dlg_w: u16 = if vw > 84u64 { 80u16 } else if vw > 8u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }

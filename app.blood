@@ -50,9 +50,10 @@ pub struct App {
     pub external_text: str,
     pub external_exists: bool,
     pub     warnings: Warnings,
+    pub pending_path: str,
     raw_mixed_eol: bool,
-    save_base_exists: bool,
-    save_base_text: str,
+    pub save_base_exists: bool,
+    pub save_base_text: str,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -81,6 +82,7 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         external_text: "",
         external_exists: false,
         warnings: detected,
+        pending_path: "",
         raw_mixed_eol: detected.mixed_eol,
         save_base_exists: false,
         save_base_text: "",
@@ -300,12 +302,46 @@ pub fn App.show_save_review(mut a: App) {
     a.message_is_error = false
 }
 
+/// Shows the save review for a pending Save As target. The document keeps its
+/// current path until the save succeeds.
+pub fn App.show_save_as_review(mut a: App, exists: bool, text: str) {
+    a.save_base_exists = exists
+    a.save_base_text = text.clone()
+    a.mode = Mode.SaveReview
+    a.message = ""
+    a.message_is_error = false
+}
+
+/// Path that the next save writes to: the pending Save As target when one is
+/// waiting, otherwise the document's current path.
+pub fn App.save_target(a: App) -> str {
+    if a.pending_path.len() > 0u64 { a.pending_path.clone() } else { a.path.clone() }
+}
+
+pub fn App.has_pending_path(a: App) -> bool {
+    a.pending_path.len() > 0u64
+}
+
+/// Sets a footer message from outside the key loop (configuration and
+/// recovery notices).
+pub fn App.show_message(mut a: App, text: str, is_error: bool) {
+    a.message = text.clone()
+    a.message_is_error = is_error
+}
+
 /// Re-checks the disk before writing the text the user authorized. If the
 /// disk state differs from the one shown in the dialog, opens the external
 /// change dialog with the new state and returns false.
 pub fn App.confirm_save_target(mut a: App, exists: bool, text: str) -> bool {
     if exists == a.save_base_exists && text == a.save_base_text {
         return true
+    }
+    if a.pending_path.len() > 0u64 {
+        a.save_base_exists = exists
+        a.save_base_text = text.clone()
+        a.message = "Target changed on disk; review again"
+        a.message_is_error = true
+        return false
     }
     App.show_external_change(mut a, exists, text)
     false
@@ -320,6 +356,7 @@ priv fn App.handle_save_review(mut a: App, ev: terminal.Event) -> Effect {
     }
     if letter_chord('n', ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
+        a.pending_path = ""
         a.quit_after_save = false
         a.message = "Save cancelled"
         a.message_is_error = false
@@ -362,6 +399,7 @@ priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
+        a.pending_path = ""
         a.quit_after_save = false
         a.message = "Save cancelled"
         a.message_is_error = false
@@ -427,6 +465,10 @@ pub fn App.report_journal(mut a: App, ok: bool, err: str) -> bool {
 
 pub fn App.finish_save(mut a: App, ok: bool, err: str) {
     if ok {
+        if a.pending_path.len() > 0u64 {
+            a.path = a.pending_path.clone()
+            a.pending_path = ""
+        }
         a.editor.mark_saved()
         a.disk_text = a.editor.text()
         a.disk_exists = true
@@ -438,6 +480,7 @@ pub fn App.finish_save(mut a: App, ok: bool, err: str) {
             a.quit_now = true
         }
     } else {
+        a.pending_path = ""
         a.message = "Save failed: ${err}"
         a.message_is_error = true
     }
@@ -650,6 +693,7 @@ priv fn App.handle_save_as(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
         a.prompt = ""
+        a.pending_path = ""
         a.quit_after_save = false
         a.message = ""
         a.message_is_error = false
@@ -662,11 +706,7 @@ priv fn App.handle_save_as(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
             a.message_is_error = true
             return Effect.Redraw
         }
-        if name != a.path {
-            a.disk_exists = false
-            a.disk_text = ""
-        }
-        a.path = name.clone()
+        a.pending_path = if name != a.path { name.clone() } else { "" }
         a.mode = Mode.Edit
         a.prompt = ""
         a.message = ""
