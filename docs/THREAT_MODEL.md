@@ -4,38 +4,45 @@
 
 ## System
 
-Vein is a local terminal text editor written in Blood. It ships as an unpacked
-Linux binary built from the `linux` branch (`main` core plus Linux layer). One
-user runs it on their own files in a local terminal. The environment variables,
-terminal input, the opened file, recovery journals, and the color and settings
-configuration files are the external inputs. Tests, CI files, and documentation
-do not ship.
+Vein is a local terminal text editor written in Blood. The build target is an
+unpacked Linux binary from the `linux` branch (`main` core plus the Linux
+layer). One user runs it on their own files in a local terminal. External
+inputs are terminal keys and paste, the terminal environment, file paths, the
+opened file, recovery journals under the state directory, and the TOML
+configuration files under the config directory.
+
+Status labels used in this document:
+
+- `implemented`: code and tests exist in this revision.
+- `planned`: accepted or future work; no claim is made in this revision.
+- `assumption`: trusted behavior outside Vein's boundary.
+- `limitation`: known residual risk, documented and accepted.
 
 ## Principals
 
 - P1 Local file system and same-directory writers: other local processes or
   users that can write next to the opened file or under the configuration and
-  state directories (assumed trusted for the parent directories). Controls: the
-  contents and metadata of the opened file, journals, and config files.
+  state directories. The parent directories are an `assumption` (trusted).
+  Controls: contents and metadata of the opened file, journals and config
+  files.
 - P2 Terminal input and environment: the terminal emulator, pasted text, the
   terminal environment (`TERM`, `COLORTERM`, `HOME`, `XDG_*`, `VEIN_*`), and
-  the file-path arguments. Controls: keys, paste bytes, environment values, and
-  the path shown in the header. Trusted for: selecting the user's own files and
-  rendering the editor; not trusted for text shown on screen or written into
-  documents.
+  file-path arguments. Controls: keys, paste bytes, environment values and the
+  path shown in the header. Not trusted for text shown on screen or written
+  into documents.
 - P3 The operator: the user running Vein. Controls: opening files, editing,
-  confirming dialogs, and authoring the TOML configuration files. Trusted for:
-  their own configuration and data.
+  confirming dialogs and authoring configuration files. Trusted for their own
+  configuration and data (`assumption`).
 
 ## Assets
 
-- A1 User documents: the opened file and the text being edited must not be lost,
-  corrupted, or silently changed.
+- A1 User documents: the opened file and the text being edited must not be
+  lost, corrupted, or silently changed.
 - A2 Recovery journal: unsaved text kept in the private state directory must
   not be read, replaced, or cleared through a symlink or another file.
-- A3 Terminal integrity: untrusted file names, file content, messages, and
-  configuration errors must not inject terminal escape sequences or corrupt the
-  display.
+- A3 Terminal integrity: untrusted file names, file content, messages and
+  configuration errors must not inject terminal escape sequences or corrupt
+  the display.
 - A4 User environment: configuration loading must not read or write arbitrary
   files through symlinks, non-regular files, or unbounded reads.
 
@@ -43,12 +50,12 @@ do not ship.
 
 - W1 Silent overwrite or loss of a user document through save, save review,
   external-change handling, journal recovery, or a race with another writer.
-  Where: S1, S2, S5.
+  Where: S2, S5.
 - W2 Escape sequences or control characters from file names, file content,
   paste, or configuration messages reaching the terminal. Where: S1, S4.
-- W3 A configuration file or state file read, written, or cleared through a
+- W3 A configuration or state file read, written, or cleared through a
   symlink, non-regular file, or path traversal outside the intended directory.
-  Where: S3, S4.
+  Where: S3, S5.
 - W4 Unbounded parsing or memory use from a large configuration file or a
   pathological lexer input that makes the editor unusable. Where: S3, S4, S6.
 - W5 Incorrect color or theme data applied partially when the TOML is invalid,
@@ -60,25 +67,28 @@ do not ship.
   Reason: reported to the Blood project. Source: `SECURITY.md`.
 - N2 Loss of a concurrently edited file in the unavoidable window between the
   disk recheck and the final rename.
-  Reason: Blood 0.0.28 has no compare-and-swap replacement; documented
-  limitation. Source: `SECURITY.md`, `docs/reports/2026-12-31-audit.md`.
+  Reason: Blood 0.0.28 has no compare-and-swap replacement. Status:
+  `limitation`. Source: `SECURITY.md`, `save.blood` `save_text`.
 - N3 Attacks that require the operator to deliberately configure a malicious
   `HOME`, `XDG_*`, `VEIN_*`, or terminal environment.
-  Reason: trusted principals; not a new boundary. Source: `SECURITY.md`.
+  Reason: trusted principal; not a new boundary. Status: `assumption`.
 - N4 Performance of `pkg/syntax` or `pkg/toml` internals beyond the bounded
   inputs Vein passes.
-  Reason: dependency code; Vein applies its own input limits. Source:
-  `AGENTS.md`.
+  Reason: dependency code; Vein applies its own input limits. Status:
+  `assumption`.
+- N5 v0.4 items (integrated terminal panel, Hyprland theme import, Windows
+  layer). Status: `planned`; no code or claims exist in this revision.
 
 ## Validation
 
-- V1 A finding names the principal, the input, the file and symbol on the path,
-  and the concrete consequence (lost text, exposed escape sequence, read or
-  write outside the directory, or partial configuration).
-- V2 Findings about save and journal behavior are checked against the unit
-  tests and `tests/pty_e2e.py` on `linux`; findings about configuration use
-  `config_tests.blood`; findings about rendering use `ui_tests.blood` and
-  `app_tests.blood`.
+- V1 A finding names the principal, the input, the file and symbol on the
+  path, and the concrete consequence (lost text, exposed escape sequence, read
+  or write outside the directory, or partial configuration).
+- V2 Findings about save and journal behavior are checked against
+  `save_tests.blood` and `tests/pty_e2e.py` (sections 22–23, 29–31);
+  configuration findings against `config_tests.blood` and PTY section 32;
+  rendering against `ui_tests.blood` and `ui_v03_tests.blood`; TOML/highlight
+  against `theme_tests.blood` and `highlight_tests.blood`.
 - V3 The diff review runs no target code; it traces each path in the changed
   source.
 
@@ -86,20 +96,28 @@ do not ship.
 
 ### S1 Editor input, rendering, and editing
 
-- paths: `app.blood`, `ui.blood`, `core.blood`, `warnings.blood`, `diff.blood`
+- paths: `app.blood`, `ui.blood`, `core.blood`, `language.blood`,
+  `warnings.blood`, `diff.blood`
 - reached by: P2
 - input: terminal keys, paste bytes, resize events, file names, file content,
   and the active buffer.
 - invariants:
-  - I1 Untrusted text shown on screen is sanitized or drawn with
-    `text_untrusted`. Enforced: `ui.blood` `draw`, `prompt_footer`, dialogs.
-  - I2 Paste is routed by mode and drops NUL, DEL, C0/C1 controls, and excluded
-    scalars. Enforced: `app.blood` `sanitize_paste`, `handle_event`.
-  - I3 Typed C1 controls are ignored. Enforced: `app.blood` `editable_scalar`.
-  - I4 Dialogs ignore paste, and only `Edit` inserts into the document.
-    Enforced: `app.blood` `handle_event`.
-  - I5 `draw` has no side effects and does not mutate `App`. Enforced:
-    `ui.blood` `draw`.
+  - I1 `[implemented]` Untrusted text shown on screen is sanitized or drawn
+    with `text_untrusted`; syntax segments pass through `terminal.sanitize`
+    in `ui.blood` `rich_segment`, and filenames/messages use
+    `text_untrusted`. Tests: `ui_tests.blood`, `ui_v03_tests.blood`,
+    `tests/pty_e2e.py` (warnings, dangerous chars).
+  - I2 `[implemented]` Paste is routed by mode and drops NUL, DEL, C0/C1
+    controls, and excluded scalars in `app.blood` `sanitize_paste`,
+    `handle_event`. Dialogs ignore document insertion.
+  - I3 `[implemented]` Typed C1 controls are ignored in `app.blood`
+    `editable_scalar`. Tests: `app_tests.blood`.
+  - I4 `[implemented]` Dialogs ignore paste, and only `Edit` inserts into the
+    document. Tests: `app_tests.blood`.
+  - I5 `[implemented]` `draw` has no side effects, does not mutate `App` and
+    never lexes; highlighting is updated by `App.ensure_highlight` before
+    drawing. Tests: `highlight_tests.blood` ("app highlight stays cached
+    across draw and theme changes"), `ui_tests.blood`.
 - sinks: terminal output encoding, document mutation.
 
 ### S2 Save and external-change handling
@@ -108,49 +126,89 @@ do not ship.
 - reached by: P1, P2, P3
 - input: the current document, the disk file, and the user's confirmation.
 - invariants:
-  - I1 Before writing, Vein rereads the disk and compares it with the
-    confirmed state; a mismatch opens the external-change dialog. Enforced:
-    `app.blood` `confirm_save_target`, `main.blood` `Effect.SaveNow`.
-  - I2 Read errors block the save and keep the buffer modified. Enforced:
-    `app.blood` `finish_save`, `main.blood` `Effect.Save`.
-  - I3 Symlinks are followed for the opened file by design; writes keep
-    existing file permissions. Enforced: `save.blood` `save_text`.
+  - I1 `[implemented]` Before writing, Vein rereads the disk and compares it
+    with the confirmed state; a mismatch opens the external-change dialog.
+    Enforced: `app.blood` `confirm_save_target`, `main.blood` `Effect.SaveNow`.
+    Tests: `app_tests.blood`, `tests/pty_e2e.py` section 29.
+  - I2 `[implemented]` Read errors and write errors block the save and keep
+    the buffer modified; Save As keeps its target pending until a successful
+    save, and cancelling Save As keeps the original path. Enforced:
+    `app.blood` `finish_save`, `save_target`, `has_pending_path`,
+    `show_save_as_review`, `main.blood` `Effect.Save`/`Effect.SaveNow`.
+    Tests: `app_tests.blood`, `save_tests.blood`, PTY section 31.
+  - I3 `[implemented]` Existing read-only files (mode without write bits, or
+    an effective access check failure) are refused before writing; the buffer
+    stays modified and Save As to another path is still allowed. Enforced:
+    `save.blood` `check_writable_target`, `save_text`. Tests:
+    `save_tests.blood`, PTY section 31.
+  - I4 `[implemented]` A final symlink is followed by design for the opened
+    file; writes keep existing permissions. Enforced: `save.blood`
+    `resolve_target`, `save_text`. Tests: `save_tests.blood`, PTY section 12.
+  - I5 `[limitation]` A writer between the disk recheck and the final rename
+    can still be overwritten (N2). No compare-and-swap exists in Blood
+    0.0.28; documented in `SECURITY.md`.
 - sinks: `std.os.replace_file_bytes_with_mode` in `save_text`.
 
 ### S3 Configuration loading and persistence
 
-- paths: `config.blood`, `config_tests.blood`, `main.blood`
+- paths: `config.blood`, `config_tests.blood`, `main.blood`, `theme.blood`
 - reached by: P1, P2, P3
 - input: `colors.toml` and `settings.toml` text from the config directory, and
-  environment variables that select the directory.
+  environment variables that select the directory (`VEIN_CONFIG_DIR`,
+  `XDG_CONFIG_HOME`, `HOME`).
 - invariants:
-  - I1 Configuration directory and files are opened without following
-    symlinks; only regular files are read. Enforced: `config.blood` (Linux
-    layer).
-  - I2 Reads are bounded to 256 KiB for `colors.toml` and 4 KiB for
-    `settings.toml`. Enforced: `config.blood` (Linux layer).
-  - I3 Missing files use defaults; invalid files report an error and keep the
-    last valid configuration. Enforced: `app.blood` configuration effects,
-    `config.blood` (Linux layer).
-  - I4 `colors.toml` is never written by Vein; the active theme is persisted
-    in `settings.toml` with an atomic write and mode 0600. Enforced:
-    `config.blood` (Linux layer).
+  - I1 `[implemented]` The config directory itself is checked with `lstat`
+    and rejected if it is a symlink; config files are checked with `lstat`,
+    opened with `O_NOFOLLOW | O_NONBLOCK`, and required to be regular files.
+    Symlinks and non-regular files (directories, FIFOs) are rejected.
+    Enforced: `config.blood` `load_config_in`, `read_config_file`.
+    Tests: `config_tests.blood`, PTY section 32.
+  - I2 `[implemented]` Reads are bounded to 256 KiB for `colors.toml` and
+    4 KiB for `settings.toml`; files over the limit are rejected before use.
+    Enforced: `config.blood` `COLORS_LIMIT`, `SETTINGS_LIMIT`. Tests:
+    `config_tests.blood`.
+  - I3 `[implemented]` Missing files use defaults; invalid files report an
+    error in the footer and keep the default/previous configuration.
+    Enforced: `main.blood` `apply_config`, `Effect.ReloadColors`,
+    `config.blood` `load_config_in`. Tests: `config_tests.blood`, PTY
+    section 32.
+  - I4 `[implemented]` `colors.toml` is never written by Vein. The active
+    theme is persisted in `settings.toml` with an atomic temp-file create
+    (`O_CREAT | O_EXCL | O_NOFOLLOW`), `fchmod 0600`, `fsync`, rename through
+    the directory descriptor, and directory sync; the config directory is
+    chmod 0700 and symlinked paths are rejected. Enforced: `config.blood`
+    `save_theme_in`. Tests: `config_tests.blood`, PTY section 32.
+  - I5 `[assumption]` The operator's parent directories and `HOME`/`XDG_*`/
+    `VEIN_*` selection are trusted (P3/N3). A race on intermediate parent
+    components is outside this boundary; the final directory and file use
+    no-follow checks and descriptors.
 - sinks: config file read and `settings.toml` temporary create, rename, and
   directory sync.
 
 ### S4 TOML and theme validation
 
-- paths: `theme.blood`, `theme_tests.blood`, `ui.blood`
+- paths: `theme.blood`, `theme_tests.blood`, `ui.blood`, `app.blood`
 - reached by: P2, P3, P1
 - input: configuration text passed by the Linux layer as data.
 - invariants:
-  - I1 Unknown keys, wrong types, and non-`#RRGGBB` colors reject the whole
-    file; no partial theme is applied. Enforced: `theme.blood` `parse_colors`.
-  - I2 Defaults and custom themes build `tui.Theme` colors; every color depth
-    (`Mono`, `C16`, `C256`, `Truecolor`) is derived from the palette. Enforced:
-    `theme.blood`.
-  - I3 The language name is always visible, including monochrome. Enforced:
-    `ui.blood` header.
+  - I1 `[implemented]` Unknown top-level, interface, language and tone keys,
+    wrong types, non-`#RRGGBB` colors and malformed TOML reject the whole
+    file; no partial theme is applied. Enforced: `theme.blood` `parse_colors`,
+    `parse_settings`. Tests: `theme_tests.blood` (including seeded fuzz).
+  - I2 `[implemented]` Defaults and custom themes build `tui.Theme` colors;
+    every color depth (`Mono`, `C16`, `C256`, `Truecolor`) is derived from the
+    palette, and monochrome falls back to default terminal colors with text
+    attributes. Enforced: `theme.blood` `resolve_theme`, `resolve_color`,
+    `tone_style`. Tests: `theme_tests.blood`, `ui_v03_tests.blood`.
+  - I3 `[implemented]` The language name is always visible, including
+    monochrome and basic mode. Enforced: `ui.blood` `draw_editor`,
+    `draw_basic`. Tests: `ui_v03_tests.blood`.
+  - I4 `[implemented]` Theme preview only changes what is drawn; the active
+    theme and `settings.toml` change only on `Enter`, and `Esc` restores the
+    previous active theme. Enforced: `app.blood` `handle_themes`, `ui.blood`
+    `active_theme_def`. Tests: `ui_v03_tests.blood`, PTY section 32.
+  - I5 `[assumption]` `pkg/toml` parses within Vein's input size caps; parser
+    internals are dependency code (N4).
 - sinks: theme selection, rendered colors.
 
 ### S5 Recovery journal
@@ -159,40 +217,87 @@ do not ship.
 - reached by: P1, P2, P3
 - input: unsaved editor text and the journal directory.
 - invariants:
-  - I1 Journal directory is opened with `O_NOFOLLOW`; the temp file is created
-    with `O_EXCL | O_NOFOLLOW`; mode 0600; atomic rename through the directory
-    descriptor. Enforced: `save.blood` `write_journal_in`.
-  - I2 Reads require a regular file, valid UTF-8, and a matching stored path.
-    Enforced: `save.blood` `read_journal_in`.
-  - I3 Clear uses no-follow unlink and is best effort. Enforced: `save.blood`
-    `clear_journal_in`.
+  - I1 `[implemented]` Journal files are per canonical path key and per
+    session. The directory is opened with `open_dir_nofollow`, temporary files
+    use `O_CREAT | O_EXCL | O_NOFOLLOW`, files are mode 0600 inside a 0700
+    directory, and rename/unlink use directory descriptors. Enforced:
+    `save.blood` `write_session_journal_in`, `clear_session_journal_in`,
+    `canonical_journal_key`. Tests: `save_tests.blood`, PTY section 31.
+  - I2 `[implemented]` Reads open through the no-follow directory descriptor,
+    require a regular file under 16 MiB, valid UTF-8, and a matching stored
+    path key. Enforced: `save.blood` `read_named_journal`. Tests:
+    `save_tests.blood`.
+  - I3 `[implemented]` Clearing uses no-follow unlink and each session clears
+    only its own journal; two live sessions do not delete each other's file.
+    Enforced: `save.blood` `clear_journal_file_in`, `main.blood` session
+    journal handling. Tests: `save_tests.blood`, PTY section 31.
+  - I4 `[implemented]` Relative and symlinked forms of the same path share one
+    canonical key; identical relative names in different directories do not
+    collide. Enforced: `save.blood` `canonical_journal_key`,
+    `journal_key_for` in `main.blood`. Tests: `save_tests.blood`, PTY
+    section 31.
+  - I5 `[implemented]` Legacy single-entry journals whose stored path is not
+    canonical absolute are not restored; they are reported and kept on disk.
+    Multiple valid recoveries report and keep the unoffered entries. Enforced:
+    `save.blood` `read_legacy_at`, `scan_recoveries_in`, `main.blood` startup
+    messages. Tests: `save_tests.blood`, PTY section 31.
+  - I6 `[limitation]` Hard links are not detected: two hard-linked paths have
+    different canonical path keys and separate journals. Documented in
+    `docs/ARQUITECTURA.md`, `SECURITY.md` and the v0.3 report.
+  - I7 `[limitation]` Unnamed buffers do not write journals because recovery
+    is keyed by path; there is no anonymous recovery UI.
 - sinks: private state directory files.
 
 ### S6 Syntax lexing and highlighting cache
 
-- paths: `highlight.blood`, `app.blood`, `ui.blood`
+- paths: `highlight.blood`, `language.blood`, `app.blood`, `ui.blood`
 - reached by: P2, P1
 - input: opened document text and the detected language.
 - invariants:
-  - I1 Language is detected only from the file extension,
-    case-insensitively; unknown extensions stay plain. Enforced: `highlight.blood`.
-  - I2 Lexing state is kept per line and invalidated from the first affected
-    row; lexer work is bounded to the visible lines plus stale context.
-    Enforced: `highlight.blood`.
-  - I3 Highlighting uses `pkg/syntax` spans and never evaluates document
-    content. Enforced: `highlight.blood`.
-  - I4 Changing theme or redrawing reuses cached spans and does not lex again.
-    Enforced: `highlight.blood`.
+  - I1 `[implemented]` Language is detected only from the file extension,
+    case-insensitively; unknown extensions stay plain. C++ uses the C lexer as
+    a basic compatibility mode; Java, Rattle and Markdown are detected but
+    remain plain text. Enforced: `language.blood` `detect_language`,
+    `Language.lexer_name`. Tests: `highlight_tests.blood`.
+  - I2 `[implemented]` Lexing is lazy: only rows up to the visible viewport
+    are lexed by `App.ensure_highlight`, with per-line `syntax.Lexer`
+    checkpoints; edits invalidate from the changed row only. Enforced:
+    `highlight.blood` `HighlightCache.invalidate_from`, `ensure`, and
+    `Editor.changed_from`. Tests: `highlight_tests.blood` (lazy, incremental,
+    20,000 lines).
+  - I3 `[implemented]` Highlighting uses `pkg/syntax` line spans and never
+    evaluates document content. Enforced: `highlight.blood` `ensure`. Seeded
+    fuzz over random lexer lines: `highlight_tests.blood`.
+  - I4 `[implemented]` `draw` never lexes; changing theme or color depth
+    reuses cached spans and does not re-lex. Enforced: `ui.blood` `draw`,
+    `app.blood` `active_tui_theme`. Tests: `highlight_tests.blood`.
+  - I5 `[assumption]` `pkg/syntax` per-line scanning and its failed-regex
+    budget are dependency code; Vein passes one line at a time (N4).
 - sinks: `pkg/syntax` `lex_line`, rendering spans.
 
 ## Global invariants
 
-- G1 `main` contains no operating-system paths, no FFI, and no platform
-  branches. Enforced: `package.blood` dependency list, `AGENTS.md`.
-- G2 External text shown in the terminal is sanitized before drawing. Enforced:
-  `ui.blood` `draw` and `app.blood` messages.
-- G3 Vein never executes content from edited or configuration files. Enforced:
-  no process-spawn path in editor code.
-- G4 Configuration files are read as data and never rewritten except
-  `settings.toml` when the operator applies a theme. Enforced: Linux config
-  loader.
+- G1 `[implemented]` `main` contains no operating-system paths, no FFI, and no
+  platform branches. Enforced: `package.blood` dependency list, `AGENTS.md`,
+  CI `main` (no `main.blood`/`save.blood`/`config.blood`).
+- G2 `[implemented]` External text shown in the terminal is sanitized before
+  drawing, including syntax spans. Enforced: `ui.blood` `rich_segment`,
+  `text_untrusted`, `app.blood` messages.
+- G3 `[implemented]` Vein never executes content from edited or configuration
+  files. There is no process-spawn path in editor code; `pkg/pty` is not used
+  until v0.4.
+- G4 `[implemented]` Configuration files are read as data and never rewritten
+  except `settings.toml` when the operator applies a theme. Enforced:
+  `main.blood` `Effect.SaveTheme`, `config.blood` `save_theme_in`.
+
+## Dependency pins and build inputs
+
+- `[implemented]` `pkg/syntax` and `pkg/toml` are pinned in `package.lock` to
+  the official Blood source at commit
+  `c3b7430d145ebedb7248e0b92a86780d14c8c211` with blake3 hashes
+  `cd4e2118b19a6542432dbf492013bc92334e8b6ac1a4ec74a1a1d7d20f935891` and
+  `8b3f303c8b4fbc3ea24d7c42f94b2920a6966a402181104258ab8a4759dbf10f`.
+  Neither adds FFI or capabilities.
+- `[implemented]` Local skills are verified with SHA-256 against
+  `scripts/skills.sha256` by `scripts/install-skills.sh`; existing skill
+  directories are never overwritten or deleted by the script.
