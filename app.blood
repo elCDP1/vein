@@ -6,6 +6,12 @@ pub enum Msg {
     Noop,
 }
 
+pub struct RecoveryItem {
+    pub text: str,
+    pub label: str,
+    pub file: str,
+}
+
 @derive(Copy, std.Eq, std.Show)
 pub enum Mode {
     Edit,
@@ -48,6 +54,11 @@ pub struct App {
     pub palette_index: u64,
     pub palette_matches: Vec<u64>,
     pub recovery_text: str,
+    pub recoveries: Vec<RecoveryItem>,
+    pub recovery_index: u64,
+    pub pending_transfer: str,
+    pub discard_file: str,
+    pub other_instance: bool,
     pub disk_text: str,
     pub disk_exists: bool,
     pub external_text: str,
@@ -87,6 +98,11 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         palette_index: 0u64,
         palette_matches: Vec.new<u64>(),
         recovery_text: "",
+        recoveries: Vec.new<RecoveryItem>(),
+        recovery_index: 0u64,
+        pending_transfer: "",
+        discard_file: "",
+        other_instance: false,
         disk_text: content.clone(),
         disk_exists: path.len() > 0u64,
         external_text: "",
@@ -202,7 +218,7 @@ pub fn App.text_rows(a: App) -> u64 {
     if App.is_basic(a) {
         return if a.height > 1u64 { a.height - 1u64 } else { 1u64 }
     }
-    let chrome: u64 = if Warnings.has_any(a.warnings) { 3u64 } else { 2u64 }
+    let chrome: u64 = 2u64 + (if Warnings.has_any(a.warnings) { 1u64 } else { 0u64 }) + (if a.other_instance { 1u64 } else { 0u64 })
     if a.height > chrome { a.height - chrome } else { 1u64 }
 }
 
@@ -520,17 +536,75 @@ priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
 
 pub fn App.offer_recovery(mut a: App, text: str) {
     a.recovery_text = text.clone()
+    a.recoveries = [RecoveryItem { text: text.clone(), label: "session", file: "" }]
+    a.recovery_index = 0u64
     a.mode = Mode.Recover
     a.message = ""
     a.message_is_error = false
 }
 
+/// Opens the recovery selector with one entry per orphan recovery journal.
+pub fn App.offer_recoveries(mut a: App, items: Vec<RecoveryItem>) {
+    if items.len() == 0u64 {
+        return
+    }
+    a.recoveries = items.clone()
+    a.recovery_index = 0u64
+    a.recovery_text = a.recoveries[0].text.clone()
+    a.mode = Mode.Recover
+    a.message = ""
+    a.message_is_error = false
+}
+
+pub fn App.set_other_instance(mut a: App, on: bool) {
+    a.other_instance = on
+}
+
+/// Persistent warning when a journal identity cannot be resolved safely.
+pub fn App.disable_recovery(mut a: App, err: str) {
+    a.message = "Recovery disabled: ${err}"
+    a.message_is_error = true
+}
+
 priv fn App.handle_recover(mut a: App, ev: terminal.Event) -> Effect {
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.recoveries.clear()
+        a.message = "Recovery kept"
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
+        if a.recoveries.len() > 0u64 {
+            if a.recovery_index > 0u64 {
+                a.recovery_index -= 1u64
+            } else {
+                a.recovery_index = a.recoveries.len() - 1u64
+            }
+            a.recovery_text = a.recoveries[a.recovery_index].text.clone()
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) {
+        if a.recoveries.len() > 0u64 {
+            a.recovery_index = (a.recovery_index + 1u64) % a.recoveries.len()
+            a.recovery_text = a.recoveries[a.recovery_index].text.clone()
+        }
+        return Effect.Redraw
+    }
     if letter_chord('r', ev) {
-        let restored_text: str = a.recovery_text.clone()
+        if a.recoveries.len() == 0u64 {
+            a.mode = Mode.Edit
+            return Effect.Redraw
+        }
+        let idx: u64 = if a.recovery_index < a.recoveries.len() { a.recovery_index } else { 0u64 }
+        let item: RecoveryItem = a.recoveries[idx]
+        let restored_text: str = item.text.clone()
         a.editor = Editor.new(restored_text)
         a.editor.mark_unsaved()
+        a.pending_transfer = item.file.clone()
         a.recovery_text = ""
+        a.recoveries.clear()
         a.raw_mixed_eol = analyze(restored_text).mixed_eol
         App.refresh_warnings(mut a)
         a.mode = Mode.Edit
@@ -540,9 +614,26 @@ priv fn App.handle_recover(mut a: App, ev: terminal.Event) -> Effect {
         return Effect.Redraw
     }
     if letter_chord('d', ev) {
-        a.recovery_text = ""
-        a.mode = Mode.Edit
-        a.message = "Recovery discarded"
+        if a.recoveries.len() == 0u64 {
+            a.mode = Mode.Edit
+            return Effect.Redraw
+        }
+        let idx: u64 = if a.recovery_index < a.recoveries.len() { a.recovery_index } else { a.recoveries.len() - 1u64 }
+        let item: RecoveryItem = a.recoveries[idx]
+        a.discard_file = item.file.clone()
+        let _ = a.recoveries.try_remove(idx)
+        if a.recoveries.len() == 0u64 {
+            a.mode = Mode.Edit
+            a.recovery_index = 0u64
+            a.recovery_text = ""
+            a.message = "Recovery discarded"
+        } else {
+            if a.recovery_index >= a.recoveries.len() {
+                a.recovery_index = a.recoveries.len() - 1u64
+            }
+            a.recovery_text = a.recoveries[a.recovery_index].text.clone()
+            a.message = "Recovery discarded; other entries kept"
+        }
         a.message_is_error = false
         return Effect.ClearJournal
     }
