@@ -1,0 +1,30 @@
+ /tmp/vein-capture-yhi8wb1l/review.txt [Text] ● modified                           LF Ln 190, Col 2
+163 line 163
+164 line 164
+165 line 165
+166 line 166
+167 line 167
+168 line╭──────────────────────────────────────────────────────────────────────────────────╮
+169 line│                                                                                  │
+170 line│ Review changes                                                                   │
+171 line│ 2 removed, 2 added   hunk 1/2                                                    │
+172 line│ @@ -1,4 +1,4 @@                                                                  │
+173 line│   1     - line 1                                                                 │
+174 line│       1 + !line 1                                                                │
+175 line│   2   2   line 2                                                                 │
+176 line│   3   3   line 3                                                                 │
+177 line│   4   4   line 4                                                                 │
+178 line│ @@ -187,7 +187,7 @@                                                              │
+179 line│ 187 187   line 187                                                               │
+180 line│ 188 188   line 188                                                               │
+181 line│ 189 189   line 189                                                               │
+182 line│ ↑↓ Scroll  PgUp/PgDn Page  Tab Hunk  Y Save  N Cancel  Esc Cancel                │
+183 line│                                                                                  │
+184 line╰──────────────────────────────────────────────────────────────────────────────────╯
+185 line 185
+186 line 186
+187 line 187
+188 line 188
+189 line 189
+190 ?line 190
+ Y Save  N Cancel  Esc Cancel

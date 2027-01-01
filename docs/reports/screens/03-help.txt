@@ -1,0 +1,30 @@
+ /tmp/vein-capture-yhi8wb1l/sample.py [Python]                                       LF Ln 1, Col 1
+1 # Vein ╭────────────────────────────────────────────────────────────────────────────────╮
+2 def gre│                                                                                │
+3     ret│ Shortcuts                                                                      │
+4        │ Ctrl+S  Save - save file                                                       │
+5 alpha =│ Alt+S  Save as - save to another file                                          │
+6 beta = │ Ctrl+F  Find - find text                                                       │
+7 alpha =│ Ctrl+Z  Undo - undo edit                                                       │
+8 print(g│ Ctrl+Y  Redo - redo edit                                                       │
+         │ Ctrl+Q  Quit - quit editor                                                     │
+         │ Ctrl+G  Themes - preview and choose a theme                                    │
+         │ Ctrl+R  Reload colors - reload colors.toml and settings.toml                   │
+         │ Ctrl+L  Go to line - jump to a line number                                     │
+         │ -  Replace - replace all matches with confirmation                             │
+         │ Ctrl+A  Select all - select the whole document                                 │
+         │ Tab  Indent selection - indent selected lines                                  │
+         │ Shift+Tab  Unindent selection - unindent selected lines                        │
+         │ -  Toggle mouse - enable or disable mouse input                                │
+         │ Ctrl+C  Copy - copy selection                                                  │
+         │ Ctrl+X  Cut - cut selection                                                    │
+         │ Ctrl+V  Paste - paste from terminal or internal clipboard                      │
+         │ F1  Help - show all shortcuts                                                  │
+         │ Ctrl+D  Duplicate line - duplicate the current line or selection               │
+         │ Ctrl+/  Toggle comment - comment or uncomment selected lines                   │
+         │ Alt+Z  Toggle wrap - wrap long lines visually                                  │
+         │ Alt+Up  Move line up - move the current line or selection up                   │
+         │ ↑↓ Scroll  PgUp/PgDn Page  Home/End  Esc Close  1–22 of 32                     │
+         │                                                                                │
+         ╰────────────────────────────────────────────────────────────────────────────────╯
+ Y Save and quit  N Discard  Esc Cancel
