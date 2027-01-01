@@ -191,6 +191,10 @@ test "visual wrap draws long lines on continuation rows and toggles with Alt+Z" 
     assert a.wrap
 }
 
+test "version constant matches the 0.5.0-alpha package" {
+    assert VERSION == "0.5.0-alpha"
+}
+
 test "terminal panel command, focus, resize and confirmations stay in core" {
     let a: App = App.new("f.txt", "hello", 80u64, 24u64)
     assert App.commands().len() == 24u64
