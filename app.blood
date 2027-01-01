@@ -26,6 +26,7 @@ pub enum Mode {
     GoToLine,
     Replace,
     Help,
+    TerminalConfirm,
 }
 
 /// Maximum raw bytes accepted from an OSC 52 clipboard reply. Larger replies
@@ -49,6 +50,8 @@ pub enum Effect {
     SaveTheme,
     ReloadColors,
     RequestClipboard,
+    OpenTerminal,
+    CloseTerminal,
 }
 
 pub struct App {
@@ -113,6 +116,15 @@ pub struct App {
     pub diff_computations: u64,
     pub diff_scroll: u64,
     pub diff_hunk_index: u64,
+    pub terminal_open: bool,
+    pub terminal_focus: bool,
+    pub terminal_running: bool,
+    pub terminal_exited: bool,
+    pub terminal_shell: str,
+    pub terminal_title: str,
+    pub terminal_lines: Vec<str>,
+    pub terminal_scroll: u64,
+    terminal_confirm_quit: bool,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -223,6 +235,15 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         diff_computations: 0u64,
         diff_scroll: 0u64,
         diff_hunk_index: 0u64,
+        terminal_open: false,
+        terminal_focus: false,
+        terminal_running: false,
+        terminal_exited: false,
+        terminal_shell: "",
+        terminal_title: "",
+        terminal_lines: Vec.new<str>(),
+        terminal_scroll: 0u64,
+        terminal_confirm_quit: false,
         quit_after_save: false,
         quit_now: false,
     }
@@ -407,12 +428,137 @@ pub fn App.is_basic(a: App) -> bool {
     a.width < 40u64 || a.height < 10u64
 }
 
-pub fn App.text_rows(a: App) -> u64 {
-    if App.is_basic(a) {
-        return if a.height > 1u64 { a.height - 1u64 } else { 1u64 }
+pub fn App.terminal_panel_height(a: App) -> u64 {
+    if !a.terminal_open {
+        return 0u64
     }
-    let chrome: u64 = 2u64 + (if Warnings.has_any(a.warnings) { 1u64 } else { 0u64 }) + (if a.other_instance { 1u64 } else { 0u64 })
+    if a.height >= 24u64 {
+        8u64
+    } else if a.height >= 16u64 {
+        5u64
+    } else if a.height >= 10u64 {
+        4u64
+    } else if a.height > 2u64 {
+        2u64
+    } else {
+        1u64
+    }
+}
+
+pub fn App.terminal_content_rows(a: App) -> u64 {
+    let h: u64 = App.terminal_panel_height(a)
+    if h > 1u64 { h - 1u64 } else { 1u64 }
+}
+
+pub fn App.terminal_cols(a: App) -> u64 {
+    if a.width > 0u64 { a.width } else { 1u64 }
+}
+
+pub fn App.terminal_panel_top(a: App) -> u64 {
+    let ph: u64 = App.terminal_panel_height(a)
+    if a.height > 1u64 + ph { a.height - 1u64 - ph } else { 0u64 }
+}
+
+pub fn App.text_rows(a: App) -> u64 {
+    let ph: u64 = App.terminal_panel_height(a)
+    if App.is_basic(a) {
+        let avail: u64 = if a.height > 1u64 + ph { a.height - 1u64 - ph } else { 1u64 }
+        return if avail > 0u64 { avail } else { 1u64 }
+    }
+    let chrome: u64 = 2u64 + (if Warnings.has_any(a.warnings) { 1u64 } else { 0u64 }) + (if a.other_instance { 1u64 } else { 0u64 }) + ph
     if a.height > chrome { a.height - chrome } else { 1u64 }
+}
+
+pub fn App.open_terminal(mut a: App, shell: str) {
+    a.terminal_open = true
+    a.terminal_focus = true
+    a.terminal_running = true
+    a.terminal_exited = false
+    a.terminal_shell = shell.clone()
+    a.terminal_title = ""
+    a.terminal_lines.clear()
+    a.terminal_scroll = 0u64
+    a.message = ""
+    a.message_is_error = false
+}
+
+pub fn App.terminal_failed(mut a: App, error: str) {
+    a.terminal_open = false
+    a.terminal_focus = false
+    a.terminal_running = false
+    a.terminal_exited = false
+    a.terminal_lines.clear()
+    a.terminal_scroll = 0u64
+    a.message = "Terminal not started: ${error}"
+    a.message_is_error = true
+}
+
+pub fn App.set_terminal_output(mut a: App, lines: Vec<str>, title: str) {
+    a.terminal_lines = lines.clone()
+    a.terminal_title = title.clone()
+    let max_scroll: u64 = a.terminal_lines.len()
+    if a.terminal_scroll > max_scroll {
+        a.terminal_scroll = max_scroll
+    }
+}
+
+pub fn App.terminal_finished(mut a: App, status: str) {
+    a.terminal_running = false
+    a.terminal_exited = true
+    a.terminal_lines.push("[${status}]")
+    a.terminal_scroll = 0u64
+}
+
+pub fn App.close_terminal(mut a: App) {
+    a.terminal_open = false
+    a.terminal_focus = false
+    a.terminal_running = false
+    a.terminal_exited = false
+    a.terminal_shell = ""
+    a.terminal_title = ""
+    a.terminal_lines.clear()
+    a.terminal_scroll = 0u64
+    if a.mode is Mode.TerminalConfirm {
+        a.mode = Mode.Edit
+    }
+}
+
+priv fn App.request_open_terminal(mut a: App) -> Effect {
+    if a.terminal_open {
+        a.terminal_focus = true
+        a.mode = Mode.Edit
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    a.mode = Mode.Edit
+    a.message = ""
+    a.message_is_error = false
+    Effect.OpenTerminal
+}
+
+priv fn App.request_close_terminal(mut a: App) -> Effect {
+    if a.terminal_open && a.terminal_running {
+        a.mode = Mode.TerminalConfirm
+        a.terminal_confirm_quit = false
+        return Effect.Redraw
+    }
+    App.close_terminal(mut a)
+    Effect.CloseTerminal
+}
+
+priv fn App.request_quit(mut a: App) -> Effect {
+    if a.editor.is_dirty() {
+        a.mode = Mode.ConfirmQuit
+        a.message = ""
+        return Effect.Redraw
+    }
+    if a.terminal_open && a.terminal_running {
+        a.mode = Mode.TerminalConfirm
+        a.terminal_confirm_quit = true
+        return Effect.Redraw
+    }
+    Effect.Quit
 }
 
 /// 1-based visual `(line, column)` where the column counts terminal cells
@@ -576,6 +722,7 @@ pub fn App.commands() -> Vec<tui.CommandSpec> {
         tui.CommandSpec { id: 21u32, title: "Toggle wrap", hint: "wrap long lines visually", shortcut: "Alt+Z", group: "View" },
         tui.CommandSpec { id: 22u32, title: "Move line up", hint: "move the current line or selection up", shortcut: "Alt+Up", group: "Edit" },
         tui.CommandSpec { id: 23u32, title: "Move line down", hint: "move the current line or selection down", shortcut: "Alt+Down", group: "Edit" },
+        tui.CommandSpec { id: 24u32, title: "Terminal", hint: "open or focus the terminal panel", shortcut: "Ctrl+T", group: "View" },
     ]
     cmds
 }
@@ -642,15 +789,7 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             App.ensure_visible(mut a)
             Effect.Redraw
         },
-        6u32 => {
-            if a.editor.is_dirty() {
-                a.mode = Mode.ConfirmQuit
-                a.message = ""
-                Effect.Redraw
-            } else {
-                Effect.Quit
-            }
-        },
+        6u32 => App.request_quit(mut a),
         7u32 => {
             App.open_themes(mut a)
             Effect.Redraw
@@ -737,6 +876,7 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             }
             Effect.Redraw
         },
+        24u32 => App.request_open_terminal(mut a),
         _ => Effect.None,
     }
 }
@@ -1658,6 +1798,15 @@ priv fn App.handle_mouse(mut a: App, kind: u8, button: u8, col: u32, row: u32) -
         return Effect.Redraw
     }
     if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        if a.terminal_open && row.to_u64() >= App.terminal_panel_top(a) && row.to_u64() + 1u64 < a.height {
+            let max_scroll: u64 = a.terminal_lines.len()
+            if kind == terminal.MOUSE_SCROLL_UP {
+                a.terminal_scroll = if a.terminal_scroll + 3u64 < max_scroll { a.terminal_scroll + 3u64 } else { max_scroll }
+            } else {
+                a.terminal_scroll = if a.terminal_scroll > 3u64 { a.terminal_scroll - 3u64 } else { 0u64 }
+            }
+            return Effect.Redraw
+        }
         let rows: u64 = App.text_rows(a)
         let total: u64 = a.editor.line_count()
         let max_scroll: u64 = if total > rows { total - rows } else { 0u64 }
@@ -1799,6 +1948,12 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if kind == terminal.KEY_RELEASE {
             return Effect.None
         }
+        if a.mode is .Edit && tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
+            if a.terminal_open && a.terminal_focus {
+                return App.request_close_terminal(mut a)
+            }
+            return App.request_open_terminal(mut a)
+        }
         if !(a.mode is .Help) && tui.matches_chord(tui.chord(terminal.KEY_F1, 0u8), ev) {
             App.open_help(mut a)
             return Effect.Redraw
@@ -1809,6 +1964,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         }
         if a.mode is .ConfirmQuit {
             return App.handle_confirm(mut a, ev)
+        }
+        if a.mode is .TerminalConfirm {
+            return App.handle_terminal_confirm(mut a, ev)
         }
         if a.mode is .Palette {
             return App.handle_palette(mut a, ev, code, mods)
@@ -1860,6 +2018,11 @@ priv fn App.handle_confirm(mut a: App, ev: terminal.Event) -> Effect {
     }
     if letter_chord('n', ev) {
         a.mode = Mode.Edit
+        if a.terminal_open && a.terminal_running && !a.quit_now {
+            a.mode = Mode.TerminalConfirm
+            a.terminal_confirm_quit = true
+            return Effect.Redraw
+        }
         a.quit_now = true
         return Effect.Quit
     }
@@ -1867,6 +2030,27 @@ priv fn App.handle_confirm(mut a: App, ev: terminal.Event) -> Effect {
         a.mode = Mode.Edit
         a.message = ""
         a.quit_after_save = false
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
+priv fn App.handle_terminal_confirm(mut a: App, ev: terminal.Event) -> Effect {
+    if letter_chord('y', ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        let quit_after: bool = a.terminal_confirm_quit
+        a.terminal_confirm_quit = false
+        a.mode = Mode.Edit
+        if quit_after {
+            return Effect.Quit
+        }
+        App.close_terminal(mut a)
+        return Effect.CloseTerminal
+    }
+    if letter_chord('n', ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.terminal_confirm_quit = false
+        a.mode = Mode.Edit
+        a.message = ""
+        a.message_is_error = false
         return Effect.Redraw
     }
     Effect.None
@@ -1982,12 +2166,7 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
 
 priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
     if tui.matches_chord(tui.chord('q', terminal.MOD_CTRL), ev) {
-        if a.editor.is_dirty() {
-            a.mode = Mode.ConfirmQuit
-            a.message = ""
-            return Effect.Redraw
-        }
-        return Effect.Quit
+        return App.request_quit(mut a)
     }
     if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
         return App.copy_action(mut a, false)
