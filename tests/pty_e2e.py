@@ -1183,6 +1183,101 @@ sc_sess.send(b'\x11', 0.4)
 code = sc_sess.finish()
 check('multiple: flow exits 0', code == 0, code)
 
+# 32. v0.3 syntax highlighting, colors.toml reload and theme panel
+cfg = os.path.join(TMP, 'v03-config')
+os.makedirs(cfg, mode=0o700)
+state_v = os.path.join(TMP, 'v03-state')
+envv = {'VEIN_CONFIG_DIR': cfg, 'VEIN_STATE_DIR': state_v}
+colors_path = os.path.join(cfg, 'colors.toml')
+settings_path = os.path.join(cfg, 'settings.toml')
+open(colors_path, 'w').write('[interface]\nbackground = "#000000"\ntext = "#ffffff"\n[language.C]\nkeyword = "#ff0000"\nstring = "#00ff00"\n')
+open(settings_path, 'w').write('theme = "Custom"\ndepth = "truecolor"\n')
+src = os.path.join(TMP, 'v03-main.c')
+open(src, 'w').write('int main(void) { return 1; }\n')
+s = Session([src], env=envv)
+s.drain(0.9)
+sc = s.scr()
+check('v03: header shows language label', '[C]' in sc.text(), repr(sc.row(0)))
+check('v03: highlighted text is drawn', 'int main(void)' in sc.text(), repr(sc.text()[-300:]))
+raw = s.raw()
+check('v03: custom keyword color reaches terminal', b'38;2;255;0;0' in raw, repr(raw[-500:]))
+sc = s.send(b'\x07', 0.4)  # Ctrl+G
+check('v03: Ctrl+G opens the theme panel', 'Themes' in sc.text() and 'Custom' in sc.text() and 'Preview' in sc.text(), repr(sc.text()[-600:]))
+sc = s.send('\x1b[B', 0.4)  # Down wraps from Custom to Blood Dark
+check('v03: arrows move theme preview', '› Blood Dark' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send('\x1b', 0.4)
+check('v03: Esc closes theme panel without applying', 'Themes' not in sc.text() and 'Review changes' not in sc.text(), repr(sc.text()[-300:]))
+check('v03: Esc keeps active Custom setting', open(settings_path).read().find('theme = "Blood Dark"') == -1, open(settings_path).read())
+sc = s.send(b'\x07', 0.4)
+# selection starts at active Custom; move up to Paper Light and apply.
+sc = s.send('\x1b[A', 0.4)
+check('v03: preview shows Paper Light selection', '› Paper Light' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send(b'\r', 0.5)
+s.drain(0.2)
+check('v03: Enter applies and saves the theme', 'theme = "Paper Light"' in open(settings_path).read() and 'Theme saved' in sc.row(23), (open(settings_path).read(), repr(sc.row(23))))
+# Switch back to Custom so the custom palette is active for reload checks.
+sc = s.send(b'\x07', 0.4)
+sc = s.send('\x1b[B', 0.4)
+check('v03: preview returns to Custom', '› Custom' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send(b'\r', 0.5)
+s.drain(0.2)
+check('v03: Custom applied and saved again', 'theme = "Custom"' in open(settings_path).read() and 'Theme saved' in sc.row(23), (open(settings_path).read(), repr(sc.row(23))))
+# reload colors with new keyword color
+open(colors_path, 'w').write('[interface]\nbackground = "#000000"\ntext = "#ffffff"\n[language.C]\nkeyword = "#0000ff"\nstring = "#00ff00"\n')
+sc = s.send(b'\x12', 0.5)  # Ctrl+R
+check('v03: Ctrl+R reloads colors.toml', 'Colors reloaded' in sc.row(23), repr(sc.row(23)))
+check('v03: reloaded color is drawn', b'38;2;0;0;255' in s.raw(), 'missing blue')
+# invalid colors keeps previous configuration
+open(colors_path, 'w').write('[interface]\nunknown = "#123456"\n')
+sc = s.send(b'\x12', 0.5)
+check('v03: invalid colors.toml warns and keeps palette', 'Colors unchanged' in sc.row(23) and 'unknown key' in sc.row(23), repr(sc.row(23)))
+check('v03: file content still visible after failed reload', 'int main(void)' in sc.text(), repr(sc.text()[-300:]))
+# choose Custom again so settings points at a still valid theme after invalid colors? first restore valid colors
+open(colors_path, 'w').write('[interface]\nbackground = "#000000"\ntext = "#ffffff"\n[language.C]\nkeyword = "#00aa00"\nstring = "#00ff00"\n')
+open(settings_path, 'w').write('theme = "Blood Dark"\ndepth = "truecolor"\n')
+sc = s.send(b'\x12', 0.5)
+check('v03: fixing colors.toml reloads cleanly', 'Colors reloaded' in sc.row(23), repr(sc.row(23)))
+s.send(b'\x11', 0.4)
+code = s.finish()
+check('v03: flow exits 0', code == 0 and restored(s.raw()), code)
+
+# Persisted theme is applied on a new session.
+open(settings_path, 'w').write('theme = "Paper Light"\ndepth = "truecolor"\n')
+open(colors_path, 'w').write('[interface]\nbackground = "#000000"\ntext = "#ffffff"\n')
+s = Session([src], env=envv)
+s.drain(0.9)
+raw = s.raw()
+check('v03: saved theme is active on restart', 'Paper Light' in open(settings_path).read() and b'48;2;247;245;239' in raw, repr(raw[-500:]))
+s.send(b'\x11', 0.4)
+code = s.finish()
+check('v03: restart exits 0', code == 0, code)
+
+# Invalid settings on startup reports an error and still opens the file.
+bad_cfg = os.path.join(TMP, 'v03-bad-config')
+os.makedirs(bad_cfg, mode=0o700)
+open(os.path.join(bad_cfg, 'settings.toml'), 'w').write('theme = "Nope"\n')
+s = Session([src], env={'VEIN_CONFIG_DIR': bad_cfg, 'VEIN_STATE_DIR': state_v + '-bad'})
+s.drain(0.9)
+sc = s.scr()
+check('v03: bad settings warns at startup', 'unknown theme' in sc.row(23) and 'int main(void)' in sc.text(), (repr(sc.row(23)), repr(sc.text()[-200:])))
+s.send(b'\x11', 0.4)
+code = s.finish()
+check('v03: bad settings flow exits 0', code == 0, code)
+
+# Symlinked configuration is rejected.
+link_cfg = os.path.join(TMP, 'v03-link-config')
+os.makedirs(link_cfg, mode=0o700)
+outside = os.path.join(TMP, 'v03-outside-settings.toml')
+open(outside, 'w').write('theme = "Blood Dark"\n')
+os.symlink(outside, os.path.join(link_cfg, 'settings.toml'))
+s = Session([src], env={'VEIN_CONFIG_DIR': link_cfg, 'VEIN_STATE_DIR': state_v + '-link'})
+s.drain(0.9)
+sc = s.scr()
+check('v03: symlinked settings is rejected', 'symlinks are not allowed' in sc.row(23), repr(sc.row(23)))
+s.send(b'\x11', 0.4)
+code = s.finish()
+check('v03: symlink flow exits 0', code == 0, code)
+
 # Summary
 failed = [r for r in results if not r[1]]
 print(f'\nTOTAL {len(results)} passed {len(results)-len(failed)} failed {len(failed)}')

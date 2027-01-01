@@ -1,0 +1,328 @@
+// Linux layer: configuration paths, safe reading and atomic settings writes.
+namespace vein
+
+pub const COLORS_LIMIT: u64 = 262144u64
+pub const SETTINGS_LIMIT: u64 = 4096u64
+
+pub struct Config {
+    pub theme: str,
+    pub depth: str,
+    pub custom: Option<ThemeDef>,
+}
+
+/// Configuration directory: `VEIN_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vein`,
+/// else `$HOME/.config/vein`.
+pub fn config_dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("VEIN_CONFIG_DIR") {
+        Option.Some { value: dir } => dir.clone(),
+        Option.None => match std.sys.Env.var("XDG_CONFIG_HOME") {
+            Option.Some { value: base } => std.path.join(base, "vein"),
+            Option.None => match std.sys.Env.var("HOME") {
+                Option.Some { value: home } => std.path.join(home, ".config/vein"),
+                Option.None => "",
+            },
+        },
+    }
+}
+
+fn has_nul_config(s: str) -> bool {
+    let raw: [u8] = s
+    for i in 0..raw.len {
+        if raw[i] == 0u8 {
+            return true
+        }
+    }
+    false
+}
+
+/// Reads a regular UTF-8 config file. Symlinks, non-regular files (FIFOs,
+/// directories), files over `limit` bytes, invalid UTF-8 and NUL bytes are
+/// rejected. A missing file returns `None`.
+fn read_config_file(path: str, limit: u64, label: str) -> Result<Option<str>, str> needs { std.os.Libc, std.sys.Fs } {
+    let symlink: bool = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(path)?
+        st.kind is std.sys.FileKind.Symlink
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                return Result.Ok { value: Option<str>.None }
+            }
+            return Result.Err { error: "$label: cannot check config file: ${kind}" }
+        },
+    }
+    if symlink {
+        return Result.Err { error: "$label: symlinks are not allowed" }
+    }
+    let fd: std.os.Fd = try {
+        std.os.open(path, std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0u32)?
+    } catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT {
+                return Result.Ok { value: Option<str>.None }
+            }
+            return Result.Err { error: "$label: cannot open config file: ${std.os.Errno.name(std.os.Errno { code })}" }
+        },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st: std.sys.Stat = try {
+        std.sys.stat_meta(fd.borrow().fstat()?)
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "$label: cannot stat config file: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    if !(st.kind is std.sys.FileKind.File) {
+        return Result.Err { error: "$label: config path must be a regular file" }
+    }
+    if st.len > limit {
+        return Result.Err { error: "$label: file is larger than ${limit} bytes" }
+    }
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: [u8; 4096] = [0u8; 4096]
+    let done: bool = false
+    while !done {
+        let n: u64 = try {
+            fd.read(mut chunk)?
+        } catch {
+            std.os.Errno { code } => return Result.Err { error: "$label: cannot read config file: ${std.os.Errno.name(std.os.Errno { code })}" },
+        }
+        if n == 0u64 {
+            done = true
+        } else {
+            data.push_bytes(chunk[0..n])
+            if data.len() > limit {
+                return Result.Err { error: "$label: file is larger than ${limit} bytes" }
+            }
+        }
+    }
+    let text: str = try {
+        data.into_str()?
+    } catch {
+        std.Malformed { .. } => return Result.Err { error: "$label: file is not valid UTF-8" },
+    }
+    if has_nul_config(text) {
+        return Result.Err { error: "$label: file is not valid UTF-8 text" }
+    }
+    Result.Ok { value: Option<str>.Some { value: text } }
+}
+
+/// Loads `settings.toml` and `colors.toml` from `dir`. Missing files use their
+/// defaults; any invalid TOML, unknown key, bad color, oversize file or symlink
+/// returns an error so the caller keeps the previous configuration.
+pub fn load_config_in(dir: str) -> Result<Config, str> needs { std.os.Libc, std.sys.Fs } {
+    if dir.len() == 0u64 {
+        return Result.Err { error: "config: no configuration directory" }
+    }
+    let dir_check: bool = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(dir)?
+        if st.kind is std.sys.FileKind.Symlink {
+            return Result.Err { error: "config: config directory is a symlink" }
+        }
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                false
+            } else {
+                return Result.Err { error: "config: cannot check config directory: ${kind}" }
+            }
+        },
+    }
+    let _ = dir_check
+    let settings: Settings = default_settings()
+    let settings_path: str = std.path.join(dir, "settings.toml")
+    match read_config_file(settings_path, SETTINGS_LIMIT, "settings.toml") {
+        Result.Ok { value } => {
+            match value {
+                Option.Some { value: text } => {
+                    match parse_settings(text) {
+                        Result.Ok { value: parsed } => settings = parsed,
+                        Result.Err { error } => return Result.Err { error },
+                    }
+                }
+                Option.None => (),
+            }
+        }
+        Result.Err { error } => return Result.Err { error },
+    }
+    let custom: Option<ThemeDef> = Option<ThemeDef>.None
+    let colors_path: str = std.path.join(dir, "colors.toml")
+    match read_config_file(colors_path, COLORS_LIMIT, "colors.toml") {
+        Result.Ok { value } => {
+            match value {
+                Option.Some { value: text } => {
+                    match parse_colors(text) {
+                        Result.Ok { value: parsed } => custom = Option<ThemeDef>.Some { value: parsed },
+                        Result.Err { error } => return Result.Err { error },
+                    }
+                }
+                Option.None => (),
+            }
+        }
+        Result.Err { error } => return Result.Err { error },
+    }
+    let builtin: Vec<ThemeDef> = builtin_themes()
+    let found: bool = find_theme_index(builtin, settings.theme) is Option.Some { .. }
+    if !found && custom is Option.Some { value: def } {
+        found = def.name == settings.theme
+    }
+    if !found {
+        return Result.Err { error: "settings.toml: unknown theme `${settings.theme}`" }
+    }
+    Result.Ok { value: Config { theme: settings.theme, depth: settings.depth, custom } }
+}
+
+pub fn load_config() -> Result<Config, str> needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
+    load_config_in(config_dir())
+}
+
+fn unlink_quiet(dir_fd: std.os.DirFd, rel: [u8]) needs { std.os.Libc } {
+    let ok: bool = try {
+        dir_fd.unlink_at_bytes(rel, 0i32)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    let _ = ok
+}
+
+fn settings_text(theme: str, depth: str) -> str {
+    let out: str = std.text.with_capacity(theme.len + depth.len + 40u64)
+    out.push("theme = \"")
+    out.push(theme)
+    out.push("\"\ndepth = \"")
+    out.push(depth)
+    out.push("\"\n")
+    out
+}
+
+/// Persists the active theme to `settings.toml` in `dir`, keeping the current
+/// `depth` value. Writes atomically with mode 0600 inside a 0700 directory and
+/// rejects symlinked config paths.
+pub fn save_theme_in(dir: str, name: str) -> Result<(), str> needs { std.os.Libc, std.sys.Fs } {
+    if dir.len() == 0u64 {
+        return Result.Err { error: "settings.toml: no configuration directory" }
+    }
+    if name.len() == 0u64 || name.contains("\"") || name.contains("\n") {
+        return Result.Err { error: "settings.toml: invalid theme name" }
+    }
+    let depth: str = default_settings().depth
+    let settings_path: str = std.path.join(dir, "settings.toml")
+    match read_config_file(settings_path, SETTINGS_LIMIT, "settings.toml") {
+        Result.Ok { value } => {
+            match value {
+                Option.Some { value: text } => {
+                    match parse_settings(text) {
+                        Result.Ok { value: parsed } => depth = parsed.depth,
+                        Result.Err { error } => return Result.Err { error },
+                    }
+                }
+                Option.None => (),
+            }
+        }
+        Result.Err { error } => return Result.Err { error },
+    }
+    let dir_exists: bool = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(dir)?
+        if st.kind is std.sys.FileKind.Symlink {
+            return Result.Err { error: "settings.toml: config directory is a symlink" }
+        }
+        if !(st.kind is std.sys.FileKind.Dir) {
+            return Result.Err { error: "settings.toml: config path is not a directory" }
+        }
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                false
+            } else {
+                return Result.Err { error: "settings.toml: cannot check config directory: ${kind}" }
+            }
+        },
+    }
+    if !dir_exists {
+        try {
+            std.os.mkdir_all(dir)?
+        } catch {
+            std.os.Errno { code } => return Result.Err { error: "settings.toml: cannot create config directory: ${std.os.Errno.name(std.os.Errno { code })}" },
+        }
+    }
+    let dir_fd: std.os.DirFd = try {
+        std.os.DirFd.open_dir_nofollow(dir)?
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "settings.toml: cannot open config directory: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    defer std.os.DirFd.close_quiet(move dir_fd)
+    try {
+        std.os.fchmod(dir_fd.raw_fd(), 448u32)?
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "settings.toml: cannot protect config directory: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    let target: str = "settings.toml"
+    let target_raw: [u8] = target
+    let existing: bool = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(settings_path)?
+        if st.kind is std.sys.FileKind.Symlink {
+            return Result.Err { error: "settings.toml: symlinks are not allowed" }
+        }
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                false
+            } else {
+                return Result.Err { error: "settings.toml: cannot check settings file: ${kind}" }
+            }
+        },
+    }
+    let _ = existing
+    let data: str = settings_text(name, depth)
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len)
+    bytes.push_str(data)
+    let pid: u32 = std.os.current_pid()
+    let tmp_name: str = ".settings-${pid}.tmp"
+    let tmp_raw: [u8] = tmp_name
+    let tmp_fd: std.os.Fd = try {
+        dir_fd.open_at_bytes(tmp_raw, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.o_nofollow() | std.os.O_CLOEXEC, 384u32)?
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "settings.toml: cannot write settings: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    defer std.sys.Fs.close_quiet(move tmp_fd)
+    try {
+        std.os.write_all(tmp_fd, bytes.view_of())?
+        std.os.fchmod(tmp_fd.borrow().raw_fd(), 384u32)?
+        std.os.sync(tmp_fd)?
+    } catch {
+        std.os.Errno { code } => {
+            unlink_quiet(dir_fd, tmp_raw)
+            return Result.Err { error: "settings.toml: cannot write settings: ${std.os.Errno.name(std.os.Errno { code })}" }
+        },
+    }
+    try {
+        dir_fd.rename_at_bytes(tmp_raw, dir_fd, target_raw)?
+    } catch {
+        std.os.Errno { code } => {
+            unlink_quiet(dir_fd, tmp_raw)
+            return Result.Err { error: "settings.toml: cannot write settings: ${std.os.Errno.name(std.os.Errno { code })}" }
+        },
+    }
+    try {
+        dir_fd.sync()?
+    } catch {
+        std.os.Errno { code } => return Result.Err { error: "settings.toml: cannot sync settings: ${std.os.Errno.name(std.os.Errno { code })}" },
+    }
+    Result.Ok { value: () }
+}
+
+pub fn save_theme(name: str) -> Result<(), str> needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
+    save_theme_in(config_dir(), name)
+}
+
+/// Resolves the configured depth string against the terminal's own depth.
+pub fn resolve_depth_config(setting: str, terminal_depth: std.sys.ColorDepth) -> std.sys.ColorDepth {
+    if setting == "auto" {
+        return terminal_depth
+    }
+    match parse_depth(setting) {
+        Option.Some { value: depth } => depth,
+        Option.None => terminal_depth,
+    }
+}

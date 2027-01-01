@@ -1,0 +1,197 @@
+// Tests for Linux configuration loading, limits, symlink rejection and saving.
+namespace vein
+
+priv fn cfg_write(path: str, text: str) needs { std.sys.Fs } {
+    std.sys.write_text(path, text) ?? ()
+}
+
+
+test "missing config files use built-in defaults" {
+    provide { std.sys.Host, std.os.Libc } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-config-default")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "missing")
+    let res: Result<Config, str> = load_config_in(dir)
+    match res {
+        Result.Ok { value: cfg } => {
+            assert cfg.theme == "Blood Dark"
+            assert cfg.depth == "auto"
+            match cfg.custom {
+                Option.Some { .. } => assert false,
+                Option.None => assert true,
+            }
+        }
+        Result.Err { .. } => assert false,
+    }
+    }
+}
+
+test "valid settings and colors.toml load and select the custom theme" {
+    provide { std.sys.Host, std.os.Libc } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-config-valid")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "config")
+    std.os.mkdir_all(dir)?
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Custom\"\ndepth = \"c256\"\n")
+    cfg_write(std.path.join(dir, "colors.toml"), "[interface]\nbackground = \"#000000\"\n[language.C]\nkeyword = \"#ff0000\"\n")
+    let res: Result<Config, str> = load_config_in(dir)
+    match res {
+        Result.Ok { value: cfg } => {
+            assert cfg.theme == "Custom"
+            assert cfg.depth == "c256"
+            match cfg.custom {
+                Option.Some { value: def } => {
+                    assert def.name == "Custom"
+                    assert def.interface.background == Rgb.new(0u8, 0u8, 0u8)
+                }
+                Option.None => assert false,
+            }
+        }
+        Result.Err { .. } => assert false,
+    }
+    }
+}
+
+test "invalid config returns an error and does not fall back silently" {
+    provide { std.sys.Host, std.os.Libc } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-config-invalid")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "config")
+    std.os.mkdir_all(dir)?
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Nope\"\n")
+    match load_config_in(dir) {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => assert true,
+    }
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Blood Dark\"\nunknown = 1\n")
+    match load_config_in(dir) {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => assert true,
+    }
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Blood Dark\"\n")
+    cfg_write(std.path.join(dir, "colors.toml"), "[interface]\nbackground = \"#12\"\n")
+    match load_config_in(dir) {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => assert true,
+    }
+    cfg_write(std.path.join(dir, "colors.toml"), "[interface]\nunknown = \"#112233\"\n")
+    match load_config_in(dir) {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => assert true,
+    }
+    }
+}
+
+test "config rejects symlinked files and directories" {
+    provide { std.sys.Host, std.os.Libc } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-config-link")?
+    defer td.close_quiet()
+    let real: str = std.path.join(td.path(), "real")
+    let dir: str = std.path.join(td.path(), "config")
+    std.os.mkdir_all(real)?
+    std.os.mkdir_all(dir)?
+    cfg_write(std.path.join(real, "settings.toml"), "theme = \"Blood Dark\"\n")
+    std.os.symlink(std.path.join(real, "settings.toml"), std.path.join(dir, "settings.toml"))?
+    match load_config_in(dir) {
+        Result.Ok { .. } => assert false,
+        Result.Err { error } => assert error.contains("symlink"),
+    }
+    let dirty: str = std.path.join(td.path(), "dirty")
+    std.os.mkdir_all(dirty)?
+    std.os.symlink(real, std.path.join(dirty, "config"))?
+    match load_config_in(std.path.join(dirty, "config")) {
+        Result.Ok { .. } => assert false,
+        Result.Err { error } => assert error.contains("symlink"),
+    }
+    }
+}
+
+test "config rejects non-regular files and oversized files" {
+    provide { std.sys.Host, std.os.Libc } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-config-limits")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "config")
+    std.os.mkdir_all(dir)?
+    let big: str = std.path.join(dir, "settings.toml")
+    cfg_write(big, std.text.repeat("a", 4097u64))
+    match load_config_in(dir) {
+        Result.Ok { .. } => assert false,
+        Result.Err { error } => assert error.contains("larger than 4096"),
+    }
+    cfg_write(big, "theme = \"Blood Dark\"\n")
+    cfg_write(std.path.join(dir, "colors.toml"), std.text.repeat("#", 262145u64))
+    match load_config_in(dir) {
+        Result.Ok { .. } => assert false,
+        Result.Err { error } => assert error.contains("larger than 262144"),
+    }
+    let bad_dir: str = std.path.join(td.path(), "notregular")
+    std.os.mkdir_all(std.path.join(bad_dir, "settings.toml"))?
+    match load_config_in(bad_dir) {
+        Result.Ok { .. } => assert false,
+        Result.Err { error } => assert error.contains("regular file"),
+    }
+    }
+}
+
+test "save_theme writes atomically with private modes and keeps depth" {
+    provide { std.sys.Host, std.os.Libc } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-config-save")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "config")
+    match save_theme_in(dir, "Paper Light") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let st: std.sys.Stat = std.sys.Fs.lstat(dir)?
+    assert (st.mode & 511u16) == 448u16
+    let path: str = std.path.join(dir, "settings.toml")
+    let fst: std.sys.Stat = std.sys.Fs.lstat(path)?
+    assert (fst.mode & 511u16) == 384u16
+    let text: str = std.sys.Fs.read_text(path)?
+    assert text.contains("theme = \"Paper Light\"")
+    assert text.contains("depth = \"auto\"")
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+    assert entries.len() == 1u64
+    // Invalid existing settings must not be overwritten.
+    cfg_write(path, "theme = \"Blood Dark\"\nunknown = 2\n")
+    match save_theme_in(dir, "Blood Dark") {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => assert true,
+    }
+    cfg_write(path, "theme = \"Blood Dark\"\ndepth = \"c16\"\n")
+    match save_theme_in(dir, "Paper Light") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let res: Result<Config, str> = load_config_in(dir)
+    match res {
+        Result.Ok { value: cfg } => {
+            assert cfg.theme == "Paper Light"
+            assert cfg.depth == "c16"
+        }
+        Result.Err { .. } => assert false,
+    }
+    // Symlinked settings file is rejected on save.
+    let link_dir: str = std.path.join(td.path(), "linkdir")
+    std.os.mkdir_all(link_dir)?
+    let outside: str = std.path.join(td.path(), "outside.toml")
+    cfg_write(outside, "theme = \"Blood Dark\"\n")
+    std.os.symlink(outside, std.path.join(link_dir, "settings.toml"))?
+    match save_theme_in(link_dir, "Paper Light") {
+        Result.Ok { .. } => assert false,
+        Result.Err { error } => assert error.contains("symlink"),
+    }
+    assert std.sys.Fs.read_text(outside)? == "theme = \"Blood Dark\"\n"
+    }
+}
+
+test "resolve_depth_config handles auto and explicit values" {
+    provide { std.sys.Host, std.os.Libc } {
+    assert resolve_depth_config("auto", .Truecolor) is std.sys.ColorDepth.Truecolor
+    assert resolve_depth_config("auto", .C256) is std.sys.ColorDepth.C256
+    assert resolve_depth_config("mono", .Truecolor) is std.sys.ColorDepth.Mono
+    assert resolve_depth_config("c16", .Truecolor) is std.sys.ColorDepth.C16
+    assert resolve_depth_config("c256", .Truecolor) is std.sys.ColorDepth.C256
+    assert resolve_depth_config("truecolor", .Mono) is std.sys.ColorDepth.Truecolor
+    }
+}

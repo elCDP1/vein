@@ -51,6 +51,25 @@ fn perform_save(mut app: App, session: str) -> bool needs { std.sys.Env, std.sys
     App.should_quit(app)
 }
 
+fn apply_config(mut app: App, terminal_depth: std.sys.ColorDepth) -> Result<(), str> needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
+    match load_config() {
+        Result.Ok { value: cfg } => {
+            let selected: str = cfg.theme.clone()
+            let depth_setting: str = cfg.depth.clone()
+            let custom: Option<ThemeDef> = match cfg.custom {
+                Option.Some { value: def } => Option<ThemeDef>.Some { value: def },
+                Option.None => Option<ThemeDef>.None,
+            }
+            if !App.configure_themes(mut app, custom, selected) {
+                return Result.Err { error: "settings.toml: unknown theme `${selected}`" }
+            }
+            App.set_depth(mut app, resolve_depth_config(depth_setting, terminal_depth))
+            Result.Ok { value: () }
+        },
+        Result.Err { error } => Result.Err { error },
+    }
+}
+
 fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let config: tui.RunConfig = tui.RunConfig {
         alt_screen: true,
@@ -98,6 +117,12 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         terminal.caps_from_env(),
         config,
     )
+    App.set_depth(mut app, rt.theme().depth)
+    match apply_config(mut app, rt.theme().depth) {
+        Result.Ok { .. } => (),
+        Result.Err { error } => App.show_message(mut app, error, true),
+    }
+    tui.Runtime.set_theme(mut rt, App.active_tui_theme(app))
     let dirty: bool = true
     let quit_ok: bool = false
     let buf: [u8; 256] = [0u8; 256]
@@ -114,6 +139,7 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             }
         }
         if dirty {
+            App.ensure_highlight(mut app)
             let _ = rt.render(host.now(), |mut v| { draw(app, mut v); })
             if !rt.flush(mut host) {
                 break
@@ -195,6 +221,22 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                         },
                         Result.Err { error } => App.finish_save(mut app, false, error),
                     }
+                    dirty = true
+                },
+                Effect.SaveTheme => {
+                    match save_theme(App.active_theme_name(app)) {
+                        Result.Ok { .. } => App.show_message(mut app, "Theme saved", false),
+                        Result.Err { error } => App.show_message(mut app, "Theme not saved: $error", true),
+                    }
+                    tui.Runtime.set_theme(mut rt, App.active_tui_theme(app))
+                    dirty = true
+                },
+                Effect.ReloadColors => {
+                    match apply_config(mut app, rt.theme().depth) {
+                        Result.Ok { .. } => App.show_message(mut app, "Colors reloaded", false),
+                        Result.Err { error } => App.show_message(mut app, "Colors unchanged: $error", true),
+                    }
+                    tui.Runtime.set_theme(mut rt, App.active_tui_theme(app))
                     dirty = true
                 },
             }
