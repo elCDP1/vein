@@ -125,3 +125,14 @@ pub fn visual_width(line: str, tab_width: u64) -> u64 {
 pub fn line_cells(line: str) -> u64 {
     visual_width(line, TAB_WIDTH)
 }
+
+/// Number of terminal rows a line occupies with visual wrapping enabled.
+pub fn wrap_segments(line: str, view_cols: u64) -> u64 {
+    let width: u64 = if view_cols == 0u64 { 1u64 } else { view_cols }
+    let cells: u64 = line_cells(line)
+    if cells == 0u64 {
+        1u64
+    } else {
+        (cells + width - 1u64) / width
+    }
+}
