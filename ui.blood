@@ -147,6 +147,27 @@ priv fn row_selection(a: App, row: u64, line_len: u64) -> Option<(u64, u64)> {
 
 /// Paints the visible cell window `[clip_left, clip_left + clip_cols)` of one
 /// line. Tabs are expanded to spaces with stops of `TAB_WIDTH`;
+priv fn find_spans(a: App, row: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
+    for i in 0..a.find_matches.len() {
+        let m: FindMatch = a.find_matches[i]
+        if m.row == row {
+            out.push((m.col, m.col + m.len))
+        }
+    }
+    out
+}
+
+priv fn in_spans(spans: Vec<(u64, u64)>, byte: u64) -> bool {
+    for i in 0..spans.len() {
+        let (s, e) = spans[i]
+        if byte >= s && byte < e {
+            return true
+        }
+    }
+    false
+}
+
 /// the buffer text is never changed. The cursor is drawn as a reverse-video
 /// cell over the character (or one reversed space at end of line).
 priv fn paint_visible(
@@ -159,6 +180,8 @@ priv fn paint_visible(
     cursor_style: tui.Style,
     sel: Option<(u64, u64)>,
     sel_bg: ui.tokens.PackedColor,
+    search_spans: Vec<(u64, u64)>,
+    search_bg: ui.tokens.PackedColor,
 ) {
     let line_len: u64 = line.len()
     let limit: u64 = clip_left + clip_cols
@@ -184,7 +207,14 @@ priv fn paint_visible(
                         Option.Some { value: (ss, se) } => i >= ss && i < se,
                         Option.None => false,
                     }
-                    let tab_style: tui.Style = if tab_sel { style_with_bg(run.style, sel_bg) } else { run.style }
+                    let tab_find: bool = in_spans(search_spans, i)
+                    let tab_style: tui.Style = if tab_sel {
+                        style_with_bg(run.style, sel_bg)
+                    } else if tab_find {
+                        style_with_bg(run.style, search_bg)
+                    } else {
+                        run.style
+                    }
                     if cur_here && cell >= clip_left {
                         v.span(" ", cursor_style)
                         if w > 1u64 {
@@ -209,7 +239,14 @@ priv fn paint_visible(
                     Option.Some { value: (ss, se) } => i >= ss && i < se,
                     Option.None => false,
                 }
-                let cell_style: tui.Style = if is_sel { style_with_bg(run.style, sel_bg) } else { run.style }
+                let is_find: bool = in_spans(search_spans, i)
+                let cell_style: tui.Style = if is_sel {
+                    style_with_bg(run.style, sel_bg)
+                } else if is_find {
+                    style_with_bg(run.style, search_bg)
+                } else {
+                    run.style
+                }
                 let style: tui.Style = if cur_here { cursor_style } else { cell_style }
                 if w > 0u64 && vis_from == cell && vis_to == cell + w {
                     let piece: str = line[i..ce].clone()
@@ -263,7 +300,7 @@ priv fn draw_plain_row(
             v.span(terminal.sanitize(num), tui.Style { foreground: t.quiet.foreground })
         }
         let runs: Vec<RenderRun> = plain_runs(line, plain_style)
-        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style, sel, t.selected)
+        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style, sel, t.selected, find_spans(a, row), t.selected)
     }
 }
 
@@ -296,7 +333,7 @@ priv fn draw_rich_line(
             let num: str = line_number(row, num_width)
             v.span(terminal.sanitize(num), tui.Style { foreground: t.quiet.foreground })
         }
-        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style, sel, t.selected)
+        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style, sel, t.selected, find_spans(a, row), t.selected)
     }
 }
 
@@ -319,7 +356,7 @@ fn draw_basic(a: App, mut v: tui.View<Msg>) {
             let runs: Vec<RenderRun> = plain_runs(line, plain_style)
             let sel: Option<(u64, u64)> = row_selection(a, row, line.len())
             v.rich(.{ foreground: t.text.foreground, background: t.base, width: .Fill, height: .fixed(1) }) { mut v =>
-                paint_visible(mut v, line, runs, a.scroll_left, clip_cols, cursor, cursor_style, sel, t.selected)
+                paint_visible(mut v, line, runs, a.scroll_left, clip_cols, cursor, cursor_style, sel, t.selected, find_spans(a, row), t.selected)
             }
         }
         if a.height > 1u64 {
@@ -378,6 +415,10 @@ priv fn prompt_footer(
     shown.push(label)
     shown.push(value)
     shown.push("▏")
+    if a.mode is .Find {
+        shown.push("  ")
+        shown.push(App.find_status(a))
+    }
     if a.message.len() > 0u64 {
         shown.push("  ")
         shown.push(a.message)
@@ -579,6 +620,50 @@ fn draw_diff_dialog(a: App, mut v: tui.View<Msg>, title: str, external: bool) {
     }
 }
 
+priv fn draw_wrapped_segment(
+    a: App,
+    def: ThemeDef,
+    row: u64,
+    line: str,
+    seg: u64,
+    seg_left: u64,
+    view_cols: u64,
+    show_numbers: bool,
+    num_width: u64,
+    mut v: tui.View<Msg>,
+) {
+    let t = v.theme()
+    let is_cursor_line: bool = row == a.editor.cursor.row
+    let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
+    let cursor_style: tui.Style = tui.Style { foreground: t.accent.foreground, bold: true, reverse: true }
+    let cursor: Option<u64> = if is_cursor_line {
+        let cursor_cell: u64 = visual_col_at(line, a.editor.cursor.col, TAB_WIDTH)
+        let segs: u64 = wrap_segments(line, view_cols)
+        let cur_seg: u64 = if cursor_cell / view_cols < segs { cursor_cell / view_cols } else { segs - 1u64 }
+        if cur_seg == seg { Option<u64>.Some { value: a.editor.cursor.col } } else { Option<u64>.None }
+    } else {
+        Option<u64>.None
+    }
+    let spans: Vec<syntax.Span> = if a.language.highlighted() && a.highlight.has_row(row) {
+        a.highlight.spans(row)
+    } else {
+        Vec.new<syntax.Span>()
+    }
+    let runs: Vec<RenderRun> = runs_for_spans(line, spans, a.language, def, a.depth, plain_style)
+    let sel: Option<(u64, u64)> = row_selection(a, row, line.len())
+    v.rich(.{ foreground: t.text.foreground, background: t.base, width: .Fill, height: .fixed(1) }) { mut v =>
+        if show_numbers {
+            if seg == 0u64 {
+                let num: str = line_number(row, num_width)
+                v.span(terminal.sanitize(num), tui.Style { foreground: t.quiet.foreground })
+            } else {
+                v.span(spaces(num_width + 2u64), tui.Style { foreground: t.quiet.foreground })
+            }
+        }
+        paint_visible(mut v, line, runs, seg_left, view_cols, cursor, cursor_style, sel, t.selected, find_spans(a, row), t.selected)
+    }
+}
+
 fn draw_editor(a: App, mut v: tui.View<Msg>) {
     let t = v.theme()
     let show_numbers: bool = a.width >= 60u64
@@ -620,16 +705,34 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         v.col_keyed("body", width: .Fill, height: .Fill, clip: true) { mut v =>
             let rows: u64 = App.text_rows(a)
             let def: ThemeDef = App.active_theme_def(a)
-            for i in 0..rows {
-                let row: u64 = a.scroll_top + i
-                if row >= total {
-                    break
+            if a.wrap {
+                let prefix: u64 = if show_numbers { num_width + 2u64 } else { 0u64 }
+                let view_cols: u64 = if a.width > prefix { a.width - prefix } else { 1u64 }
+                let drawn = 0u64
+                let row: u64 = a.scroll_top
+                while drawn < rows && row < total {
+                    let line: str = a.editor.line_str(row)
+                    let segs: u64 = wrap_segments(line, view_cols)
+                    let seg = 0u64
+                    while seg < segs && drawn < rows {
+                        draw_wrapped_segment(a, def, row, line, seg, seg * view_cols, view_cols, show_numbers, num_width, mut v)
+                        seg += 1u64
+                        drawn += 1u64
+                    }
+                    row += 1u64
                 }
-                let line: str = a.editor.line_str(row)
-                if a.language.highlighted() && a.highlight.has_row(row) {
-                    draw_rich_line(a, def, row, line, show_numbers, num_width, mut v)
-                } else {
-                    draw_plain_row(a, row, line, show_numbers, num_width, mut v)
+            } else {
+                for i in 0..rows {
+                    let row: u64 = a.scroll_top + i
+                    if row >= total {
+                        break
+                    }
+                    let line: str = a.editor.line_str(row)
+                    if a.language.highlighted() && a.highlight.has_row(row) {
+                        draw_rich_line(a, def, row, line, show_numbers, num_width, mut v)
+                    } else {
+                        draw_plain_row(a, row, line, show_numbers, num_width, mut v)
+                    }
                 }
             }
         }
@@ -699,6 +802,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Enter", label: "Next" },
                 tui.kit.KeyHint { key: "Shift+Enter", label: "Prev" },
+                tui.kit.KeyHint { key: "Alt+C", label: "Case" },
                 tui.kit.KeyHint { key: "Esc", label: "Close" },
             ]
             prompt_footer(a, mut v, "Find: ", a.find_query, hints)
@@ -791,7 +895,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 }
                 let runs: Vec<RenderRun> = runs_for_spans(pline, pspans, .Rust, def, a.depth, plain_style)
                 v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
-                    paint_visible(mut v, pline, runs, 0u64, inner, Option<u64>.None, plain_style, Option<(u64, u64)>.None, t.selected)
+                    paint_visible(mut v, pline, runs, 0u64, inner, Option<u64>.None, plain_style, Option<(u64, u64)>.None, t.selected, Vec.new<(u64, u64)>(), t.selected)
                 }
             }
             v.text("↑↓ Choose   Enter Apply   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
@@ -884,7 +988,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             border: .Rounded,
             border_color: t.border_focus,
             padding: .xy(1, 1),
-            gap: 1,
+            gap: 0,
             backdrop: false,
             trap_focus: false,
         }) { mut v =>
@@ -917,6 +1021,37 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             v.text("↑↓ Select   R Restore   D Discard   Esc Keep", .{ foreground: t.accent.foreground, width: .Fill })
         }
     }
+    if a.mode is .Help {
+        let vw: u64 = a.width
+        let dlg_w: u16 = if vw > 86u64 { 82u16 } else if vw > 8u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+        let inner: u64 = if dlg_w > 4u16 { dlg_w.to_u64() - 4u64 } else { 1u64 }
+        let max_rows: u64 = App.help_visible_rows(a)
+        let lines: Vec<str> = App.help_lines(a)
+        v.overlay("help", tui.Overlay {
+            anchor: .Center,
+            width: .fixed(dlg_w),
+            height: .Hug,
+            background: t.overlay,
+            border: .Rounded,
+            border_color: t.border_focus,
+            padding: .xy(1, 1),
+            gap: 0,
+            backdrop: false,
+            trap_focus: false,
+        }) { mut v =>
+            let t = v.theme()
+            v.text("Shortcuts", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
+            for i in 0..max_rows {
+                let idx: u64 = a.help_scroll + i
+                if idx >= lines.len() {
+                    break
+                }
+                v.text_untrusted(clip_cells(terminal.sanitize(lines[idx]), inner), .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+            }
+            let more: str = if lines.len() > max_rows { "  ${a.help_scroll + 1u64}–${if a.help_scroll + max_rows < lines.len() { a.help_scroll + max_rows } else { lines.len() }} of ${lines.len()}" } else { "" }
+            v.text("↑↓ Scroll  PgUp/PgDn Page  Home/End  Esc Close${more}", .{ foreground: t.accent.foreground, width: .Fill, height: .fixed(1) })
+        }
+    }
     if a.mode is .ConfirmQuit {
         let vw: u64 = a.width
         let dlg_w: u16 = if vw > 48u64 { 44u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
@@ -928,7 +1063,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             border: .Rounded,
             border_color: t.border_focus,
             padding: .xy(1, 1),
-            gap: 1,
+            gap: 0,
             backdrop: false,
             trap_focus: false,
         }) { mut v =>

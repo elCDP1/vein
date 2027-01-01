@@ -349,10 +349,12 @@ pub struct Settings {
     pub theme: str,
     pub depth: str,
     pub mouse: bool,
+    pub review_before_save: bool,
+    pub wrap: bool,
 }
 
 pub fn default_settings() -> Settings {
-    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true }
+    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false }
 }
 
 pub fn parse_settings(text: str) -> Result<Settings, str> {
@@ -395,6 +397,18 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                         match entries[i].value {
                             toml.Value.Bool { v } => result.mouse = v,
                             _ => return Result.Err { error: "settings.toml: `mouse` must be a boolean" },
+                        }
+                    }
+                    "review_before_save" => {
+                        match entries[i].value {
+                            toml.Value.Bool { v } => result.review_before_save = v,
+                            _ => return Result.Err { error: "settings.toml: `review_before_save` must be a boolean" },
+                        }
+                    }
+                    "wrap" => {
+                        match entries[i].value {
+                            toml.Value.Bool { v } => result.wrap = v,
+                            _ => return Result.Err { error: "settings.toml: `wrap` must be a boolean" },
                         }
                     }
                     _ => return Result.Err { error: "settings.toml: unknown key `${key}`" },
