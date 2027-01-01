@@ -1,4 +1,4 @@
-// Core text model: buffer, cursor, editing, undo/redo. No OS, no terminal.
+// Core text model: buffer, cursor, selection, editing, undo/redo. No OS, no terminal.
 namespace vein
 
 @derive(std.Eq, std.Show, Copy)
@@ -144,6 +144,8 @@ struct Change {
     new_lines: Vec<str>,
     old_cursor: Cursor,
     new_cursor: Cursor,
+    old_anchor: Option<Cursor>,
+    new_anchor: Option<Cursor>,
     old_ends: bool,
     new_ends: bool,
     rev_before: u64,
@@ -153,6 +155,7 @@ struct Change {
 pub struct Editor {
     pub buffer: Buffer,
     pub cursor: Cursor,
+    anchor: Option<Cursor>,
     goal: Option<u64>,
     undo: Vec<Change>,
     redo: Vec<Change>,
@@ -166,6 +169,7 @@ pub fn Editor.new(content: str) -> Editor {
     Editor {
         buffer: Buffer.from_text(content),
         cursor: Cursor {},
+        anchor: Option<Cursor>.None,
         goal: Option<u64>.None,
         undo: Vec.new<Change>(),
         redo: Vec.new<Change>(),
@@ -229,33 +233,163 @@ pub fn Editor.mark_unsaved(mut e: Editor) {
     e.saved_rev = std.u64.MAX
 }
 
+// --- Selection model -------------------------------------------------------
+// A selection is a pair `(anchor, cursor)`. Ranges are exclusive: the selected
+// text starts at the earlier endpoint (inclusive) and ends at the later
+// endpoint (exclusive). `anchor == cursor` means no selection.
+
+priv fn cursor_cmp(a: Cursor, b: Cursor) -> i64 {
+    if a.row < b.row {
+        return -1i64
+    }
+    if a.row > b.row {
+        return 1i64
+    }
+    if a.col < b.col {
+        return -1i64
+    }
+    if a.col > b.col {
+        return 1i64
+    }
+    0i64
+}
+
+priv fn ordered(a: Cursor, b: Cursor) -> (Cursor, Cursor) {
+    if cursor_cmp(a, b) <= 0i64 {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+/// Normalized exclusive selection range, or `None` when the selection is empty.
+pub fn Editor.selection(e: Editor) -> Option<(Cursor, Cursor)> {
+    match e.anchor {
+        Option.Some { value: a } => {
+            if a.row == e.cursor.row && a.col == e.cursor.col {
+                Option<(Cursor, Cursor)>.None
+            } else {
+                let (s, t) = ordered(a, e.cursor)
+                Option<(Cursor, Cursor)>.Some { value: (s, t) }
+            }
+        }
+        Option.None => Option<(Cursor, Cursor)>.None,
+    }
+}
+
+pub fn Editor.has_selection(e: Editor) -> bool {
+    Editor.selection(e) is Option.Some { .. }
+}
+
+pub fn Editor.selected_text(e: Editor) -> str {
+    match Editor.selection(e) {
+        Option.None => "",
+        Option.Some { value: (s, t) } => {
+            let out: str = std.text.with_capacity(64u64)
+            let last_row: u64 = e.buffer.lines.len() - 1u64
+            if s.row == t.row {
+                let line: str = e.buffer.lines[s.row].clone()
+                out.push(line[s.col..t.col])
+            } else {
+                let first: str = e.buffer.lines[s.row].clone()
+                out.push(first[s.col..first.len()])
+                let r: u64 = s.row + 1u64
+                while r < t.row && r < e.buffer.lines.len() {
+                    out.push(e.buffer.eol)
+                    out.push(e.buffer.lines[r])
+                    r += 1u64
+                }
+                out.push(e.buffer.eol)
+                let end_line: str = e.buffer.lines[t.row].clone()
+                out.push(end_line[0..t.col])
+            }
+            if t.row == last_row && t.col == e.buffer.lines[last_row].len() && e.buffer.ends_with_newline {
+                out.push(e.buffer.eol)
+            }
+            out
+        },
+    }
+}
+
+pub fn Editor.select_all(mut e: Editor) {
+    e.anchor = Option<Cursor>.Some { value: Cursor { row: 0u64, col: 0u64 } }
+    let last: u64 = e.buffer.lines.len() - 1u64
+    e.cursor = Cursor { row: last, col: e.buffer.lines[last].len() }
+    e.goal = Option<u64>.None
+}
+
+pub fn Editor.clear_selection(mut e: Editor) {
+    e.anchor = Option<Cursor>.None
+}
+
+pub fn Editor.set_cursor(mut e: Editor, pos: Cursor) {
+    e.cursor = pos
+    Editor.clear_selection(mut e)
+    e.goal = Option<u64>.None
+}
+
+/// Begins a mouse selection at `pos` (collapsed until the pointer moves).
+pub fn Editor.begin_mouse_selection(mut e: Editor, pos: Cursor) {
+    e.cursor = pos
+    e.anchor = Option<Cursor>.Some { value: pos }
+    e.goal = Option<u64>.None
+}
+
+/// Extends a mouse selection from `anchor` to `pos`.
+pub fn Editor.drag_selection(mut e: Editor, anchor: Cursor, pos: Cursor) {
+    e.anchor = Option<Cursor>.Some { value: anchor }
+    e.cursor = pos
+    e.goal = Option<u64>.None
+}
+
+/// Drops a collapsed mouse selection while keeping the cursor position.
+pub fn Editor.finish_mouse_selection(mut e: Editor) {
+    match e.anchor {
+        Option.Some { value: a } => {
+            if a.row == e.cursor.row && a.col == e.cursor.col {
+                e.anchor = Option<Cursor>.None
+            }
+        }
+        Option.None => (),
+    }
+}
+
+// --- Undo/redo and replacement transactions --------------------------------
+
 priv fn push_change(
     mut e: Editor,
     row: u64,
     move old_lines: Vec<str>,
     move new_lines: Vec<str>,
     old_cursor: Cursor,
+    old_anchor: Option<Cursor>,
     new_cursor: Cursor,
+    new_anchor: Option<Cursor>,
     old_ends: bool,
+    new_ends: bool,
 ) {
     let before: u64 = e.rev
     let after: u64 = e.next_rev
     e.next_rev += 1u64
     e.rev = after
     e.changed_from = row
+    e.buffer.ends_with_newline = new_ends
     e.undo.push(Change {
         row,
         old_lines,
         new_lines,
         old_cursor,
         new_cursor,
+        old_anchor,
+        new_anchor,
         old_ends,
-        new_ends: e.buffer.ends_with_newline,
+        new_ends,
         rev_before: before,
         rev_after: after,
     })
     e.redo.clear()
     e.cursor = new_cursor
+    e.anchor = new_anchor
     e.goal = Option<u64>.None
 }
 
@@ -265,6 +399,7 @@ priv fn restore(mut e: Editor, c: Change, to_old: bool) {
     let _ = splice_lines(mut e.buffer.lines, c.row, count, source)
     e.buffer.ends_with_newline = if to_old { c.old_ends } else { c.new_ends }
     e.cursor = if to_old { c.old_cursor } else { c.new_cursor }
+    e.anchor = if to_old { c.old_anchor } else { c.new_anchor }
     e.rev = if to_old { c.rev_before } else { c.rev_after }
     e.changed_from = c.row
     e.goal = Option<u64>.None
@@ -284,123 +419,272 @@ pub fn Editor.redo(mut e: Editor) -> bool {
     true
 }
 
-/// Inserts `text` at the cursor. Newlines split lines; `\r\n` and `\r` become `\n`.
+priv fn normalize_newlines(text: str) -> str {
+    if !text.contains("\r") {
+        return text.clone()
+    }
+    let out: str = std.text.with_capacity(text.len)
+    for c in text.chars() {
+        if c == '\r' {
+            out.push("\n")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+priv fn clamp_pos(e: Editor, p: Cursor) -> Cursor {
+    let last: u64 = e.buffer.lines.len() - 1u64
+    let r: u64 = if p.row > last { last } else { p.row }
+    let line_len: u64 = e.buffer.lines[r].len()
+    let c: u64 = if p.col > line_len { line_len } else { p.col }
+    Cursor { row: r, col: c }
+}
+
+/// Replaces the exclusive range `[a, b)` with `text` in one undo step. Returns
+/// false when the range is empty and `text` is empty. Newlines in `text` are
+/// normalized to the buffer's internal `\n`; `\r\n` and `\r` become `\n`.
+pub fn Editor.replace_range(mut e: Editor, a: Cursor, b: Cursor, text: str) -> bool {
+    let (s0, t0) = ordered(clamp_pos(e, a), clamp_pos(e, b))
+    let normalized: str = normalize_newlines(text)
+    if s0.row == t0.row && s0.col == t0.col && normalized.len() == 0u64 {
+        return false
+    }
+    let old_cursor: Cursor = e.cursor
+    let old_anchor: Option<Cursor> = e.anchor
+    let old_ends: bool = e.buffer.ends_with_newline
+    let last: u64 = e.buffer.lines.len() - 1u64
+    let full_doc: bool = s0.row == 0u64 && s0.col == 0u64 && t0.row == last
+        && t0.col == e.buffer.lines[last].len() && old_ends
+    let old_lines: Vec<str> = Vec.with_capacity<str>(t0.row - s0.row + 1u64)
+    for r in s0.row..t0.row + 1u64 {
+        old_lines.push(e.buffer.lines[r].clone())
+    }
+    let first_line: str = e.buffer.lines[s0.row].clone()
+    let last_line: str = e.buffer.lines[t0.row].clone()
+    let prefix: str = first_line[0..s0.col].clone()
+    let suffix: str = last_line[t0.col..last_line.len()].clone()
+    let new_lines: Vec<str> = Vec.with_capacity<str>(4u64)
+    let new_cursor: Cursor = if normalized.len() == 0u64 {
+        new_lines.push(concat2(prefix, suffix))
+        Cursor { row: s0.row, col: s0.col }
+    } else {
+        let parts: Vec<str> = std.text.split(normalized, "\n")
+        let last_part: u64 = parts.len() - 1u64
+        for i in 0..parts.len() {
+            if parts.len() == 1u64 {
+                new_lines.push(concat3(prefix, parts[0], suffix))
+            } else if i == 0u64 {
+                new_lines.push(concat2(prefix, parts[0]))
+            } else if i == last_part {
+                new_lines.push(concat2(parts[i], suffix))
+            } else {
+                new_lines.push(parts[i].clone())
+            }
+        }
+        if parts.len() == 1u64 {
+            Cursor { row: s0.row, col: s0.col + normalized.len() }
+        } else {
+            Cursor { row: s0.row + last_part, col: parts[last_part].len() }
+        }
+    }
+    let new_ends: bool = if full_doc { false } else { old_ends }
+    let _ = splice_lines(mut e.buffer.lines, s0.row, t0.row - s0.row + 1u64, new_lines)
+    push_change(mut e, s0.row, old_lines, new_lines, old_cursor, old_anchor, new_cursor, Option<Cursor>.None, old_ends, new_ends)
+    true
+}
+
+/// Deletes the exclusive range `[a, b)` as one undo step.
+pub fn Editor.delete_range(mut e: Editor, a: Cursor, b: Cursor) -> bool {
+    Editor.replace_range(mut e, a, b, "")
+}
+
+/// Deletes the active selection, if any, as one undo step.
+pub fn Editor.delete_selection(mut e: Editor) -> bool {
+    match Editor.selection(e) {
+        Option.Some { value: (s, t) } => Editor.replace_range(mut e, s, t, ""),
+        Option.None => false,
+    }
+}
+
+// --- Basic editing ---------------------------------------------------------
+
+/// Inserts `text` at the cursor, replacing any active selection in one step.
 pub fn Editor.insert_text(mut e: Editor, text: str) -> bool {
     if text.len() == 0u64 {
         return false
     }
-    let normalized: str = std.text.with_capacity(text.len)
-    for c in text.chars() {
-        if c == '\r' {
-            normalized.push("\n")
-        } else {
-            normalized.push_scalar(c)
-        }
+    match Editor.selection(e) {
+        Option.Some { value: (s, t) } => Editor.replace_range(mut e, s, t, text),
+        Option.None => {
+            let at: Cursor = e.cursor
+            Editor.replace_range(mut e, at, at, text)
+        },
     }
-    let row: u64 = e.cursor.row
-    let col: u64 = e.cursor.col
-    let line: str = e.buffer.lines[row].clone()
-    let old_cursor: Cursor = e.cursor
-    let old_lines: Vec<str> = [line.clone()]
-    let old_ends: bool = e.buffer.ends_with_newline
-    let parts: Vec<str> = std.text.split(normalized, "\n")
-    let new_lines: Vec<str> = Vec.with_capacity<str>(parts.len())
-    let last: u64 = parts.len() - 1u64
-    for i in 0..parts.len() {
-        let piece: str = parts[i]
-        if parts.len() == 1u64 {
-            new_lines.push(concat3(line[0..col], piece, line[col..line.len()]))
-        } else if i == 0u64 {
-            new_lines.push(concat2(line[0..col], piece))
-        } else if i == last {
-            new_lines.push(concat2(piece, line[col..line.len()]))
-        } else {
-            new_lines.push(piece.clone())
-        }
-    }
-    let new_col: u64 = if parts.len() == 1u64 { col + parts[last].len() } else { parts[last].len() }
-    let new_cursor: Cursor = Cursor { row: row + last, col: new_col }
-    let _ = splice_lines(mut e.buffer.lines, row, 1u64, new_lines)
-    push_change(mut e, row, move old_lines, move new_lines, old_cursor, new_cursor, old_ends)
-    true
 }
 
 pub fn Editor.insert_newline(mut e: Editor) -> bool {
-    let row: u64 = e.cursor.row
-    let col: u64 = e.cursor.col
-    let line: str = e.buffer.lines[row].clone()
-    let old_cursor: Cursor = e.cursor
-    let old_ends: bool = e.buffer.ends_with_newline
-    let old_lines: Vec<str> = [line.clone()]
-    let new_lines: Vec<str> = [line[0..col].clone(), line[col..line.len()].clone()]
-    let new_cursor: Cursor = Cursor { row: row + 1u64, col: 0u64 }
-    let _ = splice_lines(mut e.buffer.lines, row, 1u64, new_lines)
-    push_change(mut e, row, move old_lines, move new_lines, old_cursor, new_cursor, old_ends)
-    true
+    match Editor.selection(e) {
+        Option.Some { value: (s, t) } => Editor.replace_range(mut e, s, t, "\n"),
+        Option.None => {
+            let at: Cursor = e.cursor
+            Editor.replace_range(mut e, at, at, "\n")
+        },
+    }
+}
+
+/// Inserts a newline followed by the leading spaces/tabs of the current line.
+pub fn Editor.insert_newline_auto(mut e: Editor) -> bool {
+    let base_row: u64 = match Editor.selection(e) {
+        Option.Some { value: (s, _) } => s.row,
+        Option.None => e.cursor.row,
+    }
+    let line: str = e.buffer.lines[base_row].clone()
+    let indent_end = 0u64
+    while indent_end < line.len() {
+        let b: u8 = line.byte(indent_end)
+        if b == 32u8 || b == 9u8 {
+            indent_end += 1u64
+        } else {
+            break
+        }
+    }
+    if indent_end == 0u64 {
+        return Editor.insert_newline(mut e)
+    }
+    let ins: str = std.text.with_capacity(1u64 + indent_end)
+    ins.push("\n")
+    ins.push(line[0..indent_end])
+    match Editor.selection(e) {
+        Option.Some { value: (s, t) } => Editor.replace_range(mut e, s, t, ins),
+        Option.None => {
+            let at: Cursor = e.cursor
+            Editor.replace_range(mut e, at, at, ins)
+        },
+    }
 }
 
 pub fn Editor.backspace(mut e: Editor) -> bool {
+    if Editor.has_selection(e) {
+        return Editor.delete_selection(mut e)
+    }
     let row: u64 = e.cursor.row
     let col: u64 = e.cursor.col
-    let old_cursor: Cursor = e.cursor
-    let old_ends: bool = e.buffer.ends_with_newline
     if col > 0u64 {
         let line: str = e.buffer.lines[row].clone()
         let pcol: u64 = prev_col(line, col)
-        let old_lines: Vec<str> = [line.clone()]
-        let new_lines: Vec<str> = [concat2(line[0..pcol], line[col..line.len()])]
-        let new_cursor: Cursor = Cursor { row, col: pcol }
-        let _ = splice_lines(mut e.buffer.lines, row, 1u64, new_lines)
-        push_change(mut e, row, move old_lines, move new_lines, old_cursor, new_cursor, old_ends)
-        return true
+        let a: Cursor = Cursor { row, col: pcol }
+        let b: Cursor = e.cursor
+        return Editor.replace_range(mut e, a, b, "")
     }
     if row > 0u64 {
-        let prev: str = e.buffer.lines[row - 1u64].clone()
-        let cur: str = e.buffer.lines[row].clone()
-        let old_lines: Vec<str> = [prev.clone(), cur.clone()]
-        let new_lines: Vec<str> = [concat2(prev, cur)]
-        let new_cursor: Cursor = Cursor { row: row - 1u64, col: prev.len() }
-        let _ = splice_lines(mut e.buffer.lines, row - 1u64, 2u64, new_lines)
-        push_change(mut e, row - 1u64, move old_lines, move new_lines, old_cursor, new_cursor, old_ends)
-        return true
+        let prev_len: u64 = e.buffer.lines[row - 1u64].len()
+        let a: Cursor = Cursor { row: row - 1u64, col: prev_len }
+        let b: Cursor = e.cursor
+        return Editor.replace_range(mut e, a, b, "")
     }
     false
 }
 
 pub fn Editor.delete_forward(mut e: Editor) -> bool {
+    if Editor.has_selection(e) {
+        return Editor.delete_selection(mut e)
+    }
     let row: u64 = e.cursor.row
     let col: u64 = e.cursor.col
-    let old_cursor: Cursor = e.cursor
-    let old_ends: bool = e.buffer.ends_with_newline
     let line: str = e.buffer.lines[row].clone()
     if col < line.len() {
         let ncol: u64 = next_col(line, col)
-        let old_lines: Vec<str> = [line.clone()]
-        let new_lines: Vec<str> = [concat2(line[0..col], line[ncol..line.len()])]
-        let _ = splice_lines(mut e.buffer.lines, row, 1u64, new_lines)
-        push_change(mut e, row, move old_lines, move new_lines, old_cursor, old_cursor, old_ends)
-        return true
+        let a: Cursor = e.cursor
+        let b: Cursor = Cursor { row, col: ncol }
+        return Editor.replace_range(mut e, a, b, "")
     }
     if row + 1u64 < e.buffer.lines.len() {
-        let next: str = e.buffer.lines[row + 1u64].clone()
-        let old_lines: Vec<str> = [line.clone(), next.clone()]
-        let new_lines: Vec<str> = [concat2(line, next)]
-        let _ = splice_lines(mut e.buffer.lines, row, 2u64, new_lines)
-        push_change(mut e, row, move old_lines, move new_lines, old_cursor, old_cursor, old_ends)
-        return true
+        let a: Cursor = e.cursor
+        let b: Cursor = Cursor { row: row + 1u64, col: 0u64 }
+        return Editor.replace_range(mut e, a, b, "")
     }
     if e.buffer.ends_with_newline {
-        e.buffer.ends_with_newline = false
+        let old_cursor: Cursor = e.cursor
+        let old_anchor: Option<Cursor> = e.anchor
+        let old_ends: bool = true
         let old_lines: Vec<str> = [line.clone()]
         let new_lines: Vec<str> = [line.clone()]
-        push_change(mut e, row, move old_lines, move new_lines, old_cursor, old_cursor, old_ends)
+        push_change(mut e, row, old_lines, new_lines, old_cursor, old_anchor, old_cursor, Option<Cursor>.None, old_ends, false)
         return true
     }
     false
 }
 
-pub fn Editor.move_left(mut e: Editor) {
-    e.goal = Option<u64>.None
+// --- Word classification and navigation -----------------------------------
+// A word is a maximal run of Unicode alphanumeric scalars or `_`. Whitespace,
+// punctuation and symbols are separators and stop word motion.
+
+priv fn scalar_is_word(c: std.text.Char) -> bool {
+    let v: u32 = c
+    v == 95u32 || std.text.is_alphanumeric(c)
+}
+
+priv fn cluster_is_word(line: str, at: u64) -> bool {
+    if at >= line.len() {
+        return false
+    }
+    let d = std.text.decode_char(line, at)
+    scalar_is_word(d.c)
+}
+
+priv fn word_left_col(line: str, col: u64) -> u64 {
+    let i: u64 = if col > line.len() { line.len() } else { col }
+    while i > 0u64 {
+        let p: u64 = cluster_start_at(line, i)
+        if cluster_is_word(line, p) {
+            break
+        }
+        if p >= i {
+            break
+        }
+        i = p
+    }
+    while i > 0u64 {
+        let p: u64 = cluster_start_at(line, i)
+        if !cluster_is_word(line, p) {
+            break
+        }
+        if p >= i {
+            break
+        }
+        i = p
+    }
+    i
+}
+
+priv fn word_right_col(line: str, col: u64) -> u64 {
+    let i: u64 = if col > line.len() { line.len() } else { col }
+    while i < line.len() {
+        if cluster_is_word(line, i) {
+            break
+        }
+        let e: u64 = cluster_end_at(line, i)
+        if e <= i {
+            break
+        }
+        i = e
+    }
+    while i < line.len() {
+        if !cluster_is_word(line, i) {
+            break
+        }
+        let e: u64 = cluster_end_at(line, i)
+        if e <= i {
+            break
+        }
+        i = e
+    }
+    i
+}
+
+priv fn move_left_inner(mut e: Editor) {
     let line: str = e.buffer.lines[e.cursor.row].clone()
     if e.cursor.col > 0u64 {
         e.cursor.col = prev_col(line, e.cursor.col)
@@ -410,8 +694,7 @@ pub fn Editor.move_left(mut e: Editor) {
     }
 }
 
-pub fn Editor.move_right(mut e: Editor) {
-    e.goal = Option<u64>.None
+priv fn move_right_inner(mut e: Editor) {
     let line: str = e.buffer.lines[e.cursor.row].clone()
     if e.cursor.col < line.len() {
         e.cursor.col = next_col(line, e.cursor.col)
@@ -419,6 +702,185 @@ pub fn Editor.move_right(mut e: Editor) {
         e.cursor.row += 1u64
         e.cursor.col = 0u64
     }
+}
+
+priv fn begin_extend(mut e: Editor) {
+    match e.anchor {
+        Option.Some { .. } => (),
+        Option.None => e.anchor = Option<Cursor>.Some { value: e.cursor },
+    }
+}
+
+priv fn settle_extend(mut e: Editor) {
+    match e.anchor {
+        Option.Some { value: a } => {
+            if a.row == e.cursor.row && a.col == e.cursor.col {
+                e.anchor = Option<Cursor>.None
+            }
+        }
+        Option.None => (),
+    }
+}
+
+pub fn Editor.move_left(mut e: Editor) {
+    e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
+    move_left_inner(mut e)
+}
+
+pub fn Editor.move_right(mut e: Editor) {
+    e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
+    move_right_inner(mut e)
+}
+
+pub fn Editor.move_left_shift(mut e: Editor) {
+    e.goal = Option<u64>.None
+    begin_extend(mut e)
+    move_left_inner(mut e)
+    settle_extend(mut e)
+}
+
+pub fn Editor.move_right_shift(mut e: Editor) {
+    e.goal = Option<u64>.None
+    begin_extend(mut e)
+    move_right_inner(mut e)
+    settle_extend(mut e)
+}
+
+pub fn Editor.move_word_left(mut e: Editor) {
+    e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
+    Editor.move_word_left_inner(mut e)
+}
+
+priv fn Editor.move_word_left_inner(mut e: Editor) {
+    let line: str = e.buffer.lines[e.cursor.row].clone()
+    if e.cursor.col > 0u64 {
+        e.cursor.col = word_left_col(line, e.cursor.col)
+    } else if e.cursor.row > 0u64 {
+        e.cursor.row -= 1u64
+        e.cursor.col = e.buffer.lines[e.cursor.row].len()
+    }
+}
+
+pub fn Editor.move_word_right(mut e: Editor) {
+    e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
+    Editor.move_word_right_inner(mut e)
+}
+
+priv fn Editor.move_word_right_inner(mut e: Editor) {
+    let line: str = e.buffer.lines[e.cursor.row].clone()
+    if e.cursor.col < line.len() {
+        e.cursor.col = word_right_col(line, e.cursor.col)
+    } else if e.cursor.row + 1u64 < e.buffer.lines.len() {
+        e.cursor.row += 1u64
+        e.cursor.col = 0u64
+        let next: str = e.buffer.lines[e.cursor.row].clone()
+        if e.cursor.col < next.len() {
+            e.cursor.col = word_right_col(next, e.cursor.col)
+        }
+    }
+}
+
+pub fn Editor.move_word_left_shift(mut e: Editor) {
+    e.goal = Option<u64>.None
+    begin_extend(mut e)
+    Editor.move_word_left_inner(mut e)
+    settle_extend(mut e)
+}
+
+pub fn Editor.move_word_right_shift(mut e: Editor) {
+    e.goal = Option<u64>.None
+    begin_extend(mut e)
+    Editor.move_word_right_inner(mut e)
+    settle_extend(mut e)
+}
+
+pub fn Editor.move_doc_start(mut e: Editor) {
+    e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
+    e.cursor = Cursor { row: 0u64, col: 0u64 }
+}
+
+pub fn Editor.move_doc_end(mut e: Editor) {
+    e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
+    let last: u64 = e.buffer.lines.len() - 1u64
+    e.cursor = Cursor { row: last, col: e.buffer.lines[last].len() }
+}
+
+pub fn Editor.move_doc_start_shift(mut e: Editor) {
+    e.goal = Option<u64>.None
+    begin_extend(mut e)
+    e.cursor = Cursor { row: 0u64, col: 0u64 }
+    settle_extend(mut e)
+}
+
+pub fn Editor.move_doc_end_shift(mut e: Editor) {
+    e.goal = Option<u64>.None
+    begin_extend(mut e)
+    let last: u64 = e.buffer.lines.len() - 1u64
+    e.cursor = Cursor { row: last, col: e.buffer.lines[last].len() }
+    settle_extend(mut e)
+}
+
+pub fn Editor.delete_word_backward(mut e: Editor) -> bool {
+    if Editor.has_selection(e) {
+        return Editor.delete_selection(mut e)
+    }
+    let row: u64 = e.cursor.row
+    let col: u64 = e.cursor.col
+    if col > 0u64 {
+        let line: str = e.buffer.lines[row].clone()
+        let target: u64 = word_left_col(line, col)
+        if target == col {
+            return false
+        }
+        let a: Cursor = Cursor { row, col: target }
+        let b: Cursor = e.cursor
+        return Editor.replace_range(mut e, a, b, "")
+    }
+    if row > 0u64 {
+        let prev_len: u64 = e.buffer.lines[row - 1u64].len()
+        let a: Cursor = Cursor { row: row - 1u64, col: prev_len }
+        let b: Cursor = e.cursor
+        return Editor.replace_range(mut e, a, b, "")
+    }
+    false
+}
+
+pub fn Editor.delete_word_forward(mut e: Editor) -> bool {
+    if Editor.has_selection(e) {
+        return Editor.delete_selection(mut e)
+    }
+    let row: u64 = e.cursor.row
+    let col: u64 = e.cursor.col
+    let line: str = e.buffer.lines[row].clone()
+    if col < line.len() {
+        let target: u64 = word_right_col(line, col)
+        if target == col {
+            return false
+        }
+        let a: Cursor = e.cursor
+        let b: Cursor = Cursor { row, col: target }
+        return Editor.replace_range(mut e, a, b, "")
+    }
+    if row + 1u64 < e.buffer.lines.len() {
+        let a: Cursor = e.cursor
+        let b: Cursor = Cursor { row: row + 1u64, col: 0u64 }
+        return Editor.replace_range(mut e, a, b, "")
+    }
+    if e.buffer.ends_with_newline {
+        let old_cursor: Cursor = e.cursor
+        let old_anchor: Option<Cursor> = e.anchor
+        let old_lines: Vec<str> = [line.clone()]
+        let new_lines: Vec<str> = [line.clone()]
+        push_change(mut e, row, old_lines, new_lines, old_cursor, old_anchor, old_cursor, Option<Cursor>.None, true, false)
+        return true
+    }
+    false
 }
 
 fn current_goal(e: Editor) -> u64 {
@@ -431,40 +893,79 @@ fn current_goal(e: Editor) -> u64 {
     }
 }
 
-pub fn Editor.move_up(mut e: Editor) {
-    let g: u64 = current_goal(e)
-    e.goal = Option<u64>.Some { value: g }
-    if e.cursor.row > 0u64 {
+priv fn move_vertical_inner(mut e: Editor, down: bool, g: u64) {
+    if down {
+        if e.cursor.row + 1u64 < e.buffer.lines.len() {
+            e.cursor.row += 1u64
+        }
+    } else if e.cursor.row > 0u64 {
         e.cursor.row -= 1u64
     }
     let line: str = e.buffer.lines[e.cursor.row].clone()
     e.cursor.col = scalar_to_col(line, g)
 }
 
+pub fn Editor.move_up(mut e: Editor) {
+    let g: u64 = current_goal(e)
+    e.goal = Option<u64>.Some { value: g }
+    e.anchor = Option<Cursor>.None
+    move_vertical_inner(mut e, false, g)
+}
+
 pub fn Editor.move_down(mut e: Editor) {
     let g: u64 = current_goal(e)
     e.goal = Option<u64>.Some { value: g }
-    if e.cursor.row + 1u64 < e.buffer.lines.len() {
-        e.cursor.row += 1u64
-    }
-    let line: str = e.buffer.lines[e.cursor.row].clone()
-    e.cursor.col = scalar_to_col(line, g)
+    e.anchor = Option<Cursor>.None
+    move_vertical_inner(mut e, true, g)
+}
+
+pub fn Editor.move_up_shift(mut e: Editor) {
+    let g: u64 = current_goal(e)
+    begin_extend(mut e)
+    e.goal = Option<u64>.Some { value: g }
+    move_vertical_inner(mut e, false, g)
+    settle_extend(mut e)
+}
+
+pub fn Editor.move_down_shift(mut e: Editor) {
+    let g: u64 = current_goal(e)
+    begin_extend(mut e)
+    e.goal = Option<u64>.Some { value: g }
+    move_vertical_inner(mut e, true, g)
+    settle_extend(mut e)
 }
 
 pub fn Editor.move_home(mut e: Editor) {
     e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
     e.cursor.col = 0u64
 }
 
 pub fn Editor.move_end(mut e: Editor) {
     e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
     e.cursor.col = e.buffer.lines[e.cursor.row].len()
+}
+
+pub fn Editor.move_home_shift(mut e: Editor) {
+    e.goal = Option<u64>.None
+    begin_extend(mut e)
+    e.cursor.col = 0u64
+    settle_extend(mut e)
+}
+
+pub fn Editor.move_end_shift(mut e: Editor) {
+    e.goal = Option<u64>.None
+    begin_extend(mut e)
+    e.cursor.col = e.buffer.lines[e.cursor.row].len()
+    settle_extend(mut e)
 }
 
 pub fn Editor.page_up(mut e: Editor, rows: u64) {
     let step: u64 = if rows == 0u64 { 1u64 } else { rows }
     let g: u64 = current_goal(e)
     e.goal = Option<u64>.Some { value: g }
+    e.anchor = Option<Cursor>.None
     e.cursor.row = if e.cursor.row > step { e.cursor.row - step } else { 0u64 }
     let line: str = e.buffer.lines[e.cursor.row].clone()
     e.cursor.col = scalar_to_col(line, g)
@@ -474,6 +975,7 @@ pub fn Editor.page_down(mut e: Editor, rows: u64) {
     let step: u64 = if rows == 0u64 { 1u64 } else { rows }
     let g: u64 = current_goal(e)
     e.goal = Option<u64>.Some { value: g }
+    e.anchor = Option<Cursor>.None
     let last: u64 = e.buffer.lines.len() - 1u64
     e.cursor.row = if e.cursor.row + step < last { e.cursor.row + step } else { last }
     let line: str = e.buffer.lines[e.cursor.row].clone()
@@ -526,6 +1028,7 @@ priv fn last_occurrence(line: str, needle: str, max_start: u64, inclusive: bool)
 priv fn set_find(mut e: Editor, row: u64, col: u64) {
     e.cursor = Cursor { row, col }
     e.goal = Option<u64>.None
+    e.anchor = Option<Cursor>.None
 }
 
 /// Moves the cursor to the next plain-text match of `needle`, wrapping around
@@ -632,4 +1135,216 @@ pub fn Editor.find_backward(mut e: Editor, needle: str, skip_current: bool) -> b
         Option.None => (),
     }
     false
+}
+
+// --- Multi-line operations (one undo entry each) ---------------------------
+
+priv fn selection_rows(e: Editor) -> (u64, u64) {
+    match Editor.selection(e) {
+        Option.Some { value: (s, t) } => {
+            if t.col == 0u64 && t.row > s.row {
+                (s.row, t.row - 1u64)
+            } else {
+                (s.row, t.row)
+            }
+        }
+        Option.None => (e.cursor.row, e.cursor.row),
+    }
+}
+
+priv fn shift_pos_right(p: Cursor, first: u64, last: u64, amount: u64) -> Cursor {
+    if p.row >= first && p.row <= last {
+        Cursor { row: p.row, col: p.col + amount }
+    } else {
+        p
+    }
+}
+
+priv fn shift_pos_left(p: Cursor, first: u64, last: u64, removals: Vec<u64>) -> Cursor {
+    if p.row < first || p.row > last {
+        return p
+    }
+    let idx: u64 = p.row - first
+    if idx >= removals.len() {
+        return p
+    }
+    let rem: u64 = removals[idx]
+    let col: u64 = if p.col <= rem { 0u64 } else { p.col - rem }
+    Cursor { row: p.row, col }
+}
+
+/// Indents all selected lines (or the current line) by four spaces in one step.
+pub fn Editor.indent_selection(mut e: Editor) -> bool {
+    let (first, last) = selection_rows(e)
+    let old_cursor: Cursor = e.cursor
+    let old_anchor: Option<Cursor> = e.anchor
+    let old_lines: Vec<str> = Vec.with_capacity<str>(last - first + 1u64)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(last - first + 1u64)
+    for r in first..last + 1u64 {
+        let line: str = e.buffer.lines[r].clone()
+        old_lines.push(line.clone())
+        new_lines.push(concat2("    ", line))
+    }
+    let new_cursor0: Cursor = shift_pos_right(old_cursor, first, last, 4u64)
+    let new_anchor0: Option<Cursor> = match old_anchor {
+        Option.Some { value: a } => Option<Cursor>.Some { value: shift_pos_right(a, first, last, 4u64) },
+        Option.None => Option<Cursor>.None,
+    }
+    let new_cursor: Cursor = match old_anchor {
+        Option.Some { value: a } => {
+            let (s, t) = ordered(a, old_cursor)
+            let s2: Cursor = if s.row == first && s.col == 0u64 { s } else { shift_pos_right(s, first, last, 4u64) }
+            let t2: Cursor = shift_pos_right(t, first, last, 4u64)
+            if cursor_cmp(a, old_cursor) <= 0i64 { t2 } else { s2 }
+        }
+        Option.None => new_cursor0,
+    }
+    let new_anchor: Option<Cursor> = match old_anchor {
+        Option.Some { value: a } => {
+            let (s, t) = ordered(a, old_cursor)
+            let s2: Cursor = if s.row == first && s.col == 0u64 { s } else { shift_pos_right(s, first, last, 4u64) }
+            let t2: Cursor = shift_pos_right(t, first, last, 4u64)
+            if cursor_cmp(a, old_cursor) <= 0i64 {
+                Option<Cursor>.Some { value: s2 }
+            } else {
+                Option<Cursor>.Some { value: t2 }
+            }
+        }
+        Option.None => new_anchor0,
+    }
+    let _ = splice_lines(mut e.buffer.lines, first, last - first + 1u64, new_lines)
+    push_change(mut e, first, old_lines, new_lines, old_cursor, old_anchor, new_cursor, new_anchor, e.buffer.ends_with_newline, e.buffer.ends_with_newline)
+    true
+}
+
+/// Removes one leading tab or up to four leading spaces from each selected
+/// line (or the current line) in one step.
+pub fn Editor.unindent_selection(mut e: Editor) -> bool {
+    let (first, last) = selection_rows(e)
+    let old_cursor: Cursor = e.cursor
+    let old_anchor: Option<Cursor> = e.anchor
+    let old_lines: Vec<str> = Vec.with_capacity<str>(last - first + 1u64)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(last - first + 1u64)
+    let removals: Vec<u64> = Vec.with_capacity<u64>(last - first + 1u64)
+    let any = false
+    for r in first..last + 1u64 {
+        let line: str = e.buffer.lines[r].clone()
+        old_lines.push(line.clone())
+        let rem = 0u64
+        if line.len() > 0u64 && line.byte(0u64) == 9u8 {
+            rem = 1u64
+        } else {
+            while rem < 4u64 && rem < line.len() && line.byte(rem) == 32u8 {
+                rem += 1u64
+            }
+        }
+        if rem > 0u64 {
+            any = true
+        }
+        removals.push(rem)
+        new_lines.push(line[rem..line.len()].clone())
+    }
+    if !any {
+        return false
+    }
+    let new_cursor: Cursor = shift_pos_left(old_cursor, first, last, removals)
+    let new_anchor: Option<Cursor> = match old_anchor {
+        Option.Some { value: a } => Option<Cursor>.Some { value: shift_pos_left(a, first, last, removals) },
+        Option.None => Option<Cursor>.None,
+    }
+    let _ = splice_lines(mut e.buffer.lines, first, last - first + 1u64, new_lines)
+    push_change(mut e, first, old_lines, new_lines, old_cursor, old_anchor, new_cursor, new_anchor, e.buffer.ends_with_newline, e.buffer.ends_with_newline)
+    true
+}
+
+/// Counts plain, case-sensitive, non-overlapping occurrences of `needle`
+/// inside each line.
+pub fn Editor.count_matches(e: Editor, needle: str) -> u64 {
+    if needle.len() == 0u64 {
+        return 0u64
+    }
+    let total = 0u64
+    for r in 0..e.buffer.lines.len() {
+        let line: str = e.buffer.lines[r].clone()
+        let pos = 0u64
+        while pos <= line.len() {
+            match find_from_opt(line, needle, pos) {
+                Option.Some { value: found } => {
+                    total += 1u64
+                    pos = found + needle.len()
+                },
+                Option.None => break,
+            }
+        }
+    }
+    total
+}
+
+/// Replaces every plain, case-sensitive, non-overlapping match in the buffer
+/// as one undo step. Returns the number of replacements.
+pub fn Editor.replace_all(mut e: Editor, needle: str, replacement: str) -> u64 {
+    if needle.len() == 0u64 {
+        return 0u64
+    }
+    let repl: str = normalize_newlines(replacement)
+    let count = 0u64
+    let new_lines: Vec<str> = Vec.with_capacity<str>(e.buffer.lines.len())
+    for r in 0..e.buffer.lines.len() {
+        let line: str = e.buffer.lines[r].clone()
+        let current: str = std.text.with_capacity(line.len + 8u64)
+        let pos = 0u64
+        let matched = false
+        while pos <= line.len() {
+            match find_from_opt(line, needle, pos) {
+                Option.Some { value: found } => {
+                    matched = true
+                    current.push(line[pos..found])
+                    let rparts: Vec<str> = std.text.split(repl, "\n")
+                    let last_part: u64 = rparts.len() - 1u64
+                    current.push(rparts[0])
+                    if rparts.len() > 1u64 {
+                        new_lines.push(current.clone())
+                        let k = 1u64
+                        while k < last_part {
+                            new_lines.push(rparts[k].clone())
+                            k += 1u64
+                        }
+                        current = rparts[last_part].clone()
+                    }
+                    count += 1u64
+                    pos = found + needle.len()
+                },
+                Option.None => break,
+            }
+        }
+        if matched {
+            current.push(line[pos..line.len()])
+        } else {
+            current.push(line)
+        }
+        new_lines.push(current)
+    }
+    if count == 0u64 {
+        return 0u64
+    }
+    let old_lines: Vec<str> = Vec.with_capacity<str>(e.buffer.lines.len())
+    for r in 0..e.buffer.lines.len() {
+        old_lines.push(e.buffer.lines[r].clone())
+    }
+    let old_cursor: Cursor = e.cursor
+    let old_anchor: Option<Cursor> = e.anchor
+    let ends: bool = e.buffer.ends_with_newline
+    let new_cursor: Cursor = Cursor { row: 0u64, col: 0u64 }
+    let _ = splice_lines(mut e.buffer.lines, 0u64, e.buffer.lines.len(), new_lines)
+    push_change(mut e, 0u64, old_lines, new_lines, old_cursor, old_anchor, new_cursor, Option<Cursor>.None, ends, ends)
+    count
+}
+
+/// Cuts the active selection, returning its text (empty when there is none).
+pub fn Editor.cut_selection(mut e: Editor) -> str {
+    let text: str = Editor.selected_text(e)
+    if text.len() > 0u64 {
+        let _ = Editor.delete_selection(mut e)
+    }
+    text
 }

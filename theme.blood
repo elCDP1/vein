@@ -348,10 +348,11 @@ pub fn parse_colors(text: str) -> Result<ThemeDef, str> {
 pub struct Settings {
     pub theme: str,
     pub depth: str,
+    pub mouse: bool,
 }
 
 pub fn default_settings() -> Settings {
-    Settings { theme: THEME_BLOOD_DARK, depth: "auto" }
+    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true }
 }
 
 pub fn parse_settings(text: str) -> Result<Settings, str> {
@@ -388,6 +389,12 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                                 result.depth = d
                             }
                             _ => return Result.Err { error: "settings.toml: `depth` must be a string" },
+                        }
+                    }
+                    "mouse" => {
+                        match entries[i].value {
+                            toml.Value.Bool { v } => result.mouse = v,
+                            _ => return Result.Err { error: "settings.toml: `mouse` must be a boolean" },
                         }
                     }
                     _ => return Result.Err { error: "settings.toml: unknown key `${key}`" },

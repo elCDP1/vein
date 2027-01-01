@@ -195,3 +195,35 @@ test "resolve_depth_config handles auto and explicit values" {
     assert resolve_depth_config("truecolor", .Mono) is std.sys.ColorDepth.Truecolor
     }
 }
+
+test "settings mouse defaults true, parses boolean and is preserved on save" {
+    provide { std.sys.Host, std.os.Libc } {
+    assert default_settings().mouse
+    match parse_settings("mouse = false\n") {
+        Result.Ok { value: s } => assert !s.mouse,
+        Result.Err { .. } => assert false,
+    }
+    match parse_settings("mouse = \"no\"\n") {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => (),
+    }
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-mouse")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "config")
+    std.os.mkdir_all(dir)?
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Blood Dark\"\ndepth = \"c256\"\nmouse = false\n")
+    match save_theme_in(dir, "Paper Light") {
+        Result.Ok { .. } => (),
+        Result.Err { error } => { assert false; let _ = error; },
+    }
+    let text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.toml"))?
+    assert text.contains("mouse = false")
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => {
+            assert !cfg.mouse
+            assert cfg.depth == "c256"
+        }
+        Result.Err { .. } => assert false,
+    }
+    }
+}

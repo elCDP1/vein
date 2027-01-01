@@ -23,7 +23,19 @@ pub enum Mode {
     ExternalChange,
     SaveReview,
     Themes,
+    GoToLine,
+    Replace,
 }
+
+/// Maximum raw bytes accepted from an OSC 52 clipboard reply. Larger replies
+/// are rejected and the internal clipboard fallback is used.
+pub const CLIPBOARD_READ_MAX_BYTES: u64 = 262144u64
+/// Maximum payload bytes sent through OSC 52. Larger selections stay in the
+/// internal clipboard and the UI reports that they were not sent.
+pub const CLIPBOARD_WRITE_MAX_BYTES: u64 = 65536u64
+/// Deadline for an OSC 52 read reply before falling back to the internal
+/// clipboard. The editor emits no background clipboard queries.
+pub const CLIPBOARD_READ_TIMEOUT_NS: u64 = 150000000u64
 
 @derive(Copy, std.Eq, std.Show)
 pub enum Effect {
@@ -35,6 +47,7 @@ pub enum Effect {
     SaveNow,
     SaveTheme,
     ReloadColors,
+    RequestClipboard,
 }
 
 pub struct App {
@@ -76,6 +89,17 @@ pub struct App {
     pub preview_lines: Vec<str>,
     pub preview_spans: Vec<LineSpans>,
     pub highlight: HighlightCache,
+    pub clipboard: str,
+    pub clipboard_out: str,
+    pub clipboard_read: bool,
+    pub mouse: bool,
+    pub goto_input: str,
+    pub replace_query: str,
+    pub replace_with: str,
+    pub replace_stage: u8,
+    pub replace_count: u64,
+    dragging: bool,
+    drag_anchor: Cursor,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -148,6 +172,17 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         preview_lines,
         preview_spans,
         highlight: HighlightCache.new(lang),
+        clipboard: "",
+        clipboard_out: "",
+        clipboard_read: false,
+        mouse: true,
+        goto_input: "",
+        replace_query: "",
+        replace_with: "",
+        replace_stage: 0u8,
+        replace_count: 0u64,
+        dragging: false,
+        drag_anchor: Cursor {},
         quit_after_save: false,
         quit_now: false,
     }
@@ -333,6 +368,15 @@ pub fn App.commands() -> Vec<tui.CommandSpec> {
         tui.CommandSpec { id: 6u32, title: "Quit", hint: "quit editor", shortcut: "Ctrl+Q", group: "File" },
         tui.CommandSpec { id: 7u32, title: "Themes", hint: "preview and choose a theme", shortcut: "Ctrl+G", group: "View" },
         tui.CommandSpec { id: 8u32, title: "Reload colors", hint: "reload colors.toml and settings.toml", shortcut: "Ctrl+R", group: "View" },
+        tui.CommandSpec { id: 9u32, title: "Go to line", hint: "jump to a line number", shortcut: "Ctrl+L", group: "Navigation" },
+        tui.CommandSpec { id: 10u32, title: "Replace", hint: "replace all matches with confirmation", shortcut: "", group: "Edit" },
+        tui.CommandSpec { id: 11u32, title: "Select all", hint: "select the whole document", shortcut: "Ctrl+A", group: "Edit" },
+        tui.CommandSpec { id: 12u32, title: "Indent selection", hint: "indent selected lines", shortcut: "Tab", group: "Edit" },
+        tui.CommandSpec { id: 13u32, title: "Unindent selection", hint: "unindent selected lines", shortcut: "Shift+Tab", group: "Edit" },
+        tui.CommandSpec { id: 14u32, title: "Toggle mouse", hint: "enable or disable mouse input", shortcut: "", group: "View" },
+        tui.CommandSpec { id: 15u32, title: "Copy", hint: "copy selection", shortcut: "Ctrl+C", group: "Edit" },
+        tui.CommandSpec { id: 16u32, title: "Cut", hint: "cut selection", shortcut: "Ctrl+X", group: "Edit" },
+        tui.CommandSpec { id: 17u32, title: "Paste", hint: "paste from terminal or internal clipboard", shortcut: "Ctrl+V", group: "Edit" },
     ]
     cmds
 }
@@ -415,6 +459,39 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             Effect.Redraw
         },
         8u32 => Effect.ReloadColors,
+        9u32 => {
+            a.mode = Mode.GoToLine
+            a.goto_input = ""
+            a.message = ""
+            a.message_is_error = false
+            Effect.Redraw
+        },
+        10u32 => {
+            a.mode = Mode.Replace
+            a.replace_query = ""
+            a.replace_with = ""
+            a.replace_stage = 0u8
+            a.replace_count = 0u64
+            a.message = ""
+            a.message_is_error = false
+            Effect.Redraw
+        },
+        11u32 => {
+            a.editor.select_all()
+            App.ensure_visible(mut a)
+            Effect.Redraw
+        },
+        12u32 => App.indent_action(mut a),
+        13u32 => App.unindent_action(mut a),
+        14u32 => {
+            a.mouse = !a.mouse
+            a.message = if a.mouse { "Mouse enabled" } else { "Mouse disabled" }
+            a.message_is_error = false
+            Effect.Redraw
+        },
+        15u32 => App.copy_action(mut a, false),
+        16u32 => App.copy_action(mut a, true),
+        17u32 => App.begin_paste(mut a),
         _ => Effect.None,
     }
 }
@@ -838,7 +915,431 @@ priv fn drop_last_scalar(mut s: str) {
     s = s[0..i].clone()
 }
 
+pub fn App.set_mouse(mut a: App, on: bool) {
+    a.mouse = on
+}
+
+/// Returns and clears pending OSC 52 clipboard writes for the host loop.
+pub fn App.take_clipboard_out(mut a: App) -> str {
+    let out: str = a.clipboard_out.clone()
+    a.clipboard_out = ""
+    out
+}
+
+priv fn App.copy_action(mut a: App, cut: bool) -> Effect {
+    if !a.editor.has_selection() {
+        return Effect.None
+    }
+    let text: str = a.editor.selected_text()
+    if text.len() == 0u64 {
+        return Effect.None
+    }
+    if cut {
+        let _ = a.editor.cut_selection()
+        App.refresh_warnings(mut a)
+    }
+    a.clipboard = text.clone()
+    if text.len() > CLIPBOARD_WRITE_MAX_BYTES {
+        a.clipboard_out = ""
+        a.message = if cut {
+            "Cut to internal clipboard (too large to send to terminal)"
+        } else {
+            "Copied to internal clipboard (too large to send to terminal)"
+        }
+    } else {
+        a.clipboard_out = text.clone()
+        a.message = if cut { "Cut" } else { "Copied" }
+    }
+    a.message_is_error = false
+    App.ensure_visible(mut a)
+    Effect.Redraw
+}
+
+priv fn App.indent_action(mut a: App) -> Effect {
+    if a.editor.indent_selection() {
+        App.ensure_visible(mut a)
+        a.message = "Indented"
+        a.message_is_error = false
+    }
+    Effect.Redraw
+}
+
+priv fn App.unindent_action(mut a: App) -> Effect {
+    if a.editor.unindent_selection() {
+        App.ensure_visible(mut a)
+        a.message = "Unindented"
+        a.message_is_error = false
+    }
+    Effect.Redraw
+}
+
+priv fn App.begin_paste(mut a: App) -> Effect {
+    a.clipboard_read = true
+    a.message = ""
+    a.message_is_error = false
+    Effect.RequestClipboard
+}
+
+priv fn App.paste_clean(mut a: App, text: str, ok_message: str, source: u8) -> Effect {
+    let clean: str = sanitize_paste(text, true)
+    if clean.len() == 0u64 {
+        if source == 0u8 {
+            return App.paste_fallback(mut a)
+        }
+        a.message = ok_message.clone()
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if a.editor.insert_text(clean) {
+        App.refresh_warnings(mut a)
+        App.ensure_visible(mut a)
+        a.message = ok_message.clone()
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
+priv fn App.paste_fallback(mut a: App) -> Effect {
+    let internal_clean: str = sanitize_paste(a.clipboard, true)
+    if internal_clean.len() > 0u64 && a.editor.insert_text(internal_clean) {
+        App.refresh_warnings(mut a)
+        App.ensure_visible(mut a)
+        a.message = "Terminal clipboard unavailable; pasted internal clipboard (use terminal paste shortcut for system clipboard)"
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    a.message = "Terminal clipboard unavailable; use the terminal paste shortcut for system clipboard"
+    a.message_is_error = false
+    Effect.Redraw
+}
+
+/// Called by the host loop when the OSC 52 read deadline expires or the
+/// terminal reports unsupported clipboard reads. Falls back to the internal
+/// clipboard and explains how to paste the system clipboard.
+pub fn App.finish_clipboard_timeout(mut a: App) {
+    if !a.clipboard_read {
+        return
+    }
+    a.clipboard_read = false
+    let _ = App.paste_fallback(mut a)
+}
+
+/// Parses a complete OSC 52 clipboard reply (`ESC ] 52 ; target ; base64 BEL`
+/// or ST-terminated). Returns `None` for malformed framing, invalid base64,
+/// invalid UTF-8 or payloads above `CLIPBOARD_READ_MAX_BYTES`.
+priv fn parse_osc52_response(raw: [u8]) -> Option<str> {
+    let n: u64 = raw.len
+    if n < 7u64 {
+        return Option<str>.None
+    }
+    if raw[0] != 27u8 || raw[1] != 93u8 || raw[2] != 53u8 || raw[3] != 50u8 || raw[4] != 59u8 {
+        return Option<str>.None
+    }
+    let sep = 5u64
+    let found = false
+    while sep < n {
+        if raw[sep] == 59u8 {
+            found = true
+            break
+        }
+        let b: u8 = raw[sep]
+        if b < 32u8 || b > 126u8 {
+            return Option<str>.None
+        }
+        sep += 1u64
+    }
+    if !found || sep == 5u64 || sep - 5u64 > 8u64 {
+        return Option<str>.None
+    }
+    let end: u64 = if raw[n - 1u64] == 7u8 {
+        n - 1u64
+    } else if n >= 2u64 && raw[n - 1u64] == 92u8 && raw[n - 2u64] == 27u8 {
+        n - 2u64
+    } else {
+        return Option<str>.None
+    }
+    let payload_start: u64 = sep + 1u64
+    if end < payload_start {
+        return Option<str>.None
+    }
+    let pay_len: u64 = end - payload_start
+    let max_b64: u64 = ((CLIPBOARD_READ_MAX_BYTES + 2u64) / 3u64) * 4u64 + 4u64
+    if pay_len > max_b64 {
+        return Option<str>.None
+    }
+    if pay_len == 0u64 {
+        return Option<str>.Some { value: "" }
+    }
+    let decoded: Vec<u8> = try {
+        std.enc.base64_decode_vec(raw[payload_start..end], std.enc.Base64.Standard)?
+    } catch {
+        std.Malformed { .. } => return Option<str>.None,
+    }
+    if decoded.len() > CLIPBOARD_READ_MAX_BYTES {
+        return Option<str>.None
+    }
+    let text: str = try {
+        decoded.into_str()?
+    } catch {
+        std.Malformed { .. } => return Option<str>.None,
+    }
+    Option<str>.Some { value: text }
+}
+
+priv fn App.handle_goto(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.goto_input = ""
+        a.message = "Go to line cancelled"
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        let value: u64 = 0u64
+        let valid = a.goto_input.len() > 0u64
+        for i in 0..a.goto_input.len() {
+            let b: u8 = a.goto_input.byte(i)
+            if b < 48u8 || b > 57u8 {
+                valid = false
+                break
+            }
+            if value > 1000000000000000000u64 {
+                valid = false
+                break
+            }
+            value = value * 10u64 + (b - 48u8).to_u64()
+        }
+        if !valid || value == 0u64 {
+            a.message = "Invalid line number"
+            a.message_is_error = true
+            return Effect.Redraw
+        }
+        let total: u64 = a.editor.line_count()
+        if value > total {
+            a.message = "Line out of range"
+            a.message_is_error = true
+            return Effect.Redraw
+        }
+        let target: Cursor = Cursor { row: value - 1u64, col: 0u64 }
+        a.editor.set_cursor(target)
+        a.mode = Mode.Edit
+        a.goto_input = ""
+        a.message = ""
+        a.message_is_error = false
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
+        drop_last_scalar(mut a.goto_input)
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if (mods & command_mask()) != 0u8 {
+        return Effect.None
+    }
+    if code >= 48u32 && code <= 57u32 {
+        append_code(mut a.goto_input, code)
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
+priv fn App.handle_replace(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
+    if a.replace_stage == 2u8 {
+        if letter_chord('y', ev) {
+            let count: u64 = a.editor.replace_all(a.replace_query.clone(), a.replace_with.clone())
+            App.refresh_warnings(mut a)
+            App.ensure_visible(mut a)
+            a.mode = Mode.Edit
+            a.replace_stage = 0u8
+            a.message = "Replaced ${count} matches"
+            a.message_is_error = false
+            return Effect.Redraw
+        }
+        if letter_chord('n', ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+            a.mode = Mode.Edit
+            a.replace_stage = 0u8
+            a.message = "Replace cancelled"
+            a.message_is_error = false
+            return Effect.Redraw
+        }
+        return Effect.None
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.replace_stage = 0u8
+        a.message = "Replace cancelled"
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
+        if a.replace_stage == 0u8 {
+            drop_last_scalar(mut a.replace_query)
+        } else {
+            drop_last_scalar(mut a.replace_with)
+        }
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        if a.replace_stage == 0u8 {
+            if a.replace_query.len() == 0u64 {
+                a.message = "Nothing to replace"
+                a.message_is_error = true
+                return Effect.Redraw
+            }
+            let count: u64 = a.editor.count_matches(a.replace_query.clone())
+            if count == 0u64 {
+                a.message = "No matches"
+                a.message_is_error = true
+                return Effect.Redraw
+            }
+            a.replace_count = count
+            a.replace_stage = 1u8
+            a.replace_with = ""
+            a.message = "Matches: ${count}"
+            a.message_is_error = false
+            return Effect.Redraw
+        }
+        a.replace_stage = 2u8
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if (mods & command_mask()) != 0u8 {
+        return Effect.None
+    }
+    if editable_scalar(code) {
+        let s: str = std.text.from_scalar(code)
+        if a.replace_stage == 0u8 {
+            append_text(mut a.replace_query, s)
+        } else {
+            append_text(mut a.replace_with, s)
+        }
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
+priv fn App.body_origin(a: App) -> (u64, u64) {
+    if App.is_basic(a) {
+        return (0u64, 0u64)
+    }
+    let y: u64 = 1u64
+        + (if Warnings.has_any(a.warnings) { 1u64 } else { 0u64 })
+        + (if a.other_instance { 1u64 } else { 0u64 })
+    let x: u64 = if a.width >= 60u64 { num_digits(a.editor.line_count()) + 2u64 } else { 0u64 }
+    (x, y)
+}
+
+priv fn App.mouse_pos(a: App, col: u32, row: u32) -> Option<Cursor> {
+    let (ox, oy) = App.body_origin(a)
+    let x: u64 = col.to_u64()
+    let y: u64 = row.to_u64()
+    let rows: u64 = App.text_rows(a)
+    if y < oy || y >= oy + rows {
+        return Option<Cursor>.None
+    }
+    if x < ox {
+        return Option<Cursor>.None
+    }
+    let line_index: u64 = a.scroll_top + (y - oy)
+    if line_index >= a.editor.line_count() {
+        return Option<Cursor>.None
+    }
+    let cell: u64 = x - ox + a.scroll_left
+    let line: str = a.editor.line_str(line_index)
+    let byte: u64 = byte_at_visual_col(line, cell, TAB_WIDTH)
+    Option<Cursor>.Some { value: Cursor { row: line_index, col: byte } }
+}
+
+priv fn App.handle_mouse(mut a: App, kind: u8, button: u8, col: u32, row: u32) -> Effect {
+    if !a.mouse || !(a.mode is Mode.Edit) {
+        return Effect.None
+    }
+    if kind == terminal.MOUSE_PRESS && button == 0u8 {
+        match App.mouse_pos(a, col, row) {
+            Option.Some { value: pos } => {
+                a.editor.begin_mouse_selection(pos)
+                a.drag_anchor = pos
+                a.dragging = true
+                App.ensure_visible(mut a)
+                return Effect.Redraw
+            }
+            Option.None => return Effect.None,
+        }
+    }
+    if (kind == terminal.MOUSE_DRAG || kind == terminal.MOUSE_MOVE) && a.dragging {
+        match App.mouse_pos(a, col, row) {
+            Option.Some { value: pos } => {
+                a.editor.drag_selection(a.drag_anchor, pos)
+                App.ensure_visible(mut a)
+                return Effect.Redraw
+            }
+            Option.None => return Effect.None,
+        }
+    }
+    if kind == terminal.MOUSE_RELEASE && a.dragging {
+        a.dragging = false
+        a.editor.finish_mouse_selection()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        let rows: u64 = App.text_rows(a)
+        let total: u64 = a.editor.line_count()
+        let max_scroll: u64 = if total > rows { total - rows } else { 0u64 }
+        let step: u64 = 3u64
+        if kind == terminal.MOUSE_SCROLL_UP {
+            a.scroll_top = if a.scroll_top > step { a.scroll_top - step } else { 0u64 }
+        } else {
+            a.scroll_top = if a.scroll_top + step < max_scroll { a.scroll_top + step } else { max_scroll }
+        }
+        return Effect.Redraw
+    }
+    if kind == terminal.MOUSE_SCROLL_LEFT || kind == terminal.MOUSE_SCROLL_RIGHT {
+        let step: u64 = 4u64
+        if kind == terminal.MOUSE_SCROLL_LEFT {
+            a.scroll_left = if a.scroll_left > step { a.scroll_left - step } else { 0u64 }
+        } else {
+            a.scroll_left += step
+        }
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
 pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
+    if ev is terminal.Event.Unknown { span } {
+        if a.clipboard_read {
+            let off: u64 = span.off.to_u64()
+            let len: u64 = span.len.to_u64()
+            if off + len <= rx.len() {
+                let raw: [u8] = rx[off..off + len]
+                match parse_osc52_response(raw) {
+                    Option.Some { value: text } => {
+                        a.clipboard_read = false
+                        if text.len() == 0u64 {
+                            return App.paste_fallback(mut a)
+                        }
+                        return App.paste_clean(mut a, text, "Pasted from terminal clipboard", 1u8)
+                    }
+                    Option.None => (),
+                }
+            }
+        }
+        return Effect.None
+    }
+    if ev is terminal.Event.Mouse { kind, button, col, row, .. } {
+        return App.handle_mouse(mut a, kind, button, col, row)
+    }
     if ev is terminal.Event.Resize { cols, rows, .. } {
         let nc: u64 = if cols > 0u32 { cols.to_u64() } else { a.width }
         let nr: u64 = if rows > 0u32 { rows.to_u64() } else { a.height }
@@ -889,6 +1390,35 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
             }
             return Effect.None
         }
+        if a.mode is .GoToLine {
+            let clean: str = sanitize_paste(raw, false)
+            if clean.len() > 0u64 {
+                for i in 0..clean.len() {
+                    let b: u8 = clean.byte(i)
+                    if b >= 48u8 && b <= 57u8 {
+                        a.goto_input.push(std.text.from_scalar(b.to_u32()))
+                    }
+                }
+                a.message = ""
+                a.message_is_error = false
+                return Effect.Redraw
+            }
+            return Effect.None
+        }
+        if a.mode is .Replace {
+            let clean: str = sanitize_paste(raw, false)
+            if clean.len() > 0u64 {
+                if a.replace_stage == 0u8 {
+                    append_text(mut a.replace_query, clean)
+                } else if a.replace_stage == 1u8 {
+                    append_text(mut a.replace_with, clean)
+                }
+                a.message = ""
+                a.message_is_error = false
+                return Effect.Redraw
+            }
+            return Effect.None
+        }
         if a.mode is .Edit {
             let clean: str = sanitize_paste(raw, true)
             a.message = ""
@@ -931,6 +1461,12 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         }
         if a.mode is .Find {
             return App.handle_find(mut a, ev, code, mods)
+        }
+        if a.mode is .GoToLine {
+            return App.handle_goto(mut a, ev, code, mods)
+        }
+        if a.mode is .Replace {
+            return App.handle_replace(mut a, ev, code, mods)
         }
         return App.handle_edit(mut a, ev, code, mods)
     }
@@ -1062,7 +1598,7 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
 }
 
 priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
-    if tui.matches_chord(tui.chord('q', terminal.MOD_CTRL), ev) || tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+    if tui.matches_chord(tui.chord('q', terminal.MOD_CTRL), ev) {
         if a.editor.is_dirty() {
             a.mode = Mode.ConfirmQuit
             a.message = ""
@@ -1070,7 +1606,27 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         }
         return Effect.Quit
     }
-    a.message = ""
+    if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+        return App.copy_action(mut a, false)
+    }
+    if tui.matches_chord(tui.chord('x', terminal.MOD_CTRL), ev) {
+        return App.copy_action(mut a, true)
+    }
+    if tui.matches_chord(tui.chord('v', terminal.MOD_CTRL), ev) {
+        return App.begin_paste(mut a)
+    }
+    if tui.matches_chord(tui.chord('a', terminal.MOD_CTRL), ev) {
+        a.editor.select_all()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord('l', terminal.MOD_CTRL), ev) {
+        a.mode = Mode.GoToLine
+        a.goto_input = ""
+        a.message = ""
+        a.message_is_error = false
+        return Effect.Redraw
+    }
     if tui.matches_chord(tui.chord('g', terminal.MOD_CTRL), ev) {
         App.open_themes(mut a)
         return Effect.Redraw
@@ -1117,11 +1673,66 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
+    if tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_SHIFT), ev) {
+        return App.unindent_action(mut a)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, terminal.MOD_CTRL), ev) {
+        let _ = a.editor.delete_word_backward()
+        App.refresh_warnings(mut a)
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DELETE, terminal.MOD_CTRL), ev) {
+        let _ = a.editor.delete_word_forward()
+        App.refresh_warnings(mut a)
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_LEFT, terminal.MOD_CTRL), ev) {
+        a.editor.move_word_left()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_RIGHT, terminal.MOD_CTRL), ev) {
+        a.editor.move_word_right()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_LEFT, terminal.MOD_CTRL | terminal.MOD_SHIFT), ev) {
+        a.editor.move_word_left_shift()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_RIGHT, terminal.MOD_CTRL | terminal.MOD_SHIFT), ev) {
+        a.editor.move_word_right_shift()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_HOME, terminal.MOD_CTRL), ev) {
+        a.editor.move_doc_start()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_END, terminal.MOD_CTRL), ev) {
+        a.editor.move_doc_end()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_HOME, terminal.MOD_CTRL | terminal.MOD_SHIFT), ev) {
+        a.editor.move_doc_start_shift()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_END, terminal.MOD_CTRL | terminal.MOD_SHIFT), ev) {
+        a.editor.move_doc_end_shift()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
     if (mods & command_mask()) != 0u8 {
         return Effect.None
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
-        let _ = a.editor.insert_newline()
+        let _ = a.editor.insert_newline_auto()
         App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
         return Effect.Redraw
@@ -1139,8 +1750,31 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0u8), ev) {
+        if a.editor.has_selection() {
+            return App.indent_action(mut a)
+        }
         let _ = a.editor.insert_text("    ")
         App.refresh_warnings(mut a)
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_LEFT, terminal.MOD_SHIFT), ev) {
+        a.editor.move_left_shift()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_RIGHT, terminal.MOD_SHIFT), ev) {
+        a.editor.move_right_shift()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, terminal.MOD_SHIFT), ev) {
+        a.editor.move_up_shift()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, terminal.MOD_SHIFT), ev) {
+        a.editor.move_down_shift()
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
@@ -1161,6 +1795,16 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
     }
     if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) {
         a.editor.move_down()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_HOME, terminal.MOD_SHIFT), ev) {
+        a.editor.move_home_shift()
+        App.ensure_visible(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_END, terminal.MOD_SHIFT), ev) {
+        a.editor.move_end_shift()
         App.ensure_visible(mut a)
         return Effect.Redraw
     }

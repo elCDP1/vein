@@ -7,6 +7,7 @@ pub const SETTINGS_LIMIT: u64 = 4096u64
 pub struct Config {
     pub theme: str,
     pub depth: str,
+    pub mouse: bool,
     pub custom: Option<ThemeDef>,
 }
 
@@ -167,7 +168,7 @@ pub fn load_config_in(dir: str) -> Result<Config, str> needs { std.os.Libc, std.
     if !found {
         return Result.Err { error: "settings.toml: unknown theme `${settings.theme}`" }
     }
-    Result.Ok { value: Config { theme: settings.theme, depth: settings.depth, custom } }
+    Result.Ok { value: Config { theme: settings.theme, depth: settings.depth, mouse: settings.mouse, custom } }
 }
 
 pub fn load_config() -> Result<Config, str> needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
@@ -184,13 +185,15 @@ fn unlink_quiet(dir_fd: std.os.DirFd, rel: [u8]) needs { std.os.Libc } {
     let _ = ok
 }
 
-fn settings_text(theme: str, depth: str) -> str {
-    let out: str = std.text.with_capacity(theme.len + depth.len + 40u64)
+fn settings_text(theme: str, depth: str, mouse: bool) -> str {
+    let out: str = std.text.with_capacity(theme.len + depth.len + 60u64)
     out.push("theme = \"")
     out.push(theme)
     out.push("\"\ndepth = \"")
     out.push(depth)
-    out.push("\"\n")
+    out.push("\"\nmouse = ")
+    out.push(if mouse { "true" } else { "false" })
+    out.push("\n")
     out
 }
 
@@ -205,13 +208,17 @@ pub fn save_theme_in(dir: str, name: str) -> Result<(), str> needs { std.os.Libc
         return Result.Err { error: "settings.toml: invalid theme name" }
     }
     let depth: str = default_settings().depth
+    let mouse: bool = default_settings().mouse
     let settings_path: str = std.path.join(dir, "settings.toml")
     match read_config_file(settings_path, SETTINGS_LIMIT, "settings.toml") {
         Result.Ok { value } => {
             match value {
                 Option.Some { value: text } => {
                     match parse_settings(text) {
-                        Result.Ok { value: parsed } => depth = parsed.depth,
+                        Result.Ok { value: parsed } => {
+                            depth = parsed.depth
+                            mouse = parsed.mouse
+                        },
                         Result.Err { error } => return Result.Err { error },
                     }
                 }
@@ -274,7 +281,7 @@ pub fn save_theme_in(dir: str, name: str) -> Result<(), str> needs { std.os.Libc
         },
     }
     let _ = existing
-    let data: str = settings_text(name, depth)
+    let data: str = settings_text(name, depth, mouse)
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len)
     bytes.push_str(data)
     let pid: u32 = std.os.current_pid()

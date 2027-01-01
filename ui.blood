@@ -112,6 +112,39 @@ priv fn runs_for_spans(
     runs
 }
 
+priv fn style_with_bg(st: tui.Style, bg: ui.tokens.PackedColor) -> tui.Style {
+    tui.Style {
+        foreground: st.foreground,
+        background: bg,
+        attributes: st.attributes,
+        bold: st.bold,
+        dim: st.dim,
+        italic: st.italic,
+        underline: st.underline,
+        reverse: st.reverse,
+        strike: st.strike,
+    }
+}
+
+priv fn row_selection(a: App, row: u64, line_len: u64) -> Option<(u64, u64)> {
+    match a.editor.selection() {
+        Option.None => Option<(u64, u64)>.None,
+        Option.Some { value: (s, t) } => {
+            if row < s.row || row > t.row {
+                Option<(u64, u64)>.None
+            } else if s.row == t.row {
+                if s.col < t.col { Option<(u64, u64)>.Some { value: (s.col, t.col) } } else { Option<(u64, u64)>.None }
+            } else if row == s.row {
+                Option<(u64, u64)>.Some { value: (s.col, line_len) }
+            } else if row == t.row {
+                if t.col > 0u64 { Option<(u64, u64)>.Some { value: (0u64, t.col) } } else { Option<(u64, u64)>.None }
+            } else {
+                Option<(u64, u64)>.Some { value: (0u64, line_len) }
+            }
+        },
+    }
+}
+
 /// Paints the visible cell window `[clip_left, clip_left + clip_cols)` of one
 /// line. Tabs are expanded to spaces with stops of `TAB_WIDTH`;
 /// the buffer text is never changed. The cursor is drawn as a reverse-video
@@ -124,6 +157,8 @@ priv fn paint_visible(
     clip_cols: u64,
     cursor_byte: Option<u64>,
     cursor_style: tui.Style,
+    sel: Option<(u64, u64)>,
+    sel_bg: ui.tokens.PackedColor,
 ) {
     let line_len: u64 = line.len()
     let limit: u64 = clip_left + clip_cols
@@ -145,13 +180,18 @@ priv fn paint_visible(
                         Option.Some { value: cb } => cb == i,
                         Option.None => false,
                     }
+                    let tab_sel: bool = match sel {
+                        Option.Some { value: (ss, se) } => i >= ss && i < se,
+                        Option.None => false,
+                    }
+                    let tab_style: tui.Style = if tab_sel { style_with_bg(run.style, sel_bg) } else { run.style }
                     if cur_here && cell >= clip_left {
                         v.span(" ", cursor_style)
                         if w > 1u64 {
-                            v.span(spaces(w - 1u64), run.style)
+                            v.span(spaces(w - 1u64), tab_style)
                         }
                     } else {
-                        v.span(spaces(w), run.style)
+                        v.span(spaces(w), tab_style)
                     }
                 }
                 cell = tab_end
@@ -165,7 +205,12 @@ priv fn paint_visible(
                     Option.Some { value: cb } => cb == i,
                     Option.None => false,
                 }
-                let style: tui.Style = if cur_here { cursor_style } else { run.style }
+                let is_sel: bool = match sel {
+                    Option.Some { value: (ss, se) } => i >= ss && i < se,
+                    Option.None => false,
+                }
+                let cell_style: tui.Style = if is_sel { style_with_bg(run.style, sel_bg) } else { run.style }
+                let style: tui.Style = if cur_here { cursor_style } else { cell_style }
                 if w > 0u64 && vis_from == cell && vis_to == cell + w {
                     let piece: str = line[i..ce].clone()
                     let clean: str = terminal.sanitize(piece)
@@ -205,19 +250,20 @@ priv fn draw_plain_row(
 ) {
     let t = v.theme()
     let is_cursor: bool = row == a.editor.cursor.row
-    let bg = if is_cursor { t.selected } else { t.base }
     let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
     let cursor_style: tui.Style = tui.Style { foreground: t.accent.foreground, bold: true, reverse: true }
     let prefix: u64 = if show_numbers { num_width + 2u64 } else { 0u64 }
     let view_cols: u64 = if a.width > prefix { a.width - prefix } else { 1u64 }
     let cursor: Option<u64> = if is_cursor { Option<u64>.Some { value: a.editor.cursor.col } } else { Option<u64>.None }
-    v.rich(.{ foreground: t.text.foreground, background: bg, width: .Fill, height: .fixed(1) }) { mut v =>
+    let sel: Option<(u64, u64)> = row_selection(a, row, line.len())
+    let line_bg = t.base
+    v.rich(.{ foreground: t.text.foreground, background: line_bg, width: .Fill, height: .fixed(1) }) { mut v =>
         if show_numbers {
             let num: str = line_number(row, num_width)
             v.span(terminal.sanitize(num), tui.Style { foreground: t.quiet.foreground })
         }
         let runs: Vec<RenderRun> = plain_runs(line, plain_style)
-        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style)
+        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style, sel, t.selected)
     }
 }
 
@@ -232,7 +278,6 @@ priv fn draw_rich_line(
 ) {
     let t = v.theme()
     let is_cursor: bool = row == a.editor.cursor.row
-    let bg = if is_cursor { t.selected } else { t.base }
     let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
     let cursor_style: tui.Style = tui.Style { foreground: t.accent.foreground, bold: true, reverse: true }
     let prefix: u64 = if show_numbers { num_width + 2u64 } else { 0u64 }
@@ -244,12 +289,14 @@ priv fn draw_rich_line(
         Vec.new<syntax.Span>()
     }
     let runs: Vec<RenderRun> = runs_for_spans(line, spans, a.language, def, a.depth, plain_style)
-    v.rich(.{ foreground: t.text.foreground, background: bg, width: .Fill, height: .fixed(1) }) { mut v =>
+    let sel: Option<(u64, u64)> = row_selection(a, row, line.len())
+    let line_bg = t.base
+    v.rich(.{ foreground: t.text.foreground, background: line_bg, width: .Fill, height: .fixed(1) }) { mut v =>
         if show_numbers {
             let num: str = line_number(row, num_width)
             v.span(terminal.sanitize(num), tui.Style { foreground: t.quiet.foreground })
         }
-        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style)
+        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style, sel, t.selected)
     }
 }
 
@@ -268,11 +315,11 @@ fn draw_basic(a: App, mut v: tui.View<Msg>) {
             }
             let line: str = a.editor.line_str(row)
             let is_cursor: bool = row == a.editor.cursor.row
-            let bg = if is_cursor { t.selected } else { t.base }
             let cursor: Option<u64> = if is_cursor { Option<u64>.Some { value: a.editor.cursor.col } } else { Option<u64>.None }
             let runs: Vec<RenderRun> = plain_runs(line, plain_style)
-            v.rich(.{ foreground: t.text.foreground, background: bg, width: .Fill, height: .fixed(1) }) { mut v =>
-                paint_visible(mut v, line, runs, a.scroll_left, clip_cols, cursor, cursor_style)
+            let sel: Option<(u64, u64)> = row_selection(a, row, line.len())
+            v.rich(.{ foreground: t.text.foreground, background: t.base, width: .Fill, height: .fixed(1) }) { mut v =>
+                paint_visible(mut v, line, runs, a.scroll_left, clip_cols, cursor, cursor_style, sel, t.selected)
             }
         }
         if a.height > 1u64 {
@@ -437,6 +484,32 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
             footer_hints(a, mut v, hints)
+        } else if a.mode is .GoToLine {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "Enter", label: "Go" },
+                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
+            ]
+            prompt_footer(a, mut v, "Go to line: ", a.goto_input, hints)
+        } else if a.mode is .Replace {
+            if a.replace_stage == 2u8 {
+                let hints: Vec<tui.kit.KeyHint> = [
+                    tui.kit.KeyHint { key: "Y", label: "Replace" },
+                    tui.kit.KeyHint { key: "N", label: "Cancel" },
+                ]
+                prompt_footer(a, mut v, "Replace ${a.replace_count} matches? ", "", hints)
+            } else if a.replace_stage == 1u8 {
+                let hints: Vec<tui.kit.KeyHint> = [
+                    tui.kit.KeyHint { key: "Enter", label: "Next" },
+                    tui.kit.KeyHint { key: "Esc", label: "Cancel" },
+                ]
+                prompt_footer(a, mut v, "Replace with: ", a.replace_with, hints)
+            } else {
+                let hints: Vec<tui.kit.KeyHint> = [
+                    tui.kit.KeyHint { key: "Enter", label: "Count" },
+                    tui.kit.KeyHint { key: "Esc", label: "Cancel" },
+                ]
+                prompt_footer(a, mut v, "Replace: ", a.replace_query, hints)
+            }
         } else if a.mode is .Find {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Enter", label: "Next" },
@@ -463,6 +536,11 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "Ctrl+F", label: "Find" },
                 tui.kit.KeyHint { key: "Ctrl+Z", label: "Undo" },
                 tui.kit.KeyHint { key: "Ctrl+Y", label: "Redo" },
+                tui.kit.KeyHint { key: "Ctrl+C", label: "Copy" },
+                tui.kit.KeyHint { key: "Ctrl+X", label: "Cut" },
+                tui.kit.KeyHint { key: "Ctrl+V", label: "Paste" },
+                tui.kit.KeyHint { key: "Ctrl+A", label: "Select all" },
+                tui.kit.KeyHint { key: "Ctrl+L", label: "Go to line" },
                 tui.kit.KeyHint { key: "Ctrl+G", label: "Themes" },
                 tui.kit.KeyHint { key: "Alt+S", label: "Save as" },
                 tui.kit.KeyHint { key: "Ctrl+R", label: "Reload colors" },
@@ -528,7 +606,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 }
                 let runs: Vec<RenderRun> = runs_for_spans(pline, pspans, .Rust, def, a.depth, plain_style)
                 v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
-                    paint_visible(mut v, pline, runs, 0u64, inner, Option<u64>.None, plain_style)
+                    paint_visible(mut v, pline, runs, 0u64, inner, Option<u64>.None, plain_style, Option<(u64, u64)>.None, t.selected)
                 }
             }
             v.text("↑↓ Choose   Enter Apply   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
@@ -540,9 +618,15 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         let dlg_w: u16 = if vw > 76u64 { 76u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
         let inner: u64 = if dlg_w > 4u16 { dlg_w.to_u64() - 4u64 } else { 1u64 }
         let base_rows: u64 = if vh > 6u64 { vh - 6u64 } else { 1u64 }
-        let max_rows: u64 = if base_rows > 2u64 { base_rows - 2u64 } else { base_rows }
         let cmds: Vec<tui.CommandSpec> = App.commands()
         let total: u64 = a.palette_matches.len()
+        let max_rows: u64 = if total <= base_rows {
+            base_rows
+        } else if base_rows > 2u64 {
+            base_rows - 2u64
+        } else {
+            base_rows
+        }
         let rows_visible: u64 = if total < max_rows { total } else { max_rows }
         v.overlay("palette", tui.Overlay {
             anchor: .Center,
