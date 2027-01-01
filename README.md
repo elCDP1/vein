@@ -11,24 +11,11 @@ it is hard to lose or break a file with Vein.
 
 ## Screenshot
 
-Real capture of the `vein` binary at 80x14 (text reconstruction from the
-terminal output):
-
-```text
- notes.txt                                                                  1:1
-1 ▏# Vein notes
-2
-3 A terminal editor that stays out of your way.
-4 Save with Ctrl+S. Find with Ctrl+F. Quit with Ctrl+Q.
-
-
-
-
-
-
-
- Ctrl+S Save  Ctrl+F Find  Alt+S Save as  Ctrl+Z Undo  Ctrl+Q Quit
-```
+Real plain-text screen captures of the `vein 0.5.0-alpha` binary are in
+[`docs/reports/screens/`](docs/reports/screens/) (main editor, command palette,
+help, find, save-review hunks, external change, themes, integrated terminal,
+confirmations, replace, go-to-line, recovery and basic mode). They are produced
+from actual PTY output by `python3 tests/capture_screens.py ./vein`.
 
 ## Status
 

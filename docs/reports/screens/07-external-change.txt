@@ -1,0 +1,30 @@
+ /tmp/vein-capture-yhi8wb1l/external.txt [Text] ● modified                           LF Ln 1, Col 2
+1 Xold
+2 keep
+
+
+
+
+
+
+        ╭──────────────────────────────────────────────────────────────────────────────────╮
+        │                                                                                  │
+        │ File changed on disk                                                             │
+        │ 1 removed, 1 added   hunk 1/1                                                    │
+        │ @@ -1,2 +1,2 @@                                                                  │
+        │ 1   - old                                                                        │
+        │   1 + new                                                                        │
+        │ 2 2   keep                                                                       │
+        │ ↑↓ Scroll  PgUp/PgDn Page  Tab Hunk  R Reload  K Keep mine  Esc Cancel           │
+        │                                                                                  │
+        ╰──────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+ R Reload  K Keep mine  Esc Cancel
