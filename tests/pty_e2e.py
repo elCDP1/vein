@@ -1700,8 +1700,8 @@ all_cmds = ['Save', 'Save as', 'Find', 'Undo', 'Redo', 'Quit', 'Themes', 'Reload
 check('display: palette lists first page of commands at 80x24', all(c in sc.text() for c in all_cmds), repr(sc.text()[-800:]))
 check('display: palette shows descriptions and shortcuts', 'save file' in sc.text() and 'reload colors.toml and settings.toml' in sc.text() and 'Ctrl+S' in sc.text() and 'Ctrl+R' in sc.text(), repr(sc.text()[-800:]))
 check('display: palette reserves rows for scroll indicators', 'more above' not in sc.text() and 'more below' in sc.text(), repr(sc.text()[-500:]))
-sc = s.send(b'\x1b[B' * 22, 0.9)
-check('display: palette scrolls to new commands', 'Move line down' in sc.text() and 'Help' in sc.text() and 'Toggle wrap' in sc.text() and 'more below' not in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'\x1b[B' * 23, 0.9)
+check('display: palette scrolls to new commands', 'Move line down' in sc.text() and 'Terminal' in sc.text() and 'Help' in sc.text() and 'Toggle wrap' in sc.text() and 'more below' not in sc.text(), repr(sc.text()[-700:]))
 s.send(b'\x1b', 0.3)
 s.send(b'\x11', 0.4)
 code = s.finish()
@@ -1710,8 +1710,8 @@ check('display: wide palette session exits clean', code == 0, code)
 s = Session([pp], cols=80, rows=12)
 s.drain(0.7)
 sc = s.send(b'\x10', 0.5)
-sc = s.send(b'\x1b[B' * 22, 0.9)
-check('display: small palette scrolls to last command with indicators', 'more above' in sc.text() and 'Move line down' in sc.text() and 'more below' not in sc.text(), repr(sc.text()))
+sc = s.send(b'\x1b[B' * 23, 0.9)
+check('display: small palette scrolls to last command with indicators', 'more above' in sc.text() and 'Terminal' in sc.text() and 'more below' not in sc.text(), repr(sc.text()))
 s.send(b'\x1b', 0.3)
 s.send(b'\x11', 0.4)
 code = s.finish()
@@ -1892,6 +1892,97 @@ check('usability: review_before_save=false saves without review', 'Review change
 s.send(b'\x11', 0.3)
 code = s.finish()
 check('usability: session exits clean', code == 0, code)
+
+def _children(pid):
+    out = []
+    for st in glob.glob('/proc/[0-9]*/stat'):
+        try:
+            parts = open(st).read().split()
+        except OSError:
+            continue
+        if len(parts) > 3 and int(parts[3]) == pid:
+            out.append(int(parts[0]))
+    return out
+
+def _descendants(pid):
+    seen = []
+    todo = _children(pid)
+    while todo:
+        p = todo.pop()
+        if p in seen:
+            continue
+        seen.append(p)
+        todo.extend(_children(p))
+    return seen
+
+def _is_zombie(pid):
+    try:
+        parts = open(f'/proc/{pid}/stat').read().split()
+        return len(parts) > 3 and parts[2] == 'Z'
+    except OSError:
+        return False
+
+# Integrated terminal panel on Linux
+tcfg = os.path.join(TMP, 'terminal-cfg')
+os.makedirs(tcfg, exist_ok=True)
+term_env = {'VEIN_STATE_DIR': os.path.join(TMP, 'state-terminal'), 'VEIN_CONFIG_DIR': tcfg, 'SHELL': '/bin/sh', 'PS1': '$ '}
+tp = os.path.join(TMP, 'terminal.txt')
+open(tp, 'wb').write(b'alpha\n')
+s = Session([tp], env=term_env)
+s.drain(0.7)
+sc = s.send(b'\x14', 0.9)
+check('terminal: Ctrl+T opens the panel with shell', 'Terminal' in sc.text() and 'running' in sc.text() and 'Leave panel' in sc.row(23), repr(sc.text()[-900:]))
+sc = s.send(b'echo HELLO_TERM\r', 0.8)
+check('terminal: keys go to shell and output is rendered', 'HELLO_TERM' in sc.text(), repr(sc.text()[-900:]))
+sc = s.send(b'stty size\r', 0.7)
+check('terminal: PTY size matches panel content', '7 80' in sc.text(), repr(sc.text()[-900:]))
+sc = s.send(b'seq 1 40\r', 0.8)
+sc = s.send(b'\x1b[<64;10;20M', 0.5)
+check('terminal: mouse wheel scrolls scrollback', 'scroll +' in sc.text(), repr(sc.text()[-900:]))
+sc = s.send(b'\x1b[<65;10;20M', 0.4)
+sc = s.send(b'printf "\\033]52;c;c2VjcmV0\\007A\\033]0;EVILTITLE\\007B\\033[31mRED\\033]52;c;bad\\033\\\\C\\033[999mOK\\n"\r', 0.8)
+check('terminal: shell escapes never reach the real terminal', 'RED' in sc.text() and 'OK' in sc.text() and b'\x1b]52;c;c2VjcmV0' not in s.raw() and b'\x1b]0;EVILTITLE' not in s.raw() and b'\x1b]52;c;bad' not in s.raw(), repr(sc.text()[-700:]))
+sc = s.send(b'echo CHANGED > ' + tp.encode() + b'\r', 0.8)
+s.drain(1.0)
+sc = s.drain(0.3)
+check('terminal: external change warns while panel is open', 'Warning: file changed on disk' in sc.text(), repr(sc.text()[-900:]))
+sc = s.send(b'sleep 30\r', 0.5)
+sleepers = [p for p in _descendants(s.pid) if 'sleep' in open(f'/proc/{p}/cmdline', 'rb').read().decode('utf-8', 'replace')]
+check('terminal: shell child process is running', len(sleepers) > 0, (sleepers, _descendants(s.pid)))
+sc = s.send(b'\x14', 0.5)
+check('terminal: Ctrl+T with running process asks to confirm', 'Terminal process running' in sc.text() and 'Close the terminal panel' in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'n', 0.4)
+check('terminal: cancel keeps the terminal running', 'Terminal process running' not in sc.text() and 'running' in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'\x14', 0.5)
+sc = s.send(b'y', 0.9)
+remaining = [p for p in sleepers if os.path.exists(f'/proc/{p}')]
+check('terminal: confirming close stops the shell and reaps children', 'Terminal' not in sc.text() and len(remaining) == 0 and not any(_is_zombie(p) for p in _descendants(s.pid)), (remaining, _descendants(s.pid), repr(sc.text()[-500:])))
+sc = s.send(b'\x10terminal\r', 0.9)
+check('terminal: palette reopens the panel', 'Terminal' in sc.text() and 'running' in sc.text(), repr(sc.text()[-700:]))
+s.resize(100, 30)
+sc = s.send(b'stty size\r', 0.7)
+check('terminal: PTY resize follows window size', '7 100' in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'exit\r', 0.7)
+check('terminal: shell exit is shown in the panel', 'exited 0' in sc.text() and 'exited' in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'\x14', 0.5)
+check('terminal: Ctrl+T closes an exited panel without confirmation', 'Terminal' not in sc.text() and 'Terminal process running' not in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('terminal: session exits clean after closing panel', code == 0, (code, repr(sc.text()[-500:])))
+
+# Terminal Ctrl+C reaches the shell, not the editor copy action
+s = Session([tp], env=term_env)
+s.drain(0.7)
+sc = s.send(b'\x14', 0.9)
+sc = s.send(b'sleep 5\r', 0.4)
+sc = s.send(b'\x03', 0.6)
+sc = s.send(b'echo AFTER_INT\r', 0.7)
+check('terminal: Ctrl+C interrupts shell command and keeps shell alive', 'AFTER_INT' in sc.text() and 'running' in sc.text(), repr(sc.text()[-800:]))
+sc = s.send(b'\x14', 0.5)
+sc = s.send(b'y', 0.8)
+s.send(b'\x11', 0.4)
+s.send(b'N', 0.4)
+code = s.finish()
 
 # Summary
 failed = [r for r in results if not r[1]]

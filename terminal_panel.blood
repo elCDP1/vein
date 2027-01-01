@@ -1,0 +1,122 @@
+// Linux integrated terminal helpers: shell lookup, key encoding and PTY I/O.
+namespace vein
+
+/// Shell started by the integrated terminal: `$SHELL`, else `/bin/sh`.
+pub fn terminal_shell() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("SHELL") {
+        Option.Some { value: sh } => if sh.trim().len() > 0u64 { sh } else { "/bin/sh" },
+        Option.None => "/bin/sh",
+    }
+}
+
+/// Splits plain terminal output into lines without inventing an extra trailing line.
+pub fn terminal_split_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity<str>(64u64)
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < text.len() {
+        if text.byte(i) == 10u8 {
+            let piece: str = text[start..i]
+            let clean: str = if piece.len() > 0u64 && piece.byte(piece.len() - 1u64) == 13u8 {
+                piece[0..piece.len() - 1u64]
+            } else {
+                piece
+            }
+            out.push(clean.clone())
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < text.len() {
+        out.push(text[start..text.len()].clone())
+    }
+    if out.len() == 0u64 {
+        out.push("")
+    }
+    out
+}
+
+/// Bytes sent to the shell for one decoded key event. Control letters become
+/// their ASCII control byte; special keys use standard xterm sequences.
+pub fn terminal_key_bytes(code: u32, mods: u8) -> str {
+    let ctrl: bool = (mods & terminal.MOD_CTRL) != 0u8
+    let alt: bool = (mods & terminal.MOD_ALT) != 0u8
+    let shift: bool = (mods & terminal.MOD_SHIFT) != 0u8
+    let prefix: str = if alt { "\u{1b}" } else { "" }
+    if code == terminal.KEY_ENTER || code == 13u32 {
+        return if alt { "\u{1b}\r" } else { "\r" }
+    }
+    if code == terminal.KEY_TAB {
+        return if shift { "\u{1b}[Z" } else { "\t" }
+    }
+    if code == terminal.KEY_BACKSPACE || code == 127u32 {
+        return if alt { "\u{1b}\u{7f}" } else { "\u{7f}" }
+    }
+    if code == terminal.KEY_ESCAPE {
+        return "\u{1b}"
+    }
+    if code == terminal.KEY_UP {
+        return "${prefix}\u{1b}[A"
+    }
+    if code == terminal.KEY_DOWN {
+        return "${prefix}\u{1b}[B"
+    }
+    if code == terminal.KEY_RIGHT {
+        return "${prefix}\u{1b}[C"
+    }
+    if code == terminal.KEY_LEFT {
+        return "${prefix}\u{1b}[D"
+    }
+    if code == terminal.KEY_HOME {
+        return "${prefix}\u{1b}[H"
+    }
+    if code == terminal.KEY_END {
+        return "${prefix}\u{1b}[F"
+    }
+    if code == terminal.KEY_PAGE_UP {
+        return "${prefix}\u{1b}[5~"
+    }
+    if code == terminal.KEY_PAGE_DOWN {
+        return "${prefix}\u{1b}[6~"
+    }
+    if code == terminal.KEY_INSERT {
+        return "${prefix}\u{1b}[2~"
+    }
+    if code == terminal.KEY_DELETE {
+        return "${prefix}\u{1b}[3~"
+    }
+    if ctrl {
+        let lower: u32 = if code >= 65u32 && code <= 90u32 { code + 32u32 } else { code }
+        if lower >= 97u32 && lower <= 122u32 {
+            let b: u32 = lower - 96u32
+            let s: str = std.text.from_scalar(b)
+            return "${prefix}${s}"
+        }
+        if code == 64u32 || code == 32u32 {
+            return "${prefix}\u{0}"
+        }
+        if code == 91u32 {
+            return "${prefix}\u{1b}"
+        }
+        if code == 92u32 {
+            return "${prefix}\u{1c}"
+        }
+        if code == 93u32 {
+            return "${prefix}\u{1d}"
+        }
+        if code == 94u32 {
+            return "${prefix}\u{1e}"
+        }
+        if code == 95u32 {
+            return "${prefix}\u{1f}"
+        }
+        if code == 63u32 {
+            return "${prefix}\u{7f}"
+        }
+    }
+    if code >= 32u32 {
+        let s: str = std.text.from_scalar(code)
+        return "${prefix}${s}"
+    }
+    ""
+}
