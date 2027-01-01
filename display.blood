@@ -1,0 +1,95 @@
+// Display geometry: grapheme clusters, tab stops and screen columns.
+// Buffer offsets stay in UTF-8 bytes; this module converts to visual cells.
+namespace vein
+
+/// Visual width of a tab stop.
+pub const TAB_WIDTH: u64 = 4u64
+
+/// End byte offset of the grapheme cluster that starts at `at`.
+pub fn cluster_end_at(line: str, at: u64) -> u64 {
+    if at >= line.len() {
+        return line.len()
+    }
+    let c = std.text.cluster_bounded(line, at, line.len())
+    if c.end <= at {
+        let d = std.text.decode_char(line, at)
+        if d.len == 0u64 {
+            return at + 1u64
+        }
+        return at + d.len
+    }
+    c.end
+}
+
+/// Start byte offset of the grapheme cluster that contains `at` (or the
+/// cluster preceding `at` when `at` is already a boundary).
+pub fn cluster_start_at(line: str, at: u64) -> u64 {
+    if at == 0u64 {
+        return 0u64
+    }
+    let limit: u64 = if at > line.len() { line.len() } else { at }
+    let i = 0u64
+    let last = 0u64
+    while i < limit {
+        last = i
+        let next: u64 = cluster_end_at(line, i)
+        if next <= i {
+            break
+        }
+        i = next
+    }
+    last
+}
+
+/// Screen cell width of the cluster starting at `at` (zero for empty input).
+/// Uses grapheme-aware Unicode width; tabs count as one cluster of width 1 and
+/// are expanded by the display layer.
+pub fn cluster_width_at(line: str, at: u64) -> u64 {
+    if at >= line.len() {
+        return 0u64
+    }
+    let end: u64 = cluster_end_at(line, at)
+    if end <= at {
+        return 0u64
+    }
+    if line.byte(at) == 9u8 && end == at + 1u64 {
+        return 1u64
+    }
+    ui.tokens.cluster_width_with(line, at, end, ui.tokens.WidthMethod.Unicode)
+}
+
+/// Visual column (0-based cells) of the byte offset `byte_col` on `line`,
+/// expanding tabs to stops of `tab_width` columns.
+pub fn visual_col_at(line: str, byte_col: u64, tab_width: u64) -> u64 {
+    let limit: u64 = if byte_col > line.len() { line.len() } else { byte_col }
+    let step: u64 = if tab_width == 0u64 { TAB_WIDTH } else { tab_width }
+    let cell = 0u64
+    let i = 0u64
+    while i < limit {
+        if line.byte(i) == 9u8 {
+            let advance: u64 = step - (cell % step)
+            cell += advance
+            i += 1u64
+        } else {
+            let end: u64 = cluster_end_at(line, i)
+            let w: u64 = cluster_width_at(line, i)
+            cell += w
+            if end <= i {
+                i += 1u64
+            } else {
+                i = end
+            }
+        }
+    }
+    cell
+}
+
+/// Visual width of the whole line in cells, with tab stops of `tab_width`.
+pub fn visual_width(line: str, tab_width: u64) -> u64 {
+    visual_col_at(line, line.len(), tab_width)
+}
+
+/// Visual width of the line using the default `TAB_WIDTH`.
+pub fn line_cells(line: str) -> u64 {
+    visual_width(line, TAB_WIDTH)
+}

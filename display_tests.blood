@@ -1,0 +1,377 @@
+// Display geometry, tab stops, Unicode clusters, cursor, palette, header and footer tests.
+namespace vein
+
+priv fn dt_key(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn dt_press(mut a: App, code: u32, mods: u8) -> Effect {
+    let ev: terminal.Event = dt_key(code, mods)
+    App.handle_event(mut a, ev, [])
+}
+
+priv fn has_reverse_ansi(s: str) -> bool {
+    std.text.contains(s, "[7m")
+        || std.text.contains(s, "[7;")
+        || std.text.contains(s, ";7m")
+        || std.text.contains(s, ";7;")
+}
+
+priv fn max_row_cells(app: tui.TestApp<Msg>, height: u64) -> u64 {
+    let m = 0u64
+    for r in 0..height {
+        let w: u64 = ui.tokens.str_width_with(app.row(r), ui.tokens.WidthMethod.Unicode)
+        if w > m {
+            m = w
+        }
+    }
+    m
+}
+
+test "tab stops use four-column stops without changing the buffer" {
+    assert visual_col_at("a\tb", 2u64, TAB_WIDTH) == 4u64
+    assert visual_col_at("ab\tc", 3u64, TAB_WIDTH) == 4u64
+    assert visual_col_at("abc\tc", 4u64, TAB_WIDTH) == 4u64
+    assert visual_col_at("abcd\te", 5u64, TAB_WIDTH) == 8u64
+    assert visual_col_at("\t", 1u64, TAB_WIDTH) == 4u64
+    let cjk: str = "漢\tx"
+    assert visual_col_at(cjk, 3u64, 4u64) == 2u64
+    assert visual_col_at(cjk, 4u64, 4u64) == 4u64
+    assert visual_col_at(cjk, 5u64, 4u64) == 5u64
+    assert line_cells("a\tb") == 5u64
+    assert line_cells("abcd\te") == 9u64
+    let a: App = App.new("f.txt", "a\tb\n\tindent\n", 80u64, 24u64)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.row(1u64) == "1 a   b"
+    assert app.row(2u64) == "2     indent"
+    // The buffer keeps real tabs and search sees the real text.
+    assert a.editor.line_str(0u64) == "a\tb"
+    assert a.editor.line_str(1u64) == "\tindent"
+    let _ = a.editor.find_forward("\t", false)
+    assert a.editor.cursor.row == 0u64
+    assert a.editor.cursor.col == 1u64
+    assert !a.editor.text().contains("    b")
+    // Cursor on the character after the tab reports a visual column.
+    let b: App = App.new("f.txt", "a\tb", 80u64, 24u64)
+    let _ = dt_press(mut b, terminal.KEY_END, 0u8)
+    let (ln, col) = App.visual_position(b)
+    assert ln == 1u64
+    assert col == 6u64
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(b, mut v) }
+    assert app2.row(0u64).contains("Ln 1, Col 6")
+}
+
+test "highlight offsets stay original with expanded tabs" {
+    let content: str = "fn f() {\n\treturn 1;\n}\n"
+    let a: App = App.new("a.rs", content, 80u64, 24u64)
+    App.ensure_highlight(mut a)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.row(2u64) == "2     return 1;"
+    assert a.editor.text() == content
+    assert a.highlight.spans(1u64).len() > 0u64
+}
+
+test "unicode clusters move and delete as whole graphemes" {
+    let comb: str = "e\u{301}x"
+    let a: App = App.new("f.txt", comb, 80u64, 24u64)
+    let _ = dt_press(mut a, terminal.KEY_RIGHT, 0u8)
+    assert a.editor.cursor.col == 3u64
+    let _ = dt_press(mut a, terminal.KEY_RIGHT, 0u8)
+    assert a.editor.cursor.col == 4u64
+    let _ = dt_press(mut a, terminal.KEY_LEFT, 0u8)
+    assert a.editor.cursor.col == 3u64
+    let _ = dt_press(mut a, terminal.KEY_LEFT, 0u8)
+    assert a.editor.cursor.col == 0u64
+    let _ = dt_press(mut a, terminal.KEY_RIGHT, 0u8)
+    let _ = dt_press(mut a, terminal.KEY_BACKSPACE, 0u8)
+    assert a.editor.line_str(0u64) == "x"
+
+    let emoji: str = "👨‍👩‍👧"
+    let b: App = App.new("f.txt", emoji, 80u64, 24u64)
+    let _ = dt_press(mut b, terminal.KEY_RIGHT, 0u8)
+    assert b.editor.cursor.col == emoji.len()
+    let _ = dt_press(mut b, terminal.KEY_LEFT, 0u8)
+    assert b.editor.cursor.col == 0u64
+
+    let flag: str = "🇪🇸"
+    let c: App = App.new("f.txt", flag, 80u64, 24u64)
+    let _ = dt_press(mut c, terminal.KEY_RIGHT, 0u8)
+    assert c.editor.cursor.col == flag.len()
+
+    let vs: str = "❤️"
+    let d: App = App.new("f.txt", vs, 80u64, 24u64)
+    let _ = dt_press(mut d, terminal.KEY_RIGHT, 0u8)
+    assert d.editor.cursor.col == vs.len()
+
+    let wide: str = "漢a"
+    let e: App = App.new("f.txt", wide, 80u64, 24u64)
+    let _ = dt_press(mut e, terminal.KEY_END, 0u8)
+    let (ln, col) = App.visual_position(e)
+    assert ln == 1u64
+    assert col == 4u64
+    let _ = dt_press(mut e, terminal.KEY_LEFT, 0u8)
+    let (_, col2) = App.visual_position(e)
+    assert col2 == 3u64
+}
+
+test "cursor is a reverse cell, not an inserted marker" {
+    let a: App = App.new("f.txt", "alpha\nbeta", 80u64, 24u64)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.row(1u64) == "1 alpha"
+    assert app.row(2u64) == "2 beta"
+    assert !app.text().contains("▏")
+    assert has_reverse_ansi(app.ansi_str())
+    // At end of line the cursor is an empty reversed cell.
+    let _ = dt_press(mut a, terminal.KEY_END, 0u8)
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(a, mut v) }
+    assert app2.row(1u64) == "1 alpha"
+    assert !app2.text().contains("▏")
+    assert has_reverse_ansi(app2.ansi_str())
+
+    let empty: App = App.new("f.txt", "", 80u64, 24u64)
+    let app3 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app3.draw { mut v => draw(empty, mut v) }
+    assert !app3.contains("▏")
+    assert has_reverse_ansi(app3.ansi_str())
+
+    let cjk: App = App.new("f.txt", "漢😀\nx", 80u64, 24u64)
+    let app4 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app4.draw { mut v => draw(cjk, mut v) }
+    assert app4.row(1u64) == "1 漢😀"
+    assert app4.row(0u64).contains("Ln 1, Col 1")
+    assert has_reverse_ansi(app4.ansi_str())
+    let b: App = App.new("f.txt", "漢😀\nx", 80u64, 24u64)
+    let _ = dt_press(mut b, terminal.KEY_END, 0u8)
+    let app5 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app5.draw { mut v => draw(b, mut v) }
+    assert app5.row(1u64) == "1 漢😀"
+    assert app5.row(0u64).contains("Ln 1, Col 5")
+    let _ = dt_press(mut b, terminal.KEY_LEFT, 0u8)
+    let app6 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app6.draw { mut v => draw(b, mut v) }
+    assert app6.row(1u64) == "1 漢😀"
+    assert app6.row(0u64).contains("Ln 1, Col 3")
+    assert b.editor.line_str(0u64) == "漢😀"
+
+    let small: App = App.new("f.txt", "alpha", 30u64, 8u64)
+    let app7 = tui.TestApp.new<Msg>(30u16, 8u16)
+    app7.draw { mut v => draw(small, mut v) }
+    assert app7.row(0u64) == "alpha"
+    assert !app7.contains("▏")
+    assert has_reverse_ansi(app7.ansi_str())
+
+    let mono: App = App.new("f.txt", "alpha", 80u64, 24u64)
+    let mono_app = tui.TestApp.new_mono<Msg>(80u16, 24u16)
+    mono_app.draw { mut v => draw(mono, mut v) }
+    assert mono_app.row(1u64) == "1 alpha"
+    assert !mono_app.contains("▏")
+    assert mono_app.ansi_str().len() > 0u64
+}
+
+test "palette shows descriptions, scrolls dynamically and preserves selection" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    let _ = dt_press(mut a, 'p', terminal.MOD_CTRL);
+    assert a.mode is Mode.Palette
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Commands")
+    assert app.contains("Save as")
+    assert app.contains("Reload colors")
+    assert app.contains("save file")
+    assert app.contains("reload colors.toml and settings.toml")
+    assert app.contains("Ctrl+R")
+    assert !app.contains("more above")
+    assert !app.contains("more below")
+
+    let small: App = App.new("f.txt", "hello", 80u64, 12u64)
+    let _ = dt_press(mut small, 'p', terminal.MOD_CTRL)
+    let app2 = tui.TestApp.new<Msg>(80u16, 12u16)
+    app2.draw { mut v => draw(small, mut v) }
+    assert app2.contains("Commands")
+    assert app2.contains("more below")
+    assert app2.row(0u64).contains("Commands") || app2.contains("Commands")
+    let count: u64 = small.palette_matches.len()
+    for _ in 0..(count - 1u64) {
+        let _ = dt_press(mut small, terminal.KEY_DOWN, 0u8)
+    }
+    let app3 = tui.TestApp.new<Msg>(80u16, 12u16)
+    app3.draw { mut v => draw(small, mut v) }
+    assert app3.contains("more above")
+    assert app3.contains("more below") == false
+    let cmds: Vec<tui.CommandSpec> = App.commands()
+    let sel_idx: u64 = small.palette_matches[small.palette_index]
+    assert app3.contains(cmds[sel_idx].title)
+    // Filtering keeps the same command selected when it still matches.
+    let keep: App = App.new("f.txt", "hello", 80u64, 24u64)
+    let _ = dt_press(mut keep, 'p', terminal.MOD_CTRL)
+    let _ = dt_press(mut keep, terminal.KEY_DOWN, 0u8)
+    let _ = dt_press(mut keep, terminal.KEY_DOWN, 0u8)
+    let cmds2: Vec<tui.CommandSpec> = App.commands()
+    let id_before: u32 = cmds2[keep.palette_matches[keep.palette_index]].id
+    let title: str = cmds2[(id_before - 1u32).to_u64()].title
+    let first_char: u32 = title.byte(0u64).to_u32()
+    let lower: u32 = if first_char >= 65u32 && first_char <= 90u32 { first_char + 32u32 } else { first_char }
+    let _ = dt_press(mut keep, lower, 0u8)
+    let still: bool = false
+    for i in 0..keep.palette_matches.len() {
+        if cmds2[keep.palette_matches[i]].id == id_before {
+            still = true
+        }
+    }
+    assert still
+    assert cmds2[keep.palette_matches[keep.palette_index]].id == id_before
+}
+
+test "header shows language, Ln Col, EOL and contextual footers adapt" {
+    let lf: App = App.new("f.txt", "a\nb", 80u64, 24u64)
+    assert App.eol_label(lf) == "LF"
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(lf, mut v) }
+    let header: str = app.row(0u64)
+    assert header.contains("[Text]")
+    assert header.contains("LF")
+    assert header.contains("Ln 1, Col 1")
+    assert !header.contains("modified")
+    let crlf: App = App.new("f.txt", "a\r\nb", 80u64, 24u64)
+    assert App.eol_label(crlf) == "CRLF"
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(crlf, mut v) }
+    assert app2.row(0u64).contains("CRLF")
+    assert app2.row(1u64) == "1 a"
+    let mixed: App = App.new("f.txt", "a\r\nb\nc", 80u64, 24u64)
+    assert App.eol_label(mixed) == "Mixed"
+    let app3 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app3.draw { mut v => draw(mixed, mut v) }
+    assert app3.row(0u64).contains("Mixed")
+    assert app3.contains("mixed line endings")
+    // Saving normalizes mixed endings; the label reports the saved form.
+    let mixed2: App = App.new("f.txt", "a\r\nb\nc", 80u64, 24u64)
+    App.finish_save(mut mixed2, true, "")
+    assert App.eol_label(mixed2) == "CRLF"
+    assert mixed2.editor.text() == "a\r\nb\r\nc"
+
+    // Footer fits narrow widths and keeps essential actions.
+    let widths: [u64; 5] = [40u64, 50u64, 60u64, 80u64, 120u64]
+    for i in 0..widths.len() {
+        let w: u64 = widths[i]
+        let a: App = App.new("f.txt", "hello world", w, 12u64)
+        assert !App.is_basic(a)
+        let ta = tui.TestApp.new<Msg>(w.to_u16(), 12u16)
+        ta.draw { mut v => draw(a, mut v) }
+        let foot: str = ta.row(11u64)
+        assert foot.contains("Ctrl+S")
+        assert foot.contains("Save")
+        assert foot.contains("Ctrl+Q")
+        assert foot.contains("Quit")
+        assert max_row_cells(ta, 12u64) <= w
+        assert ta.row(0u64).contains("Ln 1, Col 1")
+    }
+    let tiny: App = App.new("f.txt", "hello", 20u64, 4u64)
+    assert App.is_basic(tiny)
+    let t2 = tui.TestApp.new<Msg>(20u16, 4u16)
+    t2.draw { mut v => draw(tiny, mut v) }
+    assert t2.contains("hello")
+    assert max_row_cells(t2, 4u64) <= 20u64
+
+    // Contextual footers per mode.
+    let ext: App = App.new("f.txt", "old", 80u64, 24u64)
+    App.show_external_change(mut ext, true, "new")
+    let e1 = tui.TestApp.new<Msg>(80u16, 24u16)
+    e1.draw { mut v => draw(ext, mut v) }
+    let foot1: str = e1.row(23u64)
+    assert foot1.contains("R Reload")
+    assert foot1.contains("K Keep mine")
+    assert foot1.contains("Esc Cancel")
+    assert !foot1.contains("Ctrl+S")
+
+    let fin: App = App.new("f.txt", "old", 80u64, 24u64)
+    let _ = dt_press(mut fin, 'f', terminal.MOD_CTRL)
+    let _ = dt_press(mut fin, 'a', 0u8)
+    let e2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    e2.draw { mut v => draw(fin, mut v) }
+    let foot2: str = e2.row(23u64)
+    assert foot2.contains("Find: a")
+    assert foot2.contains("Enter Next")
+    assert foot2.contains("Shift+Enter Prev")
+    assert foot2.contains("Esc Close")
+
+    let rec: App = App.new("f.txt", "old", 80u64, 24u64)
+    let items: Vec<RecoveryItem> = [RecoveryItem { text: "saved", label: "Recovery 1 (session a)", file: "/tmp/x" }]
+    App.offer_recoveries(mut rec, items)
+    let e3 = tui.TestApp.new<Msg>(80u16, 24u16)
+    e3.draw { mut v => draw(rec, mut v) }
+    let foot3: str = e3.row(23u64)
+    assert foot3.contains("R Restore")
+    assert foot3.contains("D Discard")
+    assert foot3.contains("Esc Keep")
+
+    let th: App = App.new("f.txt", "old", 80u64, 24u64)
+    let _ = dt_press(mut th, 'g', terminal.MOD_CTRL)
+    let e4 = tui.TestApp.new<Msg>(80u16, 24u16)
+    e4.draw { mut v => draw(th, mut v) }
+    let foot4: str = e4.row(23u64)
+    assert foot4.contains("↑↓ Preview")
+    assert foot4.contains("Enter Apply")
+    assert foot4.contains("Esc Cancel")
+
+    let pal: App = App.new("f.txt", "old", 80u64, 24u64)
+    let _ = dt_press(mut pal, 'p', terminal.MOD_CTRL)
+    let e5 = tui.TestApp.new<Msg>(80u16, 24u16)
+    e5.draw { mut v => draw(pal, mut v) }
+    let foot5: str = e5.row(23u64)
+    assert foot5.contains("↑↓ Choose")
+    assert foot5.contains("Enter Run")
+    assert foot5.contains("Esc Close")
+
+    let quit: App = App.new("f.txt", "old", 80u64, 24u64)
+    let _ = dt_press(mut quit, 'x', 0u8)
+    let _ = dt_press(mut quit, 'q', terminal.MOD_CTRL)
+    assert quit.mode is Mode.ConfirmQuit
+    let e6 = tui.TestApp.new<Msg>(80u16, 24u16)
+    e6.draw { mut v => draw(quit, mut v) }
+    let foot6: str = e6.row(23u64)
+    assert foot6.contains("Y Save and quit")
+    assert foot6.contains("N Discard")
+    assert foot6.contains("Esc Cancel")
+}
+
+test "theme preview uses real code spans from the lexer" {
+    let a: App = App.new("f.txt", "", 80u64, 24u64)
+    let has_kw = false
+    let has_type = false
+    let has_fn = false
+    let has_num = false
+    let has_str = false
+    let has_comment = false
+    for i in 0..a.preview_spans.len() {
+        for j in 0..a.preview_spans[i].spans.len() {
+            let tone: syntax.Tone = a.preview_spans[i].spans[j].tone
+            if tone is syntax.Tone.Keyword { has_kw = true }
+            if tone is syntax.Tone.Type { has_type = true }
+            if tone is syntax.Tone.Function { has_fn = true }
+            if tone is syntax.Tone.Number { has_num = true }
+            if tone is syntax.Tone.StringLit { has_str = true }
+            if tone is syntax.Tone.Comment { has_comment = true }
+        }
+    }
+    assert has_kw
+    assert has_type
+    assert has_fn
+    assert has_num
+    assert has_str
+    assert has_comment
+    let _ = dt_press(mut a, 'g', terminal.MOD_CTRL)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Preview")
+    assert app.contains("// theme preview sample")
+    assert app.contains("struct Point { x: i64 }")
+    assert app.contains("fn add(a: i64, b: i64) -> i64 { a + b }")
+    assert app.contains("let total: i64 = add(1, 42);")
+    assert app.contains("let label: str = \"hello\";")
+}
