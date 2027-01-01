@@ -2,7 +2,7 @@
 namespace vein
 
 priv fn journal_text(dir: str, key: str) -> Option<str> needs { std.os.Libc, std.sys.Fs } {
-    let scan: RecoveryScan = scan_recoveries_in(dir, key, key)
+    let scan: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
     if scan.entries.len() == 0u64 {
         return Option<str>.None
     }
@@ -452,13 +452,13 @@ test "session journals are separate, scan finds them and clearing keeps others" 
             Result.Ok { .. } => (),
             Result.Err { .. } => assert false,
         }
-        let scan: RecoveryScan = scan_recoveries_in(dir, key, key)
+        let scan: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
         assert scan.entries.len() == 2u64
         assert !scan.legacy_unverifiable
         clear_journal_file_in(dir, journal_file_name_session(key, "100"))
-        assert scan_recoveries_in(dir, key, key).entries.len() == 1u64
+        assert scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" }).entries.len() == 1u64
         assert journal_text(dir, key) == Option<str>.Some { value: "second" }
-        let scan2: RecoveryScan = scan_recoveries_in(dir, key, key)
+        let scan2: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
         assert scan2.entries.len() == 1u64
         let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
         assert entries.len() == 1u64
@@ -475,14 +475,14 @@ test "legacy journals with relative identities are reported and kept" {
         let relative: str = "notes.txt"
         let legacy: str = std.path.join(dir, journal_file_name(relative))
         std.sys.write_text(legacy, journal_encode(relative, "old text"))?
-        let scan: RecoveryScan = scan_recoveries_in(dir, key, relative)
+        let scan: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: relative.clone(), own_session: "" })
         assert scan.entries.len() == 0u64
         assert scan.legacy_unverifiable
         assert std.sys.Fs.exists(legacy)?
         // An absolute canonical legacy entry is still offered.
         let safe: str = std.path.join(dir, journal_file_name(key))
         std.sys.write_text(safe, journal_encode(key, "safe text"))?
-        let scan2: RecoveryScan = scan_recoveries_in(dir, key, key)
+        let scan2: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
         assert scan2.entries.len() == 1u64
         assert scan2.entries[0].text == "safe text"
         assert !scan2.legacy_unverifiable
@@ -501,5 +501,137 @@ test "session id avoids an existing journal with the same process prefix" {
         let session: str = session_for_dir(dir)
         assert session != "${pid}"
         assert session.starts_with("${pid}-")
+    }
+}
+
+test "session lock is exclusive, detects live sessions and releases on close" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-lock")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        let key: str = "/tmp/example/lock.txt"
+        let own: SessionLock = match acquire_session_lock_in(dir, key, "s1") {
+            Result.Ok { value: l } => l,
+            Result.Err { .. } => { assert false; SessionLock { raw_fd: -1i32 } },
+        }
+        assert own.raw_fd >= 0i32
+        // The lock file is private.
+        let lock_path: str = std.path.join(dir, journal_lock_file_name(key, "s1"))
+        let lst: std.sys.Stat = std.sys.Fs.lstat(lock_path)?
+        assert (lst.mode & 511u16) == 384u16
+        // Another probe sees the session as live and cannot claim it.
+        let live: ClaimResult = claim_session_lock_in(dir, key, "s1")
+        assert live.state == 1u8
+        // A journal of a live session is never offered.
+        match write_session_journal_in(dir, JournalSlot { key: key.clone(), session: "s1" }, "live text") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        let scan_live: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
+        assert scan_live.entries.len() == 0u64
+        assert scan_live.active_sessions == 1u64
+        scan_live.release()
+        // Releasing the lock makes the same entry an orphan that can be claimed once.
+        release_claim(own)
+        let c1: ClaimResult = claim_session_lock_in(dir, key, "s1")
+        assert c1.state == 2u8
+        let c2: ClaimResult = claim_session_lock_in(dir, key, "s1")
+        assert c2.state == 1u8
+        let scan_dead: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
+        assert scan_dead.entries.len() == 0u64
+        assert scan_dead.active_sessions == 1u64
+        release_claim(c1.lock)
+        let scan_orphan: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
+        assert scan_orphan.entries.len() == 1u64
+        assert scan_orphan.entries[0].text == "live text"
+        assert scan_orphan.entries[0].session == "s1"
+        // While the scan holds its claim, nobody else can claim it.
+        let c3: ClaimResult = claim_session_lock_in(dir, key, "s1")
+        assert c3.state == 1u8
+        scan_orphan.release()
+        // Own session is excluded from the scan.
+        let own2: SessionLock = match acquire_session_lock_in(dir, key, "own") {
+            Result.Ok { value: l } => l,
+            Result.Err { .. } => { assert false; SessionLock { raw_fd: -1i32 } },
+        }
+        let scan_own: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "own" })
+        assert scan_own.active_sessions == 0u64
+        release_own_lock_in(dir, key, "own", own2)
+        assert !std.sys.Fs.exists(std.path.join(dir, journal_lock_file_name(key, "own")))?
+    }
+}
+
+test "lock files reject symlinks, directories and bad permissions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-lock-bad")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        std.os.mkdir_all(dir)?
+        let key: str = "/tmp/example/bad.txt"
+        let target: str = std.path.join(td.path(), "outside.lock")
+        std.sys.write_text(target, "x")?
+        // Symlinked lock file: probe reports an error and the journal is not offered.
+        let sym: str = std.path.join(dir, journal_lock_file_name(key, "s1"))
+        std.os.symlink(target, sym)?
+        match write_session_journal_in(dir, JournalSlot { key: key.clone(), session: "s1" }, "keep") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        let c: ClaimResult = claim_session_lock_in(dir, key, "s1")
+        assert c.state == 3u8
+        let scan: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
+        assert scan.entries.len() == 0u64
+        assert std.sys.Fs.exists(std.path.join(dir, journal_file_name_session(key, "s1")))?
+        scan.release()
+        // Directory at the lock path: acquire fails, probe errors.
+        let dkey: str = "/tmp/example/dirlock.txt"
+        let dlock: str = std.path.join(dir, journal_lock_file_name(dkey, "s2"))
+        std.os.mkdir(dlock, 448u32)?
+        let c2: ClaimResult = claim_session_lock_in(dir, dkey, "s2")
+        assert c2.state == 3u8
+        match acquire_session_lock_in(dir, dkey, "s2") {
+            Result.Ok { .. } => assert false,
+            Result.Err { error } => assert error.contains("session lock"),
+        }
+        // Loose permissions are tightened for a freshly acquired own lock.
+        let pkey: str = "/tmp/example/perm.txt"
+        let plock: str = std.path.join(dir, journal_lock_file_name(pkey, "s3"))
+        std.sys.write_text(plock, "")?
+        let pfd = std.os.open(plock, std.os.O_RDONLY, 0u32)?
+        defer std.sys.Fs.close_quiet(move pfd)
+        std.os.fchmod(pfd.borrow().raw_fd(), 438u32)?
+        let own: SessionLock = match acquire_session_lock_in(dir, pkey, "s3") {
+            Result.Ok { value: l } => l,
+            Result.Err { .. } => { assert false; SessionLock { raw_fd: -1i32 } },
+        }
+        let pst: std.sys.Stat = std.sys.Fs.lstat(plock)?
+        assert (pst.mode & 511u16) == 384u16
+        release_claim(own)
+    }
+}
+
+test "stale lock file without a journal is ignored and old sessions are orphans" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-lock-stale")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        let key: str = "/tmp/example/stale.txt"
+        // A lock file with no live owner and no journal is not a recovery.
+        std.os.mkdir_all(dir)?
+        let stale: str = std.path.join(dir, journal_lock_file_name(key, "old"))
+        std.sys.write_text(stale, "")?
+        let scan: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
+        assert scan.entries.len() == 0u64
+        assert scan.active_sessions == 0u64
+        scan.release()
+        // An orphan journal with no lock file at all (pre-lock session) is offered.
+        match write_session_journal_in(dir, JournalSlot { key: key.clone(), session: "nolock" }, "orphan") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        let scan2: RecoveryScan = scan_recoveries_in(ScanTarget { dir: dir.clone(), canonical_key: key.clone(), raw_path: key.clone(), own_session: "" })
+        assert scan2.entries.len() == 1u64
+        assert scan2.entries[0].text == "orphan"
+        scan2.release()
     }
 }

@@ -21,20 +21,25 @@ pub fn main() -> u8 {
     }
 }
 
-fn journal_key_for(path: str) -> str needs { std.sys.Fs } {
+/// Canonical journal identity, or an error when the path cannot be resolved. A
+/// failed resolution never falls back to a relative or unresolved path.
+fn journal_key_for(path: str) -> Result<str, str> needs { std.sys.Fs } {
     if path.len() == 0u64 {
-        return ""
+        return Result.Ok { value: "" }
     }
-    match canonical_journal_key(path) {
-        Result.Ok { value: key } => key,
-        Result.Err { .. } => path.clone(),
-    }
+    canonical_journal_key(path)
 }
 
 fn perform_save(mut app: App, session: str) -> bool needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     let target: str = App.save_target(app)
-    let old_key: str = journal_key_for(app.path)
-    let target_key: str = journal_key_for(target)
+    let old_key: str = match journal_key_for(app.path) {
+        Result.Ok { value } => value,
+        Result.Err { .. } => "",
+    }
+    let target_key: str = match journal_key_for(target) {
+        Result.Ok { value } => value,
+        Result.Err { .. } => "",
+    }
     let saved: Result<(), str> = save_text(target, app.editor.text())
     match saved {
         Result.Ok { .. } => {
@@ -44,6 +49,10 @@ fn perform_save(mut app: App, session: str) -> bool needs { std.sys.Env, std.sys
             }
             if target_key.len() > 0u64 {
                 clear_session_journal(target_key, session)
+            }
+            if app.pending_transfer.len() > 0u64 {
+                clear_recovery_file(app.pending_transfer)
+                app.pending_transfer = ""
             }
         },
         Result.Err { error } => App.finish_save(mut app, false, error),
@@ -90,24 +99,42 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
     let app: App = App.new(path, content, cols, rows)
     App.set_disk_state(mut app, existed, content)
     let session: str = journal_session()
-    let journal_key: str = journal_key_for(path)
-    let recovery_file: str = ""
+    let journal_key: str = ""
     if path.len() > 0u64 {
-        let scan: RecoveryScan = scan_recoveries(journal_key, path)
-        let offered: bool = false
-        if scan.entries.len() > 0u64 {
-            let entry: RecoveryEntry = scan.entries[0]
+        match journal_key_for(path) {
+            Result.Ok { value: key } => { journal_key = key; },
+            Result.Err { error } => {
+                journal_key = ""
+                App.disable_recovery(mut app, error)
+            },
+        }
+    }
+    let own_lock: SessionLock = SessionLock { raw_fd: -1i32 }
+    if journal_key.len() > 0u64 {
+        own_lock = acquire_own_session_lock(journal_key, session)
+    }
+    let scan: RecoveryScan = scan_recoveries(journal_key, path, session)
+    if path.len() > 0u64 && journal_key.len() > 0u64 {
+        if scan.active_sessions > 0u64 {
+            App.set_other_instance(mut app, true)
+        }
+        let items: Vec<RecoveryItem> = Vec.new<RecoveryItem>()
+        for i in 0..scan.entries.len() {
+            let entry: RecoveryEntry = scan.entries[i]
             if entry.text != app.editor.text() {
-                App.offer_recovery(mut app, entry.text)
-                recovery_file = entry.file.clone()
-                offered = true
+                let label: str = if scan.entries.len() > 1u64 {
+                    "Recovery ${items.len() + 1u64} (session ${entry.session})"
+                } else {
+                    "Recovery (session ${entry.session})"
+                }
+                items.push(RecoveryItem { text: entry.text.clone(), label: label.clone(), file: entry.file.clone() })
             }
+        }
+        if items.len() > 0u64 {
+            App.offer_recoveries(mut app, items)
         }
         if scan.legacy_unverifiable {
             App.show_message(mut app, "Legacy recovery entry not restored; content kept", true)
-        }
-        if offered && scan.entries.len() > 1u64 {
-            App.show_message(mut app, "Multiple recovery entries found; other entries kept", false)
         }
     }
     let rt: tui.Runtime<Msg> = tui.Runtime.new<Msg>(
@@ -128,8 +155,6 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
     let buf: [u8; 256] = [0u8; 256]
     let events: Vec<terminal.Event> = Vec.with_capacity<terminal.Event>(32u64)
     let journal_path: str = path.clone()
-    let journal_key: str = journal_key
-    let recovery_file: str = recovery_file
     let last_mode: Mode = app.mode
     let warn_shown: bool = Warnings.has_any(app.warnings)
     while host.is_tty() {
@@ -244,12 +269,13 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         if !keep_going || App.should_quit(app) {
             break
         }
+        if app.discard_file.len() > 0u64 {
+            clear_recovery_file(app.discard_file)
+            app.discard_file = ""
+            dirty = true
+        }
         let rw: u16 = if app.width > 65535u64 { 65535u16 } else { app.width.to_u16() }
         let rh: u16 = if app.height > 65535u64 { 65535u16 } else { app.height.to_u16() }
-        if last_mode is Mode.Recover && !(app.mode is Mode.Recover) && recovery_file.len() > 0u64 {
-            clear_recovery_file(recovery_file)
-            recovery_file = ""
-        }
         if app.mode != last_mode {
             last_mode = app.mode
             rt.resize(rw, rh)
@@ -263,8 +289,23 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         }
         if app.path != journal_path {
             clear_session_journal(journal_key, session)
+            release_own_session_lock(journal_key, session, own_lock)
+            own_lock = SessionLock { raw_fd: -1i32 }
             journal_path = app.path.clone()
-            journal_key = journal_key_for(app.path)
+            journal_key = ""
+            if app.path.len() > 0u64 {
+                match journal_key_for(app.path) {
+                    Result.Ok { value: key } => { journal_key = key; },
+                    Result.Err { error } => {
+                        journal_key = ""
+                        App.disable_recovery(mut app, error)
+                        dirty = true
+                    },
+                }
+            }
+            if journal_key.len() > 0u64 {
+                own_lock = acquire_own_session_lock(journal_key, session)
+            }
         }
         if events.len() > 0u64 && !(app.mode is Mode.Recover) {
             if journal_key.len() == 0u64 {
@@ -272,6 +313,11 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             } else if app.editor.is_dirty() {
                 match write_session_journal(journal_key, app.editor.text(), session) {
                     Result.Ok { .. } => {
+                        if app.pending_transfer.len() > 0u64 {
+                            clear_recovery_file(app.pending_transfer)
+                            app.pending_transfer = ""
+                            dirty = true
+                        }
                         if App.report_journal(mut app, true, "") {
                             dirty = true
                         }
@@ -289,10 +335,16 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                 }
             }
         }
+        if last_mode is Mode.Recover && !(app.mode is Mode.Recover) {
+            scan.release()
+            dirty = true
+        }
     }
     if quit_ok || App.should_quit(app) {
         clear_session_journal(journal_key, session)
+        release_own_session_lock(journal_key, session, own_lock)
     }
+    scan.release()
     let close_code: i32 = terminal.Host.close(move host)
     if close_code != 0 {
         return 1

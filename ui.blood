@@ -212,6 +212,11 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 v.text_untrusted(Warnings.summary(a.warnings), .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1) })
             }
         }
+        if a.other_instance {
+            v.row_keyed("other-instance", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
+                v.text_untrusted("Warning: file is open in another instance", .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1) })
+            }
+        }
         v.col_keyed("body", width: .Fill, height: .Fill, clip: true) { mut v =>
             let rows: u64 = App.text_rows(a)
             let def: ThemeDef = App.active_theme_def(a)
@@ -260,8 +265,10 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             tui.kit.key_hints(mut v, "footer", hints)
         } else if a.mode is .Recover {
             let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "↑↓", label: "Select" },
                 tui.kit.KeyHint { key: "R", label: "Restore" },
                 tui.kit.KeyHint { key: "D", label: "Discard" },
+                tui.kit.KeyHint { key: "Esc", label: "Keep" },
             ]
             tui.kit.key_hints(mut v, "footer", hints)
         } else if a.mode is .Palette {
@@ -505,8 +512,32 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             trap_focus: false,
         }) { mut v =>
             v.text("Unsaved changes found", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
-            v.text("Restore changes from the last session?", .{ foreground: t.text.foreground, width: .Fill })
-            v.text("R Restore   D Discard", .{ foreground: t.accent.foreground, width: .Fill })
+            let count: u64 = a.recoveries.len()
+            let max_list: u64 = if a.height > 20u64 { 6u64 } else if a.height > 14u64 { 3u64 } else { 2u64 }
+            let start: u64 = if a.recovery_index >= max_list { a.recovery_index - max_list + 1u64 } else { 0u64 }
+            for i in 0..max_list {
+                let idx: u64 = start + i
+                if idx >= count {
+                    break
+                }
+                let selected: bool = idx == a.recovery_index
+                let mark: str = if selected { "› " } else { "  " }
+                let row_bg = if selected { t.selected } else { t.overlay }
+                v.row_keyed("recovery-row", width: .Fill, height: .fixed(1), background: row_bg) { mut v =>
+                    v.text_untrusted("${mark}${a.recoveries[idx].label}", .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                }
+            }
+            if count > 1u64 {
+                v.text("${a.recovery_index + 1u64} of ${count} recoveries", .{ foreground: t.quiet.foreground, width: .Fill })
+            }
+            if count > 0u64 && a.recovery_index < count {
+                let first_line: str = first_preview_line(a.recoveries[a.recovery_index].text)
+                v.text_untrusted(first_line, .{ foreground: t.quiet.foreground, width: .Fill })
+            }
+            if a.message.len() > 0u64 {
+                v.text_untrusted(a.message, .{ foreground: t.quiet.foreground, width: .Fill })
+            }
+            v.text("↑↓ Select   R Restore   D Discard   Esc Keep", .{ foreground: t.accent.foreground, width: .Fill })
         }
     }
     if a.mode is .ConfirmQuit {
@@ -529,6 +560,23 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             v.text("Y Save and quit   N Discard   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
         }
     }
+}
+
+priv fn first_preview_line(text: str) -> str {
+    let out: str = std.text.with_capacity(40u64)
+    let n = 0u64
+    for c in text.chars() {
+        if c == '\n' || c == '\r' {
+            break
+        }
+        if n >= 36u64 {
+            out.push("...")
+            break
+        }
+        out.push_scalar(c)
+        n += 1u64
+    }
+    out
 }
 
 /// Draws the whole screen from `a`. Repeatable: no state changes.
