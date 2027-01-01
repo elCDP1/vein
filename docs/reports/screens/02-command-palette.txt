@@ -1,0 +1,30 @@
+ /tmp/vein-c╭──────────────────────────────────────────────────────────────────────────╮Ln 1, Col 1
+1 # Vein sam│                                                                          │
+2 def greet(│ Commands                                                                 │
+3     return│ > ▏                                                                      │
+4           │ › Save               Ctrl+S    save file                                 │
+5 alpha = 1 │   Save as            Alt+S     save to another file                      │
+6 beta = 2  │   Find               Ctrl+F    find text                                 │
+7 alpha = al│   Undo               Ctrl+Z    undo edit                                 │
+8 print(gree│   Redo               Ctrl+Y    redo edit                                 │
+            │   Quit               Ctrl+Q    quit editor                               │
+            │   Themes             Ctrl+G    preview and choose a theme                │
+            │   Reload colors      Ctrl+R    reload colors.toml and settings.toml      │
+            │   Go to line         Ctrl+L    jump to a line number                     │
+            │   Replace                      replace all matches with confirmation     │
+            │   Select all         Ctrl+A    select the whole document                 │
+            │   Indent selection   Tab       indent selected lines                     │
+            │   Unindent selection Shift+Tab unindent selected lines                   │
+            │   Toggle mouse                 enable or disable mouse input             │
+            │   Copy               Ctrl+C    copy selection                            │
+            │   Cut                Ctrl+X    cut selection                             │
+            │   Paste              Ctrl+V    paste from terminal or internal clipboa…  │
+            │   Help               F1        show all shortcuts                        │
+            │   Duplicate line     Ctrl+D    duplicate the current line or selection   │
+            │   Toggle comment     Ctrl+/    comment or uncomment selected lines       │
+            │   Toggle wrap        Alt+Z     wrap long lines visually                  │
+            │   Move line up       Alt+Up    move the current line or selection up     │
+            │   Move line down     Alt+Down  move the current line or selection down   │
+            │   Terminal           Ctrl+T    open or focus the terminal panel          │
+            │                                                                          │
+ ↑↓ Choose  ╰──────────────────────────────────────────────────────────────────────────╯

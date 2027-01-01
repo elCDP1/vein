@@ -1,0 +1,30 @@
+ /tmp/vein-capture-yhi8wb1l/sample.py [Python]                                       LF Ln 1, Col 1
+1 # Vein sample
+2 def greet(name):
+3     return f"hello {name}"
+4
+5 alpha = 1
+6 beta = 2
+7 alpha = alpha + beta
+8 print(greet("world"))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Replace 3 matches? ▏  Y Replace  N Cancel
