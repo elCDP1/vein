@@ -99,3 +99,44 @@ Package version only; no tag or release has been published for this version.
 - UTF-8 editing, CRLF preservation, missing final newline preservation, basic
   mode for small terminals, and terminal restoration on exit.
 - Unit tests, seeded fuzz tests, a pseudoterminal end-to-end test, and CI.
+
+## [Unreleased] (v0.4 editing and performance)
+
+### Added
+
+- Selection with `Shift+arrow`, `Shift+Home/End`, `Ctrl+A`; exclusive ranges
+  with undo/redo restoring text, cursor, anchor and modified state.
+- Copy, cut and paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`) with an internal clipboard,
+  OSC 52 write on copy, and OSC 52 read only after paste with a 150 ms timeout,
+  size limits, strict base64/UTF-8 validation and internal fallback.
+- Word movement and deletion (`Ctrl+left/right`, `Ctrl+Backspace/Delete`),
+  `Ctrl+Home/End`, `Ctrl+L` "Go to line", auto-indent on Enter, selection
+  indent/unindent (`Tab`/`Shift+Tab`), and one-transaction undo for each.
+- Replace from the palette with query, replacement, match count, confirmation,
+  cancellation and one undo entry.
+- Linux mouse support: click, drag selection, wheel scroll; `mouse` setting in
+  `settings.toml` (default true) and palette toggle.
+- Deferred session journal: debounce 250 ms of inactivity, maximum delay 1 s,
+  flush on save, normal exit and watched `SIGINT`/`SIGTERM`/`SIGHUP` from the
+  event loop without file I/O in handlers. Hard-kill loss inside the debounce
+  window is documented.
+- Reproducible benchmark script `tests/benchmark.py` and baseline report
+  `docs/reports/benchmark-v0.4-baseline.md`.
+
+### Changed
+
+- `HighlightCache` is incremental across line insertion/deletion: preserves the
+  valid prefix, shifts cached rows and reuses rows only when text and incoming
+  lexer state match. Theme changes and `draw` do not lex.
+- Save-review and external-change diffs are cached on `App` and computed outside
+  `draw`.
+- `Ctrl+Q` is the only quit shortcut; `Ctrl+C` never quits.
+- `Ctrl+Backspace` and `Ctrl+Delete` map to word deletion when the terminal
+  sends the corresponding key events.
+
+### Tests
+
+- New `editor_v04_tests.blood`, incremental highlight tests, journal deadline
+  tests, cached diff tests, seeded edit fuzz tests in `fuzz_edit_tests.blood`,
+  and PTY coverage for selection, clipboard/OSC 52, mouse, replace, auto-indent,
+  deferred journal and signal flush.

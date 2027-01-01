@@ -292,3 +292,15 @@ See `ROADMAP.md` for details and `docs/IDEAS.md` for evaluated ideas.
 ## License
 
 MIT. See `LICENSE`.
+
+## v0.4 editing highlights
+
+- Selection with `Shift` keys and `Ctrl+A`; copy/cut/paste with internal
+  clipboard plus OSC 52 write/read fallback; word editing and document
+  boundaries; `Ctrl+L` go to line; auto-indent and selection indent/unindent.
+- Palette Replace with count and confirmation; mouse click/drag/wheel on Linux
+  with `mouse = true|false` in `settings.toml`.
+- Incremental highlight cache, deferred atomic journal with 250 ms debounce and
+  1 s maximum, signal-safe flush on `SIGINT`/`SIGTERM`/`SIGHUP`, cached review
+  diffs, and a reproducible benchmark (`python3 tests/benchmark.py ./vein`).
+- Seeded edit fuzzing in `fuzz_edit_tests.blood`.

@@ -1,0 +1,159 @@
+// Seeded edit fuzzing with reference undo/redo snapshot stacks and invariants.
+namespace vein
+
+priv fn fe_check_invariants(e: Editor) {
+    let total: u64 = e.line_count()
+    assert total >= 1u64
+    let crow: u64 = e.cursor.row
+    let ccol: u64 = e.cursor.col
+    assert crow < total
+    let line: str = e.line_str(crow)
+    assert ccol <= line.len()
+    assert line.is_char_boundary(ccol)
+    if e.selection() is Option.Some { value: sel } {
+        let a: Cursor = sel.0
+        let b: Cursor = sel.1
+        assert a.row < total && b.row < total
+        assert a.row < b.row || (a.row == b.row && a.col <= b.col)
+        let la: str = e.line_str(a.row)
+        let lb: str = e.line_str(b.row)
+        assert a.col <= la.len() && la.is_char_boundary(a.col)
+        assert b.col <= lb.len() && lb.is_char_boundary(b.col)
+    }
+    for r in 0..total {
+        let s: str = e.line_str(r)
+        let w: u64 = visual_width(s, 1u64)
+        assert w <= s.len() * 4u64 + 64u64
+    }
+}
+
+priv fn fe_push_history(mut history: Vec<str>, mut future: Vec<str>, before: str, after: str) -> bool {
+    history.push(before.clone())
+    future.clear()
+    before != after
+}
+
+test "seeded edits preserve invariants and match reference undo/redo" (seed: u64, mut t: std.Tape) {
+    let fixtures: [str; 8] = [
+        "",
+        "one line without newline",
+        "line1\nline2\nline3\n",
+        "line1\r\nline2\r\n",
+        "tab\there\tand\tmore\nx\n",
+        "日本語 😀 e\u{301} café\nemoji 👩‍💻 mixed\n",
+        "long ",
+        "a\nb",
+    ]
+    let base_idx: u64 = t.pick(fixtures.len)
+    let mut_text: str = fixtures[base_idx].clone()
+    if base_idx == 6u64 {
+        let long: str = std.text.with_capacity(4000u64)
+        for _ in 0..1200 {
+            long.push("x")
+        }
+        mut_text.push(long)
+        mut_text.push("\n")
+    }
+    let e: Editor = Editor.new(mut_text)
+    let history: Vec<str> = Vec.new<str>()
+    let future: Vec<str> = Vec.new<str>()
+    let clip: str = ""
+    let pieces: [str; 12] = ["a", "Z", " ", "\t", "\n", "é", "😀", "日", "e\u{301}", "\"", "/*", "*/"]
+    for _ in 0..240 {
+        let op: u64 = t.pick(22u64)
+        let before: str = e.text()
+        let changed: bool = false
+        if op == 0u64 {
+            changed = e.insert_text(pieces[t.pick(pieces.len)])
+        } else if op == 1u64 {
+            changed = e.insert_newline_auto()
+        } else if op == 2u64 {
+            changed = e.backspace()
+        } else if op == 3u64 {
+            changed = e.delete_forward()
+        } else if op == 4u64 {
+            e.move_left()
+        } else if op == 5u64 {
+            e.move_right()
+        } else if op == 6u64 {
+            e.move_word_left()
+        } else if op == 7u64 {
+            e.move_word_right()
+        } else if op == 8u64 {
+            e.move_up()
+        } else if op == 9u64 {
+            e.move_down()
+        } else if op == 10u64 {
+            e.move_home()
+        } else if op == 11u64 {
+            e.move_end()
+        } else if op == 12u64 {
+            if t.pick(2u64) == 0u64 { e.move_right_shift() } else { e.move_down_shift() }
+        } else if op == 13u64 {
+            if t.pick(2u64) == 0u64 { e.select_all() } else { e.clear_selection() }
+        } else if op == 14u64 {
+            changed = e.delete_selection()
+        } else if op == 15u64 {
+            if e.has_selection() {
+                clip = e.cut_selection()
+                changed = e.text() != before
+            }
+        } else if op == 16u64 {
+            if clip.len() > 0u64 {
+                changed = e.insert_text(clip)
+            }
+        } else if op == 17u64 {
+            changed = e.indent_selection()
+        } else if op == 18u64 {
+            changed = e.unindent_selection()
+        } else if op == 19u64 {
+            let needle: str = ["a", "é", "😀", "\t", "line"][t.pick(5u64)]
+            let cnt: u64 = e.count_matches(needle)
+            let did: u64 = e.replace_all(needle, "Z")
+            assert did == cnt
+            if did > 0u64 {
+                assert e.count_matches(needle) == 0u64
+                changed = e.text() != before
+            }
+        } else if op == 20u64 {
+            if history.len() > 0u64 {
+                let target: str = history[history.len() - 1u64].clone()
+                future.push(before.clone())
+                history.truncate(history.len() - 1u64)
+                assert e.undo()
+                assert e.text() == target
+            } else {
+                assert !e.undo()
+            }
+        } else {
+            if future.len() > 0u64 {
+                let target: str = future[future.len() - 1u64].clone()
+                history.push(before.clone())
+                future.truncate(future.len() - 1u64)
+                assert e.redo()
+                assert e.text() == target
+            } else {
+                assert !e.redo()
+            }
+        }
+        if changed && before != e.text() {
+            let did: bool = fe_push_history(mut history, mut future, before, e.text())
+            assert did
+        }
+        fe_check_invariants(e)
+    }
+}
+
+test "resize and app selection invariants stay in range across random sizes" (seed: u64, mut t: std.Tape) {
+    let a: App = App.new("fuzz.rs", "fn f() {\n  let x = 1;\n}\n", 80u64, 24u64)
+    for _ in 0..40 {
+        let cols: u64 = 1u64 + t.pick(120u64)
+        let rows: u64 = 1u64 + t.pick(50u64)
+        App.set_size(mut a, cols, rows)
+        assert a.scroll_top <= if a.editor.line_count() > 0u64 { a.editor.line_count() - 1u64 } else { 0u64 }
+        let _ = App.text_rows(a)
+        assert App.text_rows(a) <= rows
+        let _ = App.handle_event(mut a, terminal.Event.Key { code: terminal.KEY_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }, [])
+        fe_check_invariants(a.editor)
+    }
+}

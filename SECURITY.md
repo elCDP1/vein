@@ -63,3 +63,18 @@ should be reported to the Blood project.
   config and state directories are trusted.
 - Theme preview changes only the drawn colors; `settings.toml` is written
   atomically with mode 0600 only when a theme is applied.
+
+## v0.4 controls and tests
+
+- OSC 52 paste input is accepted only as a strict user-triggered reply: bounded
+  target, bounded base64 (`262144` byte decoded limit), strict standard base64,
+  valid UTF-8, then `sanitize_paste`. Tests cover EOF, hostile escape injection
+  and internal fallback.
+- Mouse events are parsed only in Edit mode and only with mouse enabled;
+  coordinates are clamped to document rows/columns.
+- Deferred journal writes keep atomic temp-file/rename/fsync, 0700/0600 modes,
+  no-follow descriptors, session locks and safe transfer. Signal handling only
+  sets an event-loop stop flag and performs no I/O in the handler; tests cover
+  debounce, failed writes, transfer and `SIGTERM` flush. Hard kills within the
+  debounce window remain a documented residual loss window.
+- Review diffs are cached and bounded by the existing dialog row render limit.
