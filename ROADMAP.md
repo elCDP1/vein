@@ -65,21 +65,17 @@ Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.
   plain text with their language label. Hard links and unnamed-buffer
   recovery are documented limitations.
 
-## v0.4 - desktop themes (planned)
-
-- Themes that follow Hyprland desktop colors (Linux branch).
-- Indentation and bracket closing.
-
-(Integrated terminal moved to v0.5 and is implemented there.)
-
 ## Later (planned, not started)
 
+- Themes that follow Hyprland desktop colors (Linux branch). Integrated
+  terminal moved to v0.5 and is implemented there.
+- Bracket closing (auto-indent was implemented in v0.4).
 - Validation of TOML, JSON and YAML on save.
 - Secret warnings.
 - Named checkpoints.
 - Saving files that require root.
 - Undo history as a navigable timeline.
-- Mouse selection and system clipboard, tabs, custom key bindings.
+- Tabs, quick open and custom key bindings.
 - Linux packaging.
 - Windows support (possible future target; not worked on now).
 
@@ -114,7 +110,7 @@ Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.
   confirmation, Ctrl+C to shell, untrusted output filtered (OSC 52, title,
   malformed escapes), disk-change warning, threat model updated.
 - CLI `--version`/`--help`, version `0.5.0-alpha`, Linux x86_64 release workflow
-  with SHA-256 and known limitations.
+  (runs on version tags) with SHA-256 and known limitations.
 
 Out of 0.5.0-alpha: Hyprland theme import, bracket closing, Windows layer,
 per-hunk save selection, side-by-side diff. No tag or release is published yet.

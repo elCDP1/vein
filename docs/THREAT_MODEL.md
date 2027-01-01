@@ -282,9 +282,11 @@ Status labels used in this document:
 
 ## Global invariants
 
-- G1 `[implemented]` `main` contains no operating-system paths, no FFI, and no
-  platform branches. Enforced: `package.blood` dependency list, `AGENTS.md`,
-  CI `main` (no `main.blood`/`save.blood`/`config.blood`).
+- G1 `[implemented]` `main` contains no operating-system source files, no FFI
+  declarations or calls in core files, and no platform branches; its
+  `package.blood` does not depend on `pkg/pty` or `pkg/vt`. Enforced:
+  `package.blood` dependency list, `AGENTS.md`, CI `main` (no
+  `main.blood`/`save.blood`/`config.blood`/`terminal_panel.blood`).
 - G2 `[implemented]` External text shown in the terminal is sanitized before
   drawing, including syntax spans. Enforced: `ui.blood` `rich_segment`,
   `text_untrusted`, `app.blood` messages.
@@ -316,6 +318,10 @@ Status labels used in this document:
 - `[implemented]` Local skills are verified with SHA-256 against
   `scripts/skills.sha256` by `scripts/install-skills.sh`; existing skill
   directories are never overwritten or deleted by the script.
+- `[implemented]` The release workflow runs only on pushed `v*` tags, pins
+  `actions/checkout` to a commit SHA, verifies the downloaded Blood archive
+  against the upstream `SHA256SUMS.txt`, and uses `GITHUB_TOKEN` with
+  `contents: write` only in that tag-triggered job.
 
 ## v0.4 updates
 
@@ -350,6 +356,22 @@ Status labels used in this document:
   - `limitation`: the shell runs with the operator's full privileges and can
     modify any file the operator can, including the open file; the warning
     does not prevent the change. `$SHELL` is read from the environment
-    (`assumption`, trusted operator environment). `pkg/vt` bounds OSC and
-    scrollback memory; heavy shell output can still consume CPU and the
-    per-frame pump cap.
+    (`assumption`, trusted operator environment). The pump reads at most 16
+    chunks per loop turn and formats at most 2000 plain lines for the panel;
+    heavy shell output can still consume CPU, and `pkg/vt` is dependency code.
+
+### S8 CLI arguments
+
+- paths: `main.blood`, `app.blood`, `usability_tests.blood`,
+  `tests/pty_e2e.py`
+- reached by: P2
+- input: process arguments (`argv`).
+- invariants:
+  - I1 `[implemented]` `--version`/`-V` and `--help`/`-h` are handled before
+    opening the terminal, files, configuration or state. They write fixed
+    messages to standard output and return exit code 0; write failures do not
+    change the exit code. Tests: `tests/pty_e2e.py` CLI section.
+  - I2 `[implemented]` Any other first argument is a file path handled by the
+    normal load flow and its existing controls (S2, S5). No argument is
+    executed or passed to a shell.
+- sinks: standard output, file loading through the normal path.

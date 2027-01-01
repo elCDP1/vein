@@ -1,4 +1,4 @@
- /tmp/vein-capture-yhi8wb1l/sample.py [Python] ● modified                            LF Ln 1, Col 2
+ /tmp/vein-capture-00000000/sample.py [Python] ● modified                            LF Ln 1, Col 2
 1 X# Vein sample
 2 def greet(name):
 3     return f"hello {name}"
