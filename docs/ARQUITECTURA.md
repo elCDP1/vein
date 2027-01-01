@@ -168,3 +168,33 @@ Rule: `main` has no platform `if` or platform files. If something from
   and only read in `draw`.
 - `Editor` keeps exclusive selection anchors in undo entries; `App` owns the
   clipboard, mouse mapping and replace/go-to-line modes.
+
+## v0.6 notes
+
+- `keymap.blood` owns command ids/slugs, default shortcuts, normalization of
+  supported chords, validation, conflict detection and persistence-oriented
+  lookups. `config.blood` parses/writes `settings.toml`, including `[keys]`, with
+  the existing 4 KiB limit, symlink/non-regular rejection and atomic 0600 writes.
+- `App.export_settings` snapshots theme, depth, mouse, review-before-save, wrap
+  and the full keymap; `Effect.SaveSettings` calls `save_settings` in the Linux
+  layer. Invalid input keeps the previous snapshot and shows a persistent error.
+- Transient footer state is `message`, `message_is_error` and `message_until`
+  (0 means persistent). `App.expire_message` is called from the existing Linux
+  event loop with `host.now()`, and the loop includes the message deadline in
+  its read timeout, so expiry redraws without blocking.
+- `diff.blood` still produces cached `DiffResult` values. `App.diff_dialog_width`,
+  `diff_inner_width`, `diff_visible_rows`, `diff_footer_rows` and the hint lists
+  are pure layout helpers shared by drawing and key/mouse handling; the two-row
+  footer is chosen when navigation plus actions exceed the inner width.
+- Modal footers are drawn inside the dialogs (Help, Settings, Themes, Recovery,
+  review, external changes). `draw_editor` suppresses the editor footer for
+  those modes while still rendering persistent messages. Palette and confirmations
+  keep their existing footer behavior.
+- Mouse events from the Linux terminal layer are handled in the existing modal
+  dispatch; diff/list wheel scrolling uses the same geometry as drawing, and
+  mouse-disabled state short-circuits all mouse effects. No new input parser,
+  FFI surface or syscall was introduced.
+- Tests: `v06_tests.blood` for keymap/settings/transient messages/adaptive
+  layout/modal mouse, `config_tests.blood` for atomic private writes and symlink
+  rejection, and `tests/pty_e2e.py` for end-to-end persistence, expiry, widths,
+  wheel and footer restoration.

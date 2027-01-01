@@ -395,6 +395,16 @@ priv fn draw_terminal_panel(a: App, mut v: tui.View<Msg>) {
     }
 }
 
+priv fn draw_message_footer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    if a.message.len() == 0u64 {
+        return
+    }
+    let ink: tui.InkPen = if a.message_is_error { t.danger } else { t.ok }
+    v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
+        v.text_untrusted(a.message, .{ foreground: ink.foreground, attributes: ink.attributes, width: .Fill, height: .fixed(1) })
+    }
+}
+
 priv fn edit_footer_hints(a: App) -> Vec<tui.kit.KeyHint> {
     let hints: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(16u64)
     let narrow: bool = a.width < 45u64
@@ -925,50 +935,6 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                     footer_hints(a, mut v, hints)
                 }
             }
-        } else if a.mode is .Help {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "↑↓", label: "Scroll" },
-                tui.kit.KeyHint { key: "PgUp/PgDn", label: "Page" },
-                tui.kit.KeyHint { key: "Home/End", label: "Ends" },
-                tui.kit.KeyHint { key: "Esc", label: "Close" },
-            ]
-            footer_hints(a, mut v, hints)
-        } else if a.mode is .SaveReview {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "Y", label: "Save" },
-                tui.kit.KeyHint { key: "N", label: "Cancel" },
-                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
-            ]
-            footer_hints(a, mut v, hints)
-        } else if a.mode is .ExternalChange {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "R", label: "Reload" },
-                tui.kit.KeyHint { key: "K", label: "Keep mine" },
-                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
-            ]
-            footer_hints(a, mut v, hints)
-        } else if a.mode is .Recover {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "↑↓", label: "Select" },
-                tui.kit.KeyHint { key: "R", label: "Restore" },
-                tui.kit.KeyHint { key: "D", label: "Discard" },
-                tui.kit.KeyHint { key: "Esc", label: "Keep" },
-            ]
-            footer_hints(a, mut v, hints)
-        } else if a.mode is .Palette {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "↑↓", label: "Choose" },
-                tui.kit.KeyHint { key: "Enter", label: "Run" },
-                tui.kit.KeyHint { key: "Esc", label: "Close" },
-            ]
-            footer_hints(a, mut v, hints)
-        } else if a.mode is .Themes {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "↑↓", label: "Preview" },
-                tui.kit.KeyHint { key: "Enter", label: "Apply" },
-                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
-            ]
-            footer_hints(a, mut v, hints)
         } else if a.mode is .GoToLine {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Enter", label: "Go" },
@@ -1009,11 +975,17 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
             prompt_footer(a, mut v, "Save as: ", a.prompt, hints)
+        } else if a.mode is .Palette {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "↑↓", label: "Choose" },
+                tui.kit.KeyHint { key: "Enter", label: "Run" },
+                tui.kit.KeyHint { key: "Esc", label: "Close" },
+            ]
+            footer_hints(a, mut v, hints)
+        } else if a.mode is .Themes || a.mode is .Recover || a.mode is .Help || a.mode is .Settings || a.mode is .SaveReview || a.mode is .ExternalChange {
+            draw_message_footer(a, mut v, t)
         } else if a.message.len() > 0u64 {
-            let ink = if a.message_is_error { t.danger } else { t.ok }
-            v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
-                v.text_untrusted(a.message, .{ foreground: ink.foreground, attributes: ink.attributes, width: .Fill, height: .fixed(1) })
-            }
+            draw_message_footer(a, mut v, t)
         } else if a.mode is .Edit {
             let hints: Vec<tui.kit.KeyHint> = edit_footer_hints(a)
             footer_hints(a, mut v, hints)

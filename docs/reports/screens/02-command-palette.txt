@@ -24,7 +24,7 @@
             │   Toggle comment     Ctrl+/    comment or uncomment selected lines       │
             │   Toggle wrap        Alt+Z     wrap long lines visually                  │
             │   Move line up       Alt+Up    move the current line or selection up     │
-            │   Move line down     Alt+Down  move the current line or selection down   │
-            │   Terminal           Ctrl+T    open or focus the terminal panel          │
+            │ ↓ 4 more below                                                           │
             │                                                                          │
- ↑↓ Choose  ╰──────────────────────────────────────────────────────────────────────────╯
+            ╰──────────────────────────────────────────────────────────────────────────╯
+ ↑↓ Choose  Enter Run  Esc Close

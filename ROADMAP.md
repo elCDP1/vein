@@ -75,7 +75,7 @@ Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.
 - Named checkpoints.
 - Saving files that require root.
 - Undo history as a navigable timeline.
-- Tabs, quick open and custom key bindings.
+- Tabs and quick open.
 - Linux packaging.
 - Windows support (possible future target; not worked on now).
 
@@ -114,3 +114,36 @@ Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.
 
 Out of 0.5.0-alpha: Hyprland theme import, bracket closing, Windows layer,
 per-hunk save selection, side-by-side diff. No tag or release is published yet.
+
+## v0.6 - settings, keybindings, transient messages and adaptive diffs (implemented, 0.6.0-alpha)
+
+- Centralized `Settings` screen from `Ctrl+P`: Appearance (theme, color depth,
+  custom colors), Behavior (mouse, visual wrap, review before save) and
+  Keyboard (view, assign, unbind, restore one default or all defaults). Strict
+  TOML validation, atomic 0600 writes, unknown-key/type rejection and
+  preservation of existing values.
+- Persistent custom global shortcuts in `[keys]`: rebind, swap on conflict,
+  unbind (action remains in Commands/Help), restore one default or all
+  defaults. Defaults are preserved; unsupported chords, invalid syntax and
+  duplicate conflicts are rejected. Commands, F1 help and the footer show the
+  effective shortcuts. Full keymap is exported and reloaded between sessions.
+- Transient footer messages: 3 s normal, 5 s recoverable errors/warnings, using
+  the monotonic clock and the existing event loop; new messages replace and
+  restart the timer; expiry restores contextual shortcuts; persistent integrity
+  warnings stay visible.
+- Adaptive diff dialogs for save review and external changes: wider text/code
+  area, separated key/action hints, one or two footer rows, tested at 40, 50,
+  60, 80 and 120 columns, low heights and resizes. Colors, borders and diff
+  content are unchanged; the Myers algorithm and the no-Git constraint remain.
+- Modal dialogs draw their own footer, removing duplicate editor-footer
+  shortcuts; persistent messages remain visible.
+- Mouse wheel scrolling in diff dialogs and modal lists through official
+  terminal mouse events, with `mouse = false` respected. No ANSI parser, FFI
+  or syscall was added.
+- Tests for expiry/replacement/restoration, settings persistence/validation,
+  keybinding conflicts/swap/unbind/restore, adaptive dimensions, modal mouse
+  and footer deduplication; PTY coverage and regenerated real captures.
+
+Out of 0.6.0-alpha: Hyprland theme import, bracket closing, Windows layer,
+per-hunk save selection, side-by-side diff and cross-platform packaging. No tag
+or release is published yet.

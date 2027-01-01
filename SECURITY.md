@@ -3,7 +3,7 @@
 ## Supported versions
 
 Only the latest state of the `linux` branch (and the `main` core it builds on)
-is supported. v0.2 through v0.5 are implemented and unreleased; `0.5.0-alpha`
+is supported. v0.2 through v0.6 are implemented and unreleased; `0.6.0-alpha`
 is the package version in `package.blood`, and no tag or release has been
 published.
 
@@ -63,7 +63,48 @@ should be reported to the Blood project.
   unchanged. Parent directories and the environment variables that select the
   config and state directories are trusted.
 - Theme preview changes only the drawn colors; `settings.toml` is written
-  atomically with mode 0600 only when a theme is applied.
+  atomically (temporary file, sync, rename) with mode 0600 whenever a setting
+  changes, not only when a theme is applied. Symlinked or non-regular settings
+  files and symlinked configuration directories are rejected on save; invalid
+  settings are not overwritten. Unknown keys, wrong types, invalid shortcuts and
+  duplicate conflicts reject the whole file or the pending UI change.
+- A keybinding conflict is resolved explicitly (unbind the other action or
+  swap) and never leaves an action unreachable: unbound actions remain in
+  Commands and F1 help. Defaults are restored from the last Keyboard row or
+  with `R`.
+- Saving a symlink follows its target by design, including a broken symlink
+  whose target does not exist yet. This applies to documents and to the
+  validated settings file path, which is additionally rejected when it is a
+  symlink.
+
+## v0.6 controls and tests
+
+- The centralized Settings screen is pure core UI plus the existing strict
+  TOML parser and atomic writer. `[keys]` values are normalized, validated
+  against supported chords and checked for duplicate conflicts before being
+  accepted; the full keymap is exported in `settings.toml`. Invalid files keep
+  the previous configuration and are not replaced.
+- Conflict resolution is explicit: unbind the previous owner or swap the two
+  shortcuts. Unbinding leaves the command reachable from Commands/Help and the
+  action not silently lost. Restore defaults is a separate explicit action.
+- Transient footer timers use the monotonic clock and the existing event loop;
+  persistent integrity warnings (`message_until == 0`) are never expired by the
+  timer. Expiry only clears transient text and redraws.
+- Diff/external text remains sanitized and clipped; dialog width changes affect
+  layout and clipping only, not diff content. Mouse wheel handling reuses
+  parsed terminal mouse events and existing list geometry; it does not add a
+  parser, FFI or syscall and is ignored when mouse is disabled.
+- Tests: `v06_tests.blood` (keymap normalization/validation, settings parsing
+  and conflicts, transient expiry/replacement/restoration, persistent warnings,
+  settings keyboard flows, rebinding/dispatch/unbound commands, adaptive widths
+  40–120, low height/resize, modal mouse and footer deduplication),
+  `config_tests.blood` (atomic/private/symlink rejection), `usability_tests.blood`
+  (version consistency), and `tests/pty_e2e.py` (real settings/keybinding
+  persistence and conflicts, footer expiry, diff widths/wheel, modal mouse).
+  Security review of this change found no unresolved high findings; residual
+  risks are the trusted environment/config/state paths, the documented
+  recheck-to-rename window without compare-and-swap, and operator-privileged
+  shell access already covered by v0.5.
 
 ## v0.5 controls and tests
 

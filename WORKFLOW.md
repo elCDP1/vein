@@ -143,3 +143,21 @@ If something looks like a compiler, `std` or tooling bug:
 3. Tell the user and publish nothing (issues, commits in external repos,
    releases).
 4. If it blocks the task, continue with the rest and report it.
+
+## 13. v0.6 closure checklist
+
+Before merging a v0.6 closure:
+
+- Verify transient footer expiry, replacement and restoration with deterministic
+  tests, including persistent warnings that must not expire.
+- Verify Settings persistence/validation, keybinding conflicts, swap/unbind and
+  default restoration, and that unbound actions remain in Commands/Help.
+- Verify diff dialogs at 40, 50, 60, 80 and 120 columns, low heights and
+  resizes, with one or two footer rows and unchanged colors/diff content.
+- Verify mouse wheel behavior only through official Blood/terminal mouse events;
+  document it as unsupported when the terminal/protocol cannot deliver it.
+- Run the full main/linux command set from `WORKFLOW.md` section 6, regenerate
+  PTY captures from the real binary, update `README.md`, `CHANGELOG.md`,
+  `ROADMAP.md`, `SECURITY.md`, `INSTALLATION.md` and this workflow if needed,
+  and write `docs/reports/2027-01-01-v0.6.md` with real commands, results,
+  limitations, commits/SHAs and CI status.

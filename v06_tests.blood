@@ -508,3 +508,26 @@ test "modal mouse scrolls, hovers and clicks controls while respecting mouse off
     assert App.handle_event(mut f, v6_mouse(terminal.MOUSE_SCROLL_DOWN, 0u8, 20u32, 10u32), []) == Effect.None
     assert f.help_scroll == held
 }
+
+test "modal dialogs keep their own footer instead of duplicating the editor footer" {
+    let h: App = App.new("f.txt", "hello", 80u64, 30u64)
+    assert v6_press(mut h, terminal.KEY_F1, 0u8) == Effect.Redraw
+    let help_app = v6_draw(h, 80u64, 30u64)
+    assert help_app.contains("Shortcuts")
+    assert help_app.contains("Esc Close")
+    assert !help_app.row(29).contains("Esc Close")
+
+    let s: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut s)
+    let settings_app = v6_draw(s, 80u64, 24u64)
+    assert settings_app.contains("Settings")
+    assert settings_app.contains("Esc Close")
+    assert !settings_app.row(23).contains("Y Save and quit")
+
+    let d: App = App.new("f.txt", "", 80u64, 24u64)
+    v6_diff_fixture(mut d)
+    let diff_app = v6_draw(d, 80u64, 24u64)
+    assert diff_app.contains("Review changes")
+    assert diff_app.contains("Y Save")
+    assert !diff_app.row(23).contains("Y Save")
+}
