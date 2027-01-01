@@ -84,6 +84,38 @@ pub fn visual_col_at(line: str, byte_col: u64, tab_width: u64) -> u64 {
     cell
 }
 
+/// Byte offset of the cluster or tab under visual `cell` (0-based). A cell
+/// inside a wide glyph maps to the start of that glyph; cells past the end map
+/// to `line.len()`.
+pub fn byte_at_visual_col(line: str, cell: u64, tab_width: u64) -> u64 {
+    let step: u64 = if tab_width == 0u64 { TAB_WIDTH } else { tab_width }
+    let c = 0u64
+    let i = 0u64
+    while i < line.len() {
+        if line.byte(i) == 9u8 {
+            let advance: u64 = step - (c % step)
+            if cell < c + advance {
+                return i
+            }
+            c += advance
+            i += 1u64
+        } else {
+            let w: u64 = cluster_width_at(line, i)
+            if cell < c + w {
+                return i
+            }
+            c += w
+            let end: u64 = cluster_end_at(line, i)
+            if end <= i {
+                i += 1u64
+            } else {
+                i = end
+            }
+        }
+    }
+    line.len()
+}
+
 /// Visual width of the whole line in cells, with tab stops of `tab_width`.
 pub fn visual_width(line: str, tab_width: u64) -> u64 {
     visual_col_at(line, line.len(), tab_width)

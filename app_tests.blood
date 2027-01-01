@@ -96,11 +96,13 @@ test "alt+s opens save as with the current path and escape cancels" {
     assert b.path == "keep.txt"
 }
 
-test "ctrl+q and ctrl+c quit when clean" {
+test "ctrl+q quits when clean and ctrl+c never quits" {
     let a: App = App.new("f.txt", "abc", 80u64, 24u64)
     assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Quit
     let b: App = App.new("f.txt", "abc", 80u64, 24u64)
-    assert press(mut b, 'c', terminal.MOD_CTRL) == Effect.Quit
+    assert press(mut b, 'c', terminal.MOD_CTRL) == Effect.None
+    assert b.mode is Mode.Edit
+    assert !b.should_quit()
 }
 
 test "dirty quit asks, escape cancels and n discards" {
@@ -110,7 +112,9 @@ test "dirty quit asks, escape cancels and n discards" {
     assert a.mode is Mode.ConfirmQuit
     assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
     assert a.mode is Mode.Edit
-    assert press(mut a, 'c', terminal.MOD_CTRL) == Effect.Redraw
+    assert press(mut a, 'c', terminal.MOD_CTRL) == Effect.None
+    assert a.mode is Mode.Edit
+    assert press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
     assert a.mode is Mode.ConfirmQuit
     assert press(mut a, 'n', 0u8) == Effect.Quit
     assert a.should_quit()
@@ -333,7 +337,7 @@ test "command palette filters, navigates and runs commands" {
     let a: App = App.new("f.txt", "hello", 80u64, 24u64)
     assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
     assert a.mode is Mode.Palette
-    assert a.palette_matches.len() == 8u64
+    assert a.palette_matches.len() == 17u64
     let cmds: Vec<tui.CommandSpec> = App.commands()
     assert cmds[0].shortcut == "Ctrl+S"
     assert cmds[1].shortcut == "Alt+S"
@@ -342,7 +346,7 @@ test "command palette filters, navigates and runs commands" {
     assert press(mut a, terminal.KEY_UP, 0u8) == Effect.Redraw
     assert a.palette_index == 0u64
     assert press(mut a, terminal.KEY_UP, 0u8) == Effect.Redraw
-    assert a.palette_index == 7u64
+    assert a.palette_index == 16u64
     assert press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
     assert a.palette_index == 0u64
     for ch in "undo".chars() {
