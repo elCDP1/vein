@@ -109,7 +109,7 @@ If not everything fits, trim from the right; never break a hint.
 - If the file changed on disk, show a diff and offer reload, keep mine or
   cancel. Never overwrite silently.
 
-## Syntax highlighting (v0.3)
+## Syntax highlighting (v0.3, implemented)
 
 ```
   main.c   [C]  ● modified                                        12:5
@@ -122,22 +122,32 @@ If not everything fits, trim from the right; never break a hint.
 │  6  }                                                                │
 │                                                                      │
 └──────────────────────────────────────────────────────────────────────┘
- Ctrl+S Save   Ctrl+F Find   Ctrl+P Commands   Ctrl+T Terminal
+ Ctrl+S Save   Ctrl+F Find   Alt+S Save as   Ctrl+Z Undo   Ctrl+Q Quit
 ```
 
-- Language name always visible in the status bar between brackets (`[C]`,
-  `[Python]`, `[Blood]`, `[Rattle]`, `[Markdown]`…). Never rely on color only.
-- Each language has its own distinct palette: keywords, strings, comments,
-  numbers, functions and types use different colors.
-- The active language accent is used as a mark in the status bar.
-- Legible in truecolor and 256 colors: if the terminal lacks truecolor, use a
-  256-color version of the same palette with good contrast.
-- Colors are read from a TOML file (`~/.config/vein/colors.toml` or similar,
-  to be fixed at implementation). Editing the file and reloading (or
-  restarting) applies colors without recompiling.
+- The language label is always visible in the header between brackets
+  (`[C]`, `[C++]`, `[Python]`, `[Blood]`, `[Java]`, `[Rattle]`,
+  `[Markdown]`, `[Text]`...). In basic mode the label appears on the warning
+  line. Never rely on color alone.
+- Language detection is by file extension, case-insensitively. Unsupported
+  extensions use plain `[Text]`.
+- Highlighted languages: C, C++ (basic C compatibility lexer), Rust, Python,
+  JavaScript, TypeScript, Blood, TOML, YAML, JSON and shell. Java, Rattle
+  (`.rt`) and Markdown are detected and labeled but stay plain text.
+- Each language has its own tone palette: keywords, strings, comments,
+  numbers, functions and types. Built-in themes are `Blood Dark` and
+  `Paper Light`; `colors.toml` adds the `Custom` theme.
+- Legible in truecolor, 256 colors, 16 colors and monochrome. The depth is
+  selected in `settings.toml` (`auto`, `mono`, `c16`, `c256`, `truecolor`);
+  `auto` follows the terminal capability. Monochrome drops colors but keeps
+  text attributes and the language label.
+- Configuration lives in `$VEIN_CONFIG_DIR`, else `$XDG_CONFIG_HOME/vein`,
+  else `~/.config/vein`. `colors.toml` is read-only (limit 256 KiB) and
+  `settings.toml` is limited to 4 KiB. Unknown keys, bad colors, symlinks and
+  non-regular files are rejected; errors keep the previous palette.
 
-```
-# Example colors.toml (draft)
+```toml
+# colors.toml (read-only)
 [interface]
 background = "#101014"
 text = "#e6e6f0"
@@ -148,33 +158,48 @@ keyword = "#ff79c6"
 string = "#f1fa8c"
 comment = "#6272a4"
 number = "#bd93f9"
+function = "#8be9fd"
 type = "#8be9fd"
 ```
 
-- Language coverage rule (see `docs/ARQUITECTURA.md`): C, C++, Java, Rust,
-  Python, JavaScript, Blood, Rattle (`.rt`), YAML, TOML, JSON, Markdown and
-  shell.
-
-## Theme selector (v0.3)
-
-```
-┌  Themes ────────────────────────────────────────────────────────────┐
-│ >                                                                   │
-├───────────────────────────────┬─────────────────────────────────────┤
-│   › Blood (dark)              │  1  # Title                         │
-│     Night                     │  2  normal text                     │
-│     Paper (light)             │  3  // comment                      │
-│     Hyprland                  │  4  "string"  123                   │
-│     Automatic                 │                                     │
-│                               │  background text accent error       │
-└───────────────────────────────┴─────────────────────────────────────┘
- ↑↓ Choose   Enter Apply   Tab Preview   Esc Cancel
+```toml
+# settings.toml (written atomically with mode 0600 on apply)
+theme = "Blood Dark"
+depth = "auto"
 ```
 
-- The preview on the right uses the highlighted theme live, without saving.
-- `Enter` applies and saves the choice; `Esc` returns to the previous theme.
-- "Hyprland" only appears on Linux when Hyprland data exists; otherwise a
-  one-line explanation is shown and nothing breaks.
+- `Ctrl+G` opens the theme panel; `Ctrl+R` reloads configuration from disk
+  without restarting. Both actions also appear in the command palette with
+  their shortcuts.
+- Redraws and theme changes reuse the lazy highlight cache; `draw` never
+  lexes. Edits invalidate only from the changed row.
+
+## Theme panel (v0.3, implemented)
+
+```
+┌ Themes ──────────────────────────────────────────────────────────┐
+│ › Blood Dark  (active)                                           │
+│   Paper Light                                                    │
+│   Custom                                                         │
+│ Preview                                                          │
+│ # Title                                                          │
+│ normal text                                                      │
+│ // comment                                                       │
+│ "string"  123  fn run  int                                       │
+│ ↑↓ Choose   Enter Apply   Esc Cancel                             │
+└──────────────────────────────────────────────────────────────────┘
+ ↑↓ Preview   Enter Apply   Esc Cancel
+```
+
+- The panel lists the built-in themes and `Custom` when `colors.toml` is
+  valid.
+- `↑↓` moves the selection and previews that theme live (colors and the sample
+  update). The active theme and `settings.toml` do not change until `Enter`.
+- `Enter` applies the theme and saves it to `settings.toml`; `Esc` restores
+  the previous active theme and closes the panel.
+- On narrow terminals the list and the sample strip stay in one column.
+- Hyprland theme import, "Automatic" desktop theme and the terminal background
+  follow option are v0.4 planned work, not part of v0.3.
 
 ## Terminal panel (v0.4)
 
@@ -213,8 +238,8 @@ type = "#8be9fd"
 - File text never uses the accent color for its whole background.
 - Colors come from theme tokens (`ui.tokens` / `tui.Theme`) or the color TOML;
   never loose values in code.
-- Respect the terminal background when the theme is "Automatic" (do not paint
-  extra cells).
+- Respect the terminal background when the theme is "Automatic" (v0.4
+  planned; not implemented in v0.3).
 - In syntax highlighting, each language has its own default palette; color is
   not the only language signal (the name is always visible).
 
@@ -222,8 +247,8 @@ type = "#8be9fd"
 
 - Common editor base: `Ctrl+S` save, `Alt+S` save as, `Ctrl+Q` quit,
   `Ctrl+Z` undo, `Ctrl+Y` redo, `Ctrl+F` find, `Ctrl+P` palette (v0.2),
-  `Ctrl+T` terminal panel (v0.4), arrows / `Home` / `End` / `Page Up` /
-  `Page Down`.
+  `Ctrl+G` theme panel, `Ctrl+R` reload colors (v0.3), `Ctrl+T` terminal
+  panel (v0.4), arrows / `Home` / `End` / `Page Up` / `Page Down`.
 - `Ctrl+T` is proposed because it does not conflict with Vein's base shortcuts
   or the terminal flow control (`Ctrl+S`/`Ctrl+Q`). If tabs need it later, it
   changes and always stays in the palette.

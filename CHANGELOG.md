@@ -3,9 +3,49 @@
 All notable changes to Vein are recorded here. The format follows Keep a
 Changelog and the project uses semantic versions.
 
-## [Unreleased] (v0.2)
+## [Unreleased] (v0.2 and v0.3)
+
+### Added (v0.3)
+
+- Syntax highlighting by extension for C, C++ (basic C lexer), Rust, Python,
+  JavaScript/TypeScript, Blood, TOML, YAML, JSON and shell. Java, Rattle and
+  Markdown show their language label and stay plain text.
+- Built-in `Blood Dark` and `Paper Light` themes, per-language tone palettes,
+  optional `Custom` theme from `colors.toml`, and `Mono`/`C16`/`C256`/
+  `Truecolor` depth selection.
+- Strict TOML configuration (`colors.toml` read-only, 256 KiB limit;
+  `settings.toml` 4 KiB limit, atomic 0600 writes); unknown keys and bad
+  colors reject the whole file and keep the previous palette. Symlinked and
+  non-regular config files are rejected.
+- Theme panel (`Ctrl+G`) with live preview, `Enter` to apply and save, `Esc`
+  to cancel; palette commands "Themes" and "Reload colors" (`Ctrl+R`).
+- Lazy line lexing with per-line checkpoints outside `draw` and incremental
+  invalidation from the changed row.
 
 ### Fixed
+
+- Save As target stays pending until the save succeeds; cancelling keeps the
+  original path.
+- Existing read-only files refuse writes, keep the buffer modified and still
+  allow Save As.
+- Recovery journals use canonical absolute path keys; relative, absolute and
+  symlinked equivalents share one recovery and different directories do not
+  collide. Legacy relative entries are reported and kept, not restored.
+- Recovery journals are per session; concurrent instances no longer overwrite
+  or clear each other's recovery, and multiple recoveries report and keep the
+  unoffered entries.
+- Skill installer verifies existing skills against pinned SHA-256 manifests
+  and reports discrepancies without overwriting or deleting foreign
+  directories.
+
+### Changed
+
+- Branch workflow: permanent branches `main`, `linux` (and future `windows`)
+  are never edited directly; all work uses temporary branches merged back.
+- Threat model rewritten with `implemented`/`planned`/`assumption`/
+  `limitation` status for every control.
+
+### Fixed (v0.2)
 
 - Paste in a dialog follows the active mode and never edits the document from
   the command palette, recovery, external-change or save-review dialogs.
@@ -47,6 +87,8 @@ Changelog and the project uses semantic versions.
 - Saving a file with mixed line endings normalizes them to the detected style.
 
 ## [0.1.0] - 2026-12-31
+
+Package version only; no tag or release has been published for this version.
 
 ### Added
 

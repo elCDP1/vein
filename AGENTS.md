@@ -25,12 +25,23 @@ This repository is a Blood package (`package.blood` plus `.blood` files). Run
 
 ## Branches
 
+Permanent branches:
+
 - `main`: common core. Never contains operating-system code.
 - `linux`: `main` plus the Linux layer. Builds the unpacked `vein` binary.
-- Feature branches are short and start from `main`, or from `linux` for
-  platform work.
+- `windows`: reserved for a future Windows layer. It does not exist yet and
+  must not be created now.
 
-`main` is merged into `linux`, never the other way.
+Temporary branches are mandatory for all work. Never commit directly on a
+permanent branch: create a temporary branch (`feature/...`, `fix/...`,
+`docs/...`, `integration/...`) from the target permanent branch, commit there,
+and merge it back. Keep only permanent branches at the end; delete only your
+own temporary branches after they are verified and merged. Do not delete
+branches or content that belong to the user.
+
+`main` is merged into `linux`, never the other way. A platform change that
+belongs to the core goes to a branch from `main`, is merged into `main`, and
+then `main` is merged into `linux`.
 
 ## Language
 
@@ -45,7 +56,10 @@ This repository is a Blood package (`package.blood` plus `.blood` files). Run
 - Every fixed bug gets a test. Use only temporary files in tests.
 - If something looks like a Blood bug, create a minimal reproduction, tell the
   user, and do not publish anything.
-- Do not use `--force` on shared branches.
+- Do not use `--force` on shared branches and do not rewrite shared history.
+- Do not create tags or releases unless the user asks.
+- Run `sh scripts/install-skills.sh` to verify local skills against the pinned
+  SHA-256 manifest; it never overwrites existing directories.
 
 ## Read next
 
@@ -54,5 +68,6 @@ This repository is a Blood package (`package.blood` plus `.blood` files). Run
 - `docs/IDEAS.md`: evaluated ideas.
 - `docs/UI.md`: interface sketches and rules.
 - `docs/ARQUITECTURA.md`: what goes in `main` and what goes in `linux`.
+- `docs/THREAT_MODEL.md`: assets, surfaces and controls with their status.
 - `.agents/skills/vein-ui/SKILL.md`: interface rules before changing UI.
-- `.agents/SKILLS.md`: local skills and how to install them.
+- `.agents/SKILLS.md`: local skills and how to install and verify them.
