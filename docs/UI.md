@@ -274,3 +274,22 @@ depth = "auto"
   and scroll; the terminal panel receives the new size.
 - All external text (file name, lines, shell output) goes through
   `terminal.sanitize` or `v.text_untrusted`.
+
+## v0.4 editing controls
+
+- `Shift+arrows`, `Shift+Home/End`, `Ctrl+A`: selection (highlighted with the
+  theme selection background).
+- `Ctrl+C`, `Ctrl+X`, `Ctrl+V`: copy, cut, paste; paste tries OSC 52 read and
+  falls back to the internal clipboard with a notice.
+- `Ctrl+left/right`, `Ctrl+Backspace/Delete`, `Ctrl+Home/End`: word movement,
+  word deletion, document start/end.
+- `Ctrl+L`: go to line; `Ctrl+P` palette includes Replace, Select all, Indent,
+  Unindent, Toggle mouse, Copy, Cut and Paste.
+- `Tab` with selection indents, `Shift+Tab` unindents; `Enter` keeps auto-indent.
+- Mouse: click to place cursor, drag to select, wheel to scroll vertically or
+  horizontally. `mouse = false` in `settings.toml` disables it.
+- Header shows language, modified marker, EOL and visual `Ln`/`Col`; footers
+  show mode-specific hints. Review and external-change dialogs show cached line
+  diffs.
+- Palette has 17 entries; when they do not fit, two rows are reserved for
+  scroll indicators.

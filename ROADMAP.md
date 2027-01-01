@@ -81,3 +81,24 @@ Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.
 - Mouse selection and system clipboard, tabs, custom key bindings.
 - Linux packaging.
 - Windows support (possible future target; not worked on now).
+
+## v0.3.1 - editing polish and safety (implemented)
+
+- Visual tabs at four columns, separate visual/logical coordinates, reverse
+  cursor, dynamic palette, adaptive footers, WCAG contrast checks and preview
+  lexing.
+- Session advisory locking, open-file warning, multiple recovery selector, safe
+  journal transfer and recovery disabling when canonicalization fails.
+
+## v0.4 - editing and performance (implemented)
+
+- Selection, clipboard with OSC 52, word editing, auto-indent, indent/unindent,
+  replace with confirmation, mouse selection and wheel, `Ctrl+L` go to line.
+- Incremental `HighlightCache`, deferred journaling with bounded maximum delay
+  and signal flush, cached review/external diffs, reproducible benchmark.
+- Seeded edit fuzzing against undo/redo snapshot models and invariants.
+
+## v0.5 - integrated terminal (planned)
+
+- Integrated terminal panel is not part of this release and remains planned for
+  v0.5. No terminal code is included in v0.4.

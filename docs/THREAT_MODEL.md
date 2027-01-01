@@ -301,3 +301,15 @@ Status labels used in this document:
 - `[implemented]` Local skills are verified with SHA-256 against
   `scripts/skills.sha256` by `scripts/install-skills.sh`; existing skill
   directories are never overwritten or deleted by the script.
+
+## v0.4 updates
+
+- Clipboard read is restricted to explicit paste, a 150 ms deadline, bounded
+  size and sanitization before insertion; unsupported or failed reads fall back
+  to the internal clipboard with a message.
+- Deferred journaling adds a bounded loss window on `SIGKILL`/power loss before
+  the 250 ms debounce or 1 s maximum flush; normal exits, saves and catchable
+  signals flush pending text.
+- Terminal mouse sequences are ignored outside Edit mode and when disabled;
+  wide glyph and tab mapping uses the display byte mapper.
+- No integrated terminal or shell execution exists in v0.4.

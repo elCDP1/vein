@@ -99,3 +99,10 @@ the goal is to fit them into a small, discoverable editor.
 - **Vim-style modes:** against "simple, no modes to memorize".
 - **Own plugin system:** too much complexity and dependencies; core first.
 - **LSP and smart autocomplete:** useful, but far from v0.1 and expensive.
+
+## Deferred beyond v0.4
+
+- Integrated terminal panel (v0.5).
+- Multi-cursor editing, folding and plugin lexers remain ideas only.
+- Real terminal OSC 52 clipboard interoperability needs manual verification on
+  each terminal emulator; automated PTY tests inject protocol replies.
