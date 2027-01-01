@@ -1,75 +1,429 @@
-// Minimal line diff for review and external-change dialogs. Pure logic.
+// Minimal line diff (Myers) for review and external-change dialogs. Pure logic.
 namespace vein
 
-pub struct DiffLine {
+pub const DIFF_CONTEXT: u64 = 3u64
+pub const DIFF_MAX_EDITS: u64 = 2048u64
+pub const DIFF_MAX_TRACE_CELLS: u64 = 4000000u64
+pub const DIFF_MAX_LINES: u64 = 100000u64
+
+/// A row in the diff view. `kind` is 0 context, 1 removed, 2 added, 3 hunk
+/// header. `intra_start..intra_end` is the changed byte range for paired
+/// removed/added lines. Line numbers are 1-based, 0 when not present.
+pub struct DiffRow {
     pub kind: u8,
     pub text: str,
+    pub old_line: u64,
+    pub new_line: u64,
+    pub intra_start: u64,
+    pub intra_end: u64,
+}
+
+@derive(Copy)
+pub struct DiffHunk {
+    pub old_start: u64,
+    pub old_count: u64,
+    pub new_start: u64,
+    pub new_count: u64,
+    pub header_row: u64,
 }
 
 pub struct DiffResult {
-    pub lines: Vec<DiffLine>,
+    pub rows: Vec<DiffRow>,
+    pub all_rows: Vec<DiffRow>,
+    pub hunks: Vec<DiffHunk>,
     pub removed: u64,
     pub added: u64,
+    pub eol_changed: bool,
+    pub old_eol: str,
+    pub new_eol: str,
+    pub final_newline_changed: bool,
+    pub old_ends_with_newline: bool,
+    pub new_ends_with_newline: bool,
+    pub whitespace_changed: bool,
+    pub exceeded: bool,
+    pub reason: str,
 }
 
-/// Builds a line diff by trimming the common prefix and suffix. Lines are
-/// compared after splitting the text into buffer lines (line endings hidden).
+priv fn exceeded_result(old_buf: Buffer, new_buf: Buffer, reason: str) -> DiffResult {
+    DiffResult {
+        rows: Vec.new<DiffRow>(),
+        all_rows: Vec.new<DiffRow>(),
+        hunks: Vec.new<DiffHunk>(),
+        removed: 0u64,
+        added: 0u64,
+        eol_changed: old_buf.eol != new_buf.eol,
+        old_eol: old_buf.eol.clone(),
+        new_eol: new_buf.eol.clone(),
+        final_newline_changed: old_buf.ends_with_newline != new_buf.ends_with_newline,
+        old_ends_with_newline: old_buf.ends_with_newline,
+        new_ends_with_newline: new_buf.ends_with_newline,
+        whitespace_changed: false,
+        exceeded: true,
+        reason: reason.clone(),
+    }
+}
+
+priv fn trailing_space_count(s: str) -> u64 {
+    let n = 0u64
+    let i: u64 = s.len()
+    while i > 0u64 {
+        let b: u8 = s.byte(i - 1u64)
+        if b == 32u8 || b == 9u8 {
+            n += 1u64
+            i -= 1u64
+        } else {
+            break
+        }
+    }
+    n
+}
+
+priv fn intra_range(old_line: str, new_line: str) -> (u64, u64, u64) {
+    let a: u64 = old_line.len()
+    let b: u64 = new_line.len()
+    let min_len: u64 = if a < b { a } else { b }
+    let prefix = 0u64
+    while prefix < min_len && old_line.byte(prefix) == new_line.byte(prefix) {
+        prefix += 1u64
+    }
+    let suffix = 0u64
+    while suffix < min_len - prefix && old_line.byte(a - 1u64 - suffix) == new_line.byte(b - 1u64 - suffix) {
+        suffix += 1u64
+    }
+    let start_limit: u64 = if prefix == 0u64 { 0u64 } else { prefix - 1u64 }
+    let p = if prefix == 0u64 { 0u64 } else { start_limit }
+    let mut_p = p
+    while mut_p > 0u64 && (!old_line.is_char_boundary(mut_p) || !new_line.is_char_boundary(mut_p)) {
+        mut_p -= 1u64
+    }
+    let mut_s = a - suffix
+    while mut_s < a && !old_line.is_char_boundary(mut_s) {
+        mut_s += 1u64
+    }
+    let mut_s2 = b - suffix
+    while mut_s2 < b && !new_line.is_char_boundary(mut_s2) {
+        mut_s2 += 1u64
+    }
+    let old_end = if mut_s < mut_p { mut_p } else { mut_s }
+    let new_end = if mut_s2 < mut_p { mut_p } else { mut_s2 }
+    (mut_p, old_end, new_end)
+}
+
+/// Builds a minimal line diff with Myers O(ND). Diffs above the edit or
+/// memory limit return `exceeded = true` with a reason and no rows.
 pub fn diff_lines(old_text: str, new_text: str) -> DiffResult {
     let old_buf: Buffer = Buffer.from_text(old_text)
     let new_buf: Buffer = Buffer.from_text(new_text)
     let old_lines: Vec<str> = old_buf.lines
     let new_lines: Vec<str> = new_buf.lines
-    let old_n: u64 = old_lines.len()
-    let new_n: u64 = new_lines.len()
-    let min_n: u64 = if old_n < new_n { old_n } else { new_n }
-    let prefix: u64 = 0u64
-    while prefix < min_n && old_lines[prefix] == new_lines[prefix] {
-        prefix += 1u64
+    let n: u64 = old_lines.len()
+    let m: u64 = new_lines.len()
+    if n > DIFF_MAX_LINES || m > DIFF_MAX_LINES {
+        return exceeded_result(old_buf, new_buf, "diff too large: more than 100000 lines")
     }
-    let suffix: u64 = 0u64
-    while suffix < min_n - prefix && old_lines[old_n - 1u64 - suffix] == new_lines[new_n - 1u64 - suffix] {
-        suffix += 1u64
+    let max: u64 = n + m
+    let vlen: u64 = 2u64 * max + 1u64
+    let offset: i64 = max.to_i64()
+    let v: Vec<i64> = Vec.with_capacity<i64>(vlen)
+    for _ in 0..vlen {
+        v.push(0i64)
     }
-    let out: Vec<DiffLine> = Vec.with_capacity<DiffLine>(old_n + new_n)
-    let removed: u64 = 0u64
-    let added: u64 = 0u64
-    for i in 0..prefix {
-        out.push(DiffLine { kind: 0u8, text: new_lines[i].clone() })
+    v[(offset + 1i64).to_u64()] = 0i64
+    let trace: Vec<Vec<i64>> = Vec.new<Vec<i64>>()
+    let ni: i64 = n.to_i64()
+    let mi: i64 = m.to_i64()
+    let found = false
+    let dist: u64 = 0u64
+    let d: u64 = 0u64
+    let limit: u64 = if max < DIFF_MAX_EDITS { max } else { DIFF_MAX_EDITS }
+    while d <= limit && !found {
+        let cells: u64 = (d + 1u64) * vlen
+        if cells > DIFF_MAX_TRACE_CELLS {
+            return exceeded_result(old_buf, new_buf, "diff too large: memory limit reached")
+        }
+        let snap: Vec<i64> = Vec.with_capacity<i64>(vlen)
+        for j in 0..vlen {
+            snap.push(v[j])
+        }
+        trace.push(snap)
+        let di: i64 = d.to_i64()
+        let mut_k: i64 = -di
+        while mut_k <= di {
+            let k: i64 = mut_k
+            let mut_x: i64 = 0i64
+            if k == -di || (k != di && v[(offset + k - 1i64).to_u64()] < v[(offset + k + 1i64).to_u64()]) {
+                mut_x = v[(offset + k + 1i64).to_u64()]
+            } else {
+                mut_x = v[(offset + k - 1i64).to_u64()] + 1i64
+            }
+            let mut_y: i64 = mut_x - k
+            while mut_x < ni && mut_y < mi && old_lines[mut_x.to_u64()] == new_lines[mut_y.to_u64()] {
+                mut_x += 1i64
+                mut_y += 1i64
+            }
+            v[(offset + k).to_u64()] = mut_x
+            if mut_x >= ni && mut_y >= mi {
+                found = true
+                break
+            }
+            mut_k += 2i64
+        }
+        if found {
+            dist = d
+        } else {
+            d += 1u64
+        }
     }
-    let old_mid_end: u64 = old_n - suffix
-    for i in prefix..old_mid_end {
-        out.push(DiffLine { kind: 1u8, text: old_lines[i].clone() })
-        removed += 1u64
+    if !found {
+        let reason: str = if max > DIFF_MAX_EDITS {
+            "diff too large: more than 2048 changed lines"
+        } else {
+            "diff too large: time or memory limit reached"
+        }
+        return exceeded_result(old_buf, new_buf, reason)
     }
-    let new_mid_end: u64 = new_n - suffix
-    for i in prefix..new_mid_end {
-        out.push(DiffLine { kind: 2u8, text: new_lines[i].clone() })
-        added += 1u64
+    let rev: Vec<DiffRow> = Vec.with_capacity<DiffRow>(n + m)
+    let mut_x: i64 = ni
+    let mut_y: i64 = mi
+    let mut_d: i64 = dist.to_i64()
+    while mut_d > 0i64 {
+        let vt: Vec<i64> = trace[mut_d.to_u64()]
+        let k: i64 = mut_x - mut_y
+        let prev_k: i64 = if k == -mut_d || (k != mut_d && vt[(offset + k - 1i64).to_u64()] < vt[(offset + k + 1i64).to_u64()]) {
+            k + 1i64
+        } else {
+            k - 1i64
+        }
+        let prev_x: i64 = vt[(offset + prev_k).to_u64()]
+        let prev_y: i64 = prev_x - prev_k
+        while mut_x > prev_x && mut_y > prev_y {
+            let text: str = old_lines[(mut_x - 1i64).to_u64()].clone()
+            rev.push(DiffRow { kind: 0u8, text, old_line: 0u64, new_line: 0u64, intra_start: 0u64, intra_end: 0u64 })
+            mut_x -= 1i64
+            mut_y -= 1i64
+        }
+        if mut_x == prev_x {
+            let text: str = new_lines[(mut_y - 1i64).to_u64()].clone()
+            rev.push(DiffRow { kind: 2u8, text, old_line: 0u64, new_line: 0u64, intra_start: 0u64, intra_end: 0u64 })
+            mut_y -= 1i64
+        } else {
+            let text: str = old_lines[(mut_x - 1i64).to_u64()].clone()
+            rev.push(DiffRow { kind: 1u8, text, old_line: 0u64, new_line: 0u64, intra_start: 0u64, intra_end: 0u64 })
+            mut_x -= 1i64
+        }
+        mut_d -= 1i64
     }
-    for i in (new_mid_end)..new_n {
-        out.push(DiffLine { kind: 0u8, text: new_lines[i].clone() })
+    while mut_x > 0i64 && mut_y > 0i64 {
+        let text: str = old_lines[(mut_x - 1i64).to_u64()].clone()
+        rev.push(DiffRow { kind: 0u8, text, old_line: 0u64, new_line: 0u64, intra_start: 0u64, intra_end: 0u64 })
+        mut_x -= 1i64
+        mut_y -= 1i64
     }
-    DiffResult { lines: out, removed, added }
+    while mut_x > 0i64 {
+        let text: str = old_lines[(mut_x - 1i64).to_u64()].clone()
+        rev.push(DiffRow { kind: 1u8, text, old_line: 0u64, new_line: 0u64, intra_start: 0u64, intra_end: 0u64 })
+        mut_x -= 1i64
+    }
+    while mut_y > 0i64 {
+        let text: str = new_lines[(mut_y - 1i64).to_u64()].clone()
+        rev.push(DiffRow { kind: 2u8, text, old_line: 0u64, new_line: 0u64, intra_start: 0u64, intra_end: 0u64 })
+        mut_y -= 1i64
+    }
+    let ops: Vec<DiffRow> = Vec.with_capacity<DiffRow>(rev.len())
+    let i: u64 = rev.len()
+    while i > 0u64 {
+        i -= 1u64
+        let r: DiffRow = rev[i]
+        ops.push(DiffRow { kind: r.kind, text: r.text.clone(), old_line: 0u64, new_line: 0u64, intra_start: 0u64, intra_end: 0u64 })
+    }
+
+    let numbered: Vec<DiffRow> = Vec.with_capacity<DiffRow>(ops.len())
+    let old_pos = 1u64
+    let new_pos = 1u64
+    let removed = 0u64
+    let added = 0u64
+    let whitespace_changed = false
+    for j in 0..ops.len() {
+        let r: DiffRow = ops[j]
+        let ol: u64 = if r.kind == 2u8 { 0u64 } else { old_pos }
+        let nl: u64 = if r.kind == 1u8 { 0u64 } else { new_pos }
+        if r.kind != 2u8 {
+            old_pos += 1u64
+        }
+        if r.kind != 1u8 {
+            new_pos += 1u64
+        }
+        if r.kind == 1u8 {
+            removed += 1u64
+        }
+        if r.kind == 2u8 {
+            added += 1u64
+        }
+        if r.kind != 0u8 && trailing_space_count(r.text) > 0u64 {
+            whitespace_changed = true
+        }
+        numbered.push(DiffRow {
+            kind: r.kind,
+            text: r.text.clone(),
+            old_line: ol,
+            new_line: nl,
+            intra_start: 0u64,
+            intra_end: 0u64,
+        })
+    }
+
+    // Pair contiguous removed/added blocks to mark the changed bytes in each line.
+    let k = 0u64
+    while k < numbered.len() {
+        if numbered[k].kind != 1u8 {
+            k += 1u64
+            continue
+        }
+        let del_start: u64 = k
+        while k < numbered.len() && numbered[k].kind == 1u8 {
+            k += 1u64
+        }
+        let add_start: u64 = k
+        while k < numbered.len() && numbered[k].kind == 2u8 {
+            k += 1u64
+        }
+        let del_count: u64 = add_start - del_start
+        let add_count: u64 = k - add_start
+        let pairs: u64 = if del_count < add_count { del_count } else { add_count }
+        for p in 0..pairs {
+            let oi: u64 = del_start + p
+            let ni2: u64 = add_start + p
+            let old_line: str = numbered[oi].text.clone()
+            let new_line: str = numbered[ni2].text.clone()
+            let (pre, old_end, new_end) = intra_range(old_line, new_line)
+            // Store the changed range in each row's own byte coordinates.
+            numbered[oi].intra_start = pre
+            numbered[oi].intra_end = old_end
+            numbered[ni2].intra_start = pre
+            numbered[ni2].intra_end = new_end
+        }
+    }
+
+    // Build hunks with context and hunk header rows.
+    let hs: Vec<u64> = Vec.new<u64>()
+    let he: Vec<u64> = Vec.new<u64>()
+    let cur_s = 0u64
+    let cur_e = 0u64
+    let have = false
+    let total_rows: u64 = numbered.len()
+    for j in 0..total_rows {
+        if numbered[j].kind == 0u8 {
+            continue
+        }
+        let s: u64 = if j > DIFF_CONTEXT { j - DIFF_CONTEXT } else { 0u64 }
+        let e: u64 = if j + DIFF_CONTEXT + 1u64 < total_rows { j + DIFF_CONTEXT + 1u64 } else { total_rows }
+        if !have {
+            cur_s = s
+            cur_e = e
+            have = true
+        } else if s <= cur_e {
+            if e > cur_e {
+                cur_e = e
+            }
+        } else {
+            hs.push(cur_s)
+            he.push(cur_e)
+            cur_s = s
+            cur_e = e
+        }
+    }
+    if have {
+        hs.push(cur_s)
+        he.push(cur_e)
+    }
+
+    let out: Vec<DiffRow> = Vec.new<DiffRow>()
+    let hunks: Vec<DiffHunk> = Vec.new<DiffHunk>()
+    for h in 0..hs.len() {
+        let s: u64 = hs[h]
+        let e: u64 = he[h]
+        let old_before = 0u64
+        let new_before = 0u64
+        for j in 0..s {
+            if numbered[j].kind != 2u8 {
+                old_before += 1u64
+            }
+            if numbered[j].kind != 1u8 {
+                new_before += 1u64
+            }
+        }
+        let old_count = 0u64
+        let new_count = 0u64
+        for j in s..e {
+            if numbered[j].kind != 2u8 {
+                old_count += 1u64
+            }
+            if numbered[j].kind != 1u8 {
+                new_count += 1u64
+            }
+        }
+        let old_start: u64 = if old_count == 0u64 { old_before } else { old_before + 1u64 }
+        let new_start: u64 = if new_count == 0u64 { new_before } else { new_before + 1u64 }
+        let header_row: u64 = out.len()
+        let header: str = "@@ -${old_start},${old_count} +${new_start},${new_count} @@"
+        out.push(DiffRow {
+            kind: 3u8,
+            text: header,
+            old_line: 0u64,
+            new_line: 0u64,
+            intra_start: 0u64,
+            intra_end: 0u64,
+        })
+        for j in s..e {
+            let r: DiffRow = numbered[j]
+            out.push(DiffRow {
+                kind: r.kind,
+                text: r.text.clone(),
+                old_line: r.old_line,
+                new_line: r.new_line,
+                intra_start: r.intra_start,
+                intra_end: r.intra_end,
+            })
+        }
+        hunks.push(DiffHunk { old_start, old_count, new_start, new_count, header_row })
+    }
+
+    DiffResult {
+        rows: out,
+        all_rows: numbered,
+        hunks,
+        removed,
+        added,
+        eol_changed: old_buf.eol != new_buf.eol,
+        old_eol: old_buf.eol.clone(),
+        new_eol: new_buf.eol.clone(),
+        final_newline_changed: old_buf.ends_with_newline != new_buf.ends_with_newline,
+        old_ends_with_newline: old_buf.ends_with_newline,
+        new_ends_with_newline: new_buf.ends_with_newline,
+        whitespace_changed,
+        exceeded: false,
+        reason: "",
+    }
 }
 
-/// First index in the diff that is not unchanged content.
+/// First row in the diff that is not context or a hunk header.
 pub fn diff_first_change(d: DiffResult) -> u64 {
-    for i in 0..d.lines.len() {
-        if d.lines[i].kind != 0u8 {
+    for i in 0..d.rows.len() {
+        if d.rows[i].kind == 1u8 || d.rows[i].kind == 2u8 {
             return i
         }
     }
-    d.lines.len()
+    d.rows.len()
 }
 
 /// Reconstructs the old (when `old` is true) or new lines from a diff.
 priv fn diff_reconstruct(d: DiffResult, old: bool) -> Vec<str> {
-    let out: Vec<str> = Vec.with_capacity<str>(d.lines.len())
-    for i in 0..d.lines.len() {
-        let line: DiffLine = d.lines[i]
-        let keep: bool = if old { line.kind != 2u8 } else { line.kind != 1u8 }
+    let out: Vec<str> = Vec.with_capacity<str>(d.all_rows.len())
+    for i in 0..d.all_rows.len() {
+        let row: DiffRow = d.all_rows[i]
+        let keep: bool = if old { row.kind != 2u8 } else { row.kind != 1u8 }
         if keep {
-            out.push(line.text.clone())
+            out.push(row.text.clone())
         }
     }
     out
