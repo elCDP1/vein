@@ -337,6 +337,38 @@ priv fn draw_rich_line(
     }
 }
 
+priv fn draw_terminal_panel(a: App, mut v: tui.View<Msg>) {
+    let ph: u64 = App.terminal_panel_height(a)
+    if ph == 0u64 {
+        return
+    }
+    let rows: u64 = App.terminal_content_rows(a)
+    let total: u64 = a.terminal_lines.len()
+    let end: u64 = if total > a.terminal_scroll { total - a.terminal_scroll } else { 0u64 }
+    let start: u64 = if end > rows { end - rows } else { 0u64 }
+    v.col_keyed("terminal", width: .Fill, height: .fixed(ph.to_u16()), background: v.theme().base, clip: true) { mut v =>
+        let t = v.theme()
+        let state: str = if a.terminal_running { "running" } else if a.terminal_exited { "exited" } else { "idle" }
+        let focus: str = if a.terminal_focus { "•" } else { "" }
+        let title_part: str = if a.terminal_title.len() > 0u64 { "  ${a.terminal_title}" } else { "" }
+        let scroll_part: str = if a.terminal_scroll > 0u64 { "  scroll +${a.terminal_scroll}" } else { "" }
+        let head: str = " Terminal ${focus} [${a.terminal_shell}] ${state}${title_part}${scroll_part}"
+        let head_bg = if a.terminal_focus { t.selected } else { t.raised }
+        let head_fg = if a.terminal_focus { t.accent.foreground } else { t.text.foreground }
+        v.row_keyed("terminal-head", width: .Fill, height: .fixed(1), background: head_bg, padding: .x(1)) { mut v =>
+            v.text_untrusted(clip_cells(terminal.sanitize(head), a.width), .{ foreground: head_fg, bold: true, width: .Fill, height: .fixed(1) })
+        }
+        for i in 0..rows {
+            let idx: u64 = start + i
+            let line: str = if idx < end { a.terminal_lines[idx] } else { "" }
+            let shown: str = clip_cells(terminal.sanitize(line), a.width)
+            v.row_keyed("terminal-row", width: .Fill, height: .fixed(1), background: t.base) { mut v =>
+                v.text_untrusted(shown, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+            }
+        }
+    }
+}
+
 fn draw_basic(a: App, mut v: tui.View<Msg>) {
     let t = v.theme()
     let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
@@ -358,6 +390,9 @@ fn draw_basic(a: App, mut v: tui.View<Msg>) {
             v.rich(.{ foreground: t.text.foreground, background: t.base, width: .Fill, height: .fixed(1) }) { mut v =>
                 paint_visible(mut v, line, runs, a.scroll_left, clip_cols, cursor, cursor_style, sel, t.selected, find_spans(a, row), t.selected)
             }
+        }
+        if a.terminal_open {
+            draw_terminal_panel(a, mut v)
         }
         if a.height > 1u64 {
             v.spacer(.Fill, .Fill)
@@ -736,7 +771,21 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 }
             }
         }
-        if a.mode is .SaveReview {
+        if a.terminal_open {
+            draw_terminal_panel(a, mut v)
+        }
+        if a.mode is .TerminalConfirm {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "Y", label: "Confirm" },
+                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
+            ]
+            footer_hints(a, mut v, hints)
+        } else if a.mode is .Edit && a.terminal_open && a.terminal_focus {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "Ctrl+T", label: "Leave panel" },
+            ]
+            footer_hints(a, mut v, hints)
+        } else if a.mode is .SaveReview {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Y", label: "Save" },
                 tui.kit.KeyHint { key: "N", label: "Cancel" },
@@ -1050,6 +1099,32 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             }
             let more: str = if lines.len() > max_rows { "  ${a.help_scroll + 1u64}–${if a.help_scroll + max_rows < lines.len() { a.help_scroll + max_rows } else { lines.len() }} of ${lines.len()}" } else { "" }
             v.text("↑↓ Scroll  PgUp/PgDn Page  Home/End  Esc Close${more}", .{ foreground: t.accent.foreground, width: .Fill, height: .fixed(1) })
+        }
+    }
+    if a.mode is .TerminalConfirm {
+        let vw: u64 = a.width
+        let dlg_w: u16 = if vw > 56u64 { 52u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+        v.overlay("terminal-confirm", tui.Overlay {
+            anchor: .Center,
+            width: .fixed(dlg_w),
+            height: .Hug,
+            background: t.overlay,
+            border: .Rounded,
+            border_color: t.border_focus,
+            padding: .xy(1, 1),
+            gap: 0,
+            backdrop: false,
+            trap_focus: false,
+        }) { mut v =>
+            let t = v.theme()
+            v.text("Terminal process running", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
+            if a.terminal_confirm_quit {
+                v.text("Quit Vein and close the running shell?", .{ foreground: t.text.foreground, width: .Fill })
+                v.text("Y Quit anyway   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
+            } else {
+                v.text("Close the terminal panel and stop the shell?", .{ foreground: t.text.foreground, width: .Fill })
+                v.text("Y Close anyway   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
+            }
         }
     }
     if a.mode is .ConfirmQuit {
