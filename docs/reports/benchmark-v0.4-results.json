@@ -1,0 +1,69 @@
+{
+  "commit": "031ace2",
+  "os": "Linux 7.4.0-3-cachyos x86_64",
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400",
+  "toolchain": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+  "terminal": "80x24 PTY",
+  "results": [
+    {
+      "lines": 1000,
+      "bytes": 8890,
+      "iterations": 11,
+      "samples_ms": [
+        0.2,
+        0.3,
+        0.3,
+        0.31,
+        0.32,
+        0.34,
+        0.35,
+        0.36,
+        0.36,
+        0.36,
+        0.36
+      ],
+      "median_ms": 0.34,
+      "p95_ms": 0.36
+    },
+    {
+      "lines": 20000,
+      "bytes": 208890,
+      "iterations": 11,
+      "samples_ms": [
+        1.02,
+        1.03,
+        1.08,
+        1.09,
+        1.1,
+        1.11,
+        1.11,
+        1.11,
+        1.19,
+        1.22,
+        1.25
+      ],
+      "median_ms": 1.11,
+      "p95_ms": 1.25
+    },
+    {
+      "lines": 100000,
+      "bytes": 1088890,
+      "iterations": 11,
+      "samples_ms": [
+        4.26,
+        4.28,
+        4.28,
+        4.29,
+        4.36,
+        4.36,
+        4.37,
+        4.37,
+        4.39,
+        4.48,
+        5.03
+      ],
+      "median_ms": 4.36,
+      "p95_ms": 5.03
+    }
+  ]
+}

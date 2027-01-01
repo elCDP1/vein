@@ -166,3 +166,46 @@ test "highlight lexer handles random lines safely" (seed: u64, mut t: std.Tape) 
         }
     }
 }
+
+test "incremental cache keeps prefix and reuses shifted rows after insert and delete" {
+    let text: str = std.text.repeat("let x = 1;\n", 20u64)
+    let e: Editor = Editor.new(text)
+    let c: HighlightCache = HighlightCache.new(.Rust)
+    c.ensure(e, 19u64)
+    assert c.valid_to == 20u64
+    assert c.lexed == 20u64
+    for _ in 0..5 {
+        let _ = e.move_down()
+    }
+    assert e.insert_newline()
+    assert e.line_count() == 21u64
+    c.ensure(e, 20u64)
+    assert c.valid_to == 21u64
+    assert c.lexed == 21u64
+    assert e.backspace()
+    assert e.line_count() == 20u64
+    c.ensure(e, 19u64)
+    assert c.valid_to == 20u64
+    assert c.lexed == 21u64
+}
+
+test "cache relexes after a state change and does not reset on theme changes or draw" {
+    let e: Editor = Editor.new("/*\nlet x = 1;\n*/\nlet y = 2;\n")
+    let c: HighlightCache = HighlightCache.new(.Rust)
+    c.ensure(e, 3u64)
+    let before: u64 = c.lexed
+    assert before == 4u64
+    let changed: bool = e.replace_range(Cursor { row: 0u64, col: 0u64 }, Cursor { row: 0u64, col: 2u64 }, "//")
+    assert changed
+    c.ensure(e, 3u64)
+    assert c.lexed > before
+    let app: App = App.new("x.rs", "fn f() {\n    let x = 1;\n}\n", 80u64, 24u64)
+    App.ensure_highlight(mut app)
+    let n: u64 = app.highlight.lexed
+    let ta = tui.TestApp.new<Msg>(80u16, 24u16)
+    ta.draw { mut v => draw(app, mut v) }
+    assert app.highlight.lexed == n
+    App.set_depth(mut app, .Mono)
+    App.ensure_highlight(mut app)
+    assert app.highlight.lexed == n
+}
