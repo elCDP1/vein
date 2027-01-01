@@ -70,8 +70,10 @@ test "unnamed buffer saves through the save as prompt" {
     assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
     assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Save
     assert a.mode is Mode.Edit
-    assert a.path == "notes.txt"
+    assert a.path == ""
+    assert a.pending_path == "notes.txt"
     App.finish_save(mut a, true, "")
+    assert a.path == "notes.txt"
     assert !a.editor.is_dirty()
 }
 
@@ -83,6 +85,9 @@ test "alt+s opens save as with the current path and escape cancels" {
     assert press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
     assert press(mut a, '2', 0u8) == Effect.Redraw
     assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Save
+    assert a.path == "old.txt"
+    assert a.pending_path == "old.tx2"
+    App.finish_save(mut a, true, "")
     assert a.path == "old.tx2"
     let b: App = App.new("keep.txt", "abc", 80u64, 24u64)
     assert press(mut b, 's', terminal.MOD_ALT) == Effect.Redraw
@@ -553,4 +558,85 @@ test "dangerous characters set warnings on load and refresh after edits" {
     App.finish_save(mut mixed, true, "")
     assert !mixed.warnings.mixed_eol
     assert App.text_rows(mixed) == 22u64
+}
+
+test "save as keeps the original path until the save succeeds" {
+    let a: App = App.new("one.txt", "one", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "one")
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    assert press(mut a, 's', terminal.MOD_ALT) == Effect.Redraw
+    assert a.mode is Mode.SaveAs
+    for _ in 0..7 {
+        let _ = press(mut a, terminal.KEY_BACKSPACE, 0u8)
+    }
+    for ch in "two.txt".chars() {
+        let code: u32 = ch
+        let _ = press(mut a, code, 0u8)
+    }
+    assert press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Save
+    assert a.path == "one.txt"
+    assert a.pending_path == "two.txt"
+    assert App.has_pending_path(a)
+    assert App.save_target(a) == "two.txt"
+    App.show_save_as_review(mut a, true, "two")
+    assert a.mode is Mode.SaveReview
+    assert a.save_base_text == "two"
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.pending_path == ""
+    assert a.path == "one.txt"
+    assert !App.has_pending_path(a)
+    assert a.message == "Save cancelled"
+    assert a.editor.is_dirty()
+    assert press(mut a, 's', terminal.MOD_CTRL) == Effect.Save
+    assert App.save_target(a) == "one.txt"
+}
+
+test "save as review uses the pending target baseline and commits on success" {
+    let a: App = App.new("one.txt", "one", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "one")
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    a.pending_path = "two.txt"
+    App.show_save_as_review(mut a, true, "old target")
+    assert a.mode is Mode.SaveReview
+    assert a.save_base_text == "old target"
+    assert a.path == "one.txt"
+    assert !App.confirm_save_target(mut a, true, "new target")
+    assert a.mode is Mode.SaveReview
+    assert a.save_base_text == "new target"
+    assert a.message_is_error
+    assert App.confirm_save_target(mut a, true, "new target")
+    assert press(mut a, 'y', 0u8) == Effect.SaveNow
+    assert a.mode is Mode.Edit
+    App.finish_save(mut a, true, "")
+    assert a.path == "two.txt"
+    assert a.pending_path == ""
+    assert a.disk_text == "xone"
+    assert !a.editor.is_dirty()
+    assert a.message == "Saved"
+}
+
+test "failed save as keeps the original path and dirty buffer" {
+    let a: App = App.new("one.txt", "one", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "one")
+    assert press(mut a, 'x', 0u8) == Effect.Redraw
+    a.pending_path = "two.txt"
+    App.show_save_as_review(mut a, false, "")
+    assert press(mut a, 'y', 0u8) == Effect.SaveNow
+    App.finish_save(mut a, false, "disk full")
+    assert a.path == "one.txt"
+    assert a.pending_path == ""
+    assert a.editor.is_dirty()
+    assert a.message == "Save failed: disk full"
+    assert press(mut a, 's', terminal.MOD_CTRL) == Effect.Save
+    assert App.save_target(a) == "one.txt"
+}
+
+test "escape in save as prompt clears a pending target" {
+    let a: App = App.new("one.txt", "one", 80u64, 24u64)
+    a.pending_path = "two.txt"
+    assert press(mut a, 's', terminal.MOD_ALT) == Effect.Redraw
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.pending_path == ""
+    assert a.path == "one.txt"
 }

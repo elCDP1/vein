@@ -36,8 +36,15 @@ pub fn journal_key(path: str) -> str {
     "${std.hash.Xxh64.finish(h)}"
 }
 
+/// Legacy journal file name (one shared entry per path). Kept for reading old
+/// entries and for tests; new sessions use `journal_file_name_session`.
 pub fn journal_file_name(path: str) -> str {
     "journal-${journal_key(path)}.txt"
+}
+
+/// Session-scoped journal file name: each process keeps its own recovery entry.
+pub fn journal_file_name_session(path: str, session: str) -> str {
+    "journal-${journal_key(path)}-${session}.txt"
 }
 
 pub fn journal_encode(path: str, text: str) -> str {
