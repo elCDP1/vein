@@ -33,8 +33,9 @@ terminal output):
 ## Status
 
 No release has been published yet and no release tags exist. The package
-version in `package.blood` is `0.1.0`; v0.2 and v0.3 are implemented on `main`
-and `linux` and remain unreleased (see `CHANGELOG.md`).
+version in `package.blood` is `0.5.0-alpha`; v0.2 through v0.5 are implemented
+on `main` and `linux` and remain unreleased (see `CHANGELOG.md`). The first
+alpha binary is built from the `linux` branch.
 
 ### Implemented (v0.1)
 
@@ -111,18 +112,48 @@ and `linux` and remain unreleased (see `CHANGELOG.md`).
   entries.
 - Hard links are a documented limitation (different paths, separate journals).
 
+### Implemented (v0.5, unreleased: 0.5.0-alpha)
+
+- Correct save-review diff: minimal Myers diff with hunks and context, scrolling
+  (arrows, page, home/end), hunk jump (`Tab`/`Shift+Tab`), hunk counter, line
+  numbers, colors plus `-`/`+`, intra-line highlights, CRLF/LF, final-newline
+  and trailing-space warnings, the same view for external changes, and clear
+  time/memory limits. The diff is pure Blood in `main` (`diff.blood`), not
+  `pkg/diff` (which requires FFI callbacks).
+- Usability: scrollable `F1` help generated from the same command table as the
+  palette; find highlights with counter and case toggle (`Alt+C`); line move
+  (`Alt+Up/Down`), duplicate (`Ctrl+D`) and language-aware comment toggle
+  (`Ctrl+/`); visual wrap (`Alt+Z` and `wrap` setting); `review_before_save`
+  setting (default true); compact dialogs; legacy `0x08` Ctrl+Backspace
+  mapped to Backspace without conflicts.
+- Integrated terminal panel on Linux (`Ctrl+T` or palette `Terminal`): uses
+  `$SHELL` (fallback `/bin/sh`), all keys except `Ctrl+T` go to the shell,
+  `Ctrl+C` reaches the shell, resize and scrollback, clean close/reap without
+  zombies, confirmation when closing/quitting with a running process, shell
+  output filtered through pure `pkg/vt` (OSC 52, titles and malformed
+  sequences never reach the real terminal), and a warning when a terminal
+  command changes the open file on disk. PTY code lives only in the Linux
+  layer (`pkg/pty`).
+- CLI: `vein --version` prints `vein 0.5.0-alpha`; `vein --help` prints usage
+  and options.
+
 ### Planned (not implemented yet)
 
-- v0.4: integrated terminal panel, Hyprland desktop theme import, indentation
-  and bracket closing.
+- Hyprland desktop theme import, indentation and bracket closing.
 - Later: validation of TOML/JSON/YAML on save, secret warnings, named
   checkpoints, and saving files that require root.
 
 ## Requirements
 
-- Linux
+- Linux x86_64 (64-bit x86 CPU; the build uses the baseline x86-64 ISA with
+  SSE2).
+- glibc 2.38 or newer (the distributed binary links dynamically to `libc.so.6`
+  and requires `GLIBC_2.38`).
 - Blood `0.0.28` (`#de7e0ab5`)
 - Clang 16+ (needed by Blood to build native code)
+- An 80x24 terminal or larger is recommended; the minimum supported interface
+  is 40x10. The integrated terminal needs `/dev/ptmx` and a POSIX shell
+  (`$SHELL`, else `/bin/sh`).
 
 ## Installation
 
@@ -271,7 +302,10 @@ See `docs/ARQUITECTURA.md` and `docs/UI.md` for details.
   (implemented).
 - v0.3: configurable syntax highlighting, built-in themes, strict TOML color
   configuration and theme panel (implemented, unreleased).
-- v0.4: integrated terminal panel (planned).
+- v0.4: editing controls, selection, clipboard, mouse, deferred journaling and
+  benchmark (implemented, unreleased).
+- v0.5: diff review, usability, integrated terminal panel and `0.5.0-alpha`
+  (implemented, unreleased).
 - Later: TOML/JSON/YAML validation on save, secret warnings, named checkpoints,
   saving files that require root (planned).
 
@@ -287,11 +321,26 @@ See `ROADMAP.md` for details and `docs/IDEAS.md` for evaluated ideas.
 - `docs/ARQUITECTURA.md`: what goes in `main` and what goes in `linux`.
 - `docs/THREAT_MODEL.md`: assets, surfaces and controls with status.
 - `docs/reports/2027-01-01-v0.3.md`: final v0.3 and integrity report.
+- `docs/reports/2027-01-01-v0.5.md`: v0.5 verification, security review and
+  limitations report.
 - `.agents/SKILLS.md`: local skills and how to install and verify them.
 
 ## License
 
 MIT. See `LICENSE`.
+
+## v0.5 highlights
+
+- Save review and external-change diff viewer: minimal Myers diff, hunks,
+  scrolling, hunk jump, line numbers, colors and intra-line highlighting,
+  EOL/final-newline/trailing-space indicators, limits with a clear message.
+- Help (`F1`) generated from the command table, find matches/counter/case,
+  line move/duplicate/comment, visual wrap, `review_before_save` and `wrap`
+  settings, compact dialogs.
+- Integrated terminal panel (`Ctrl+T`) on Linux with `$SHELL`, filtered shell
+  output, resize, scrollback, confirmation for running processes and disk
+  change warnings.
+- CLI `--version` and `--help`; version `0.5.0-alpha`.
 
 ## v0.4 editing highlights
 

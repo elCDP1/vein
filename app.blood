@@ -29,6 +29,9 @@ pub enum Mode {
     TerminalConfirm,
 }
 
+/// Package version reported by `vein --version`.
+pub const VERSION: str = "0.5.0-alpha"
+
 /// Maximum raw bytes accepted from an OSC 52 clipboard reply. Larger replies
 /// are rejected and the internal clipboard fallback is used.
 pub const CLIPBOARD_READ_MAX_BYTES: u64 = 262144u64

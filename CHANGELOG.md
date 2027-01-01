@@ -3,6 +3,49 @@
 All notable changes to Vein are recorded here. The format follows Keep a
 Changelog and the project uses semantic versions.
 
+## [0.5.0-alpha] - 2027-01-01
+
+First alpha prepared; no tag or release has been published for this version.
+
+### Added
+
+- Save-review and external-change diff viewer: minimal Myers diff with hunks
+  and three lines of context, scroll (arrows/page/Home/End), hunk jump
+  (`Tab`/`Shift+Tab`), hunk counter, old/new line numbers, colors plus `-`/`+`,
+  intra-line highlights, CRLF/LF, final-newline and trailing-space indicators,
+  and clear limits (`DIFF_MAX_EDITS`, `DIFF_MAX_TRACE_CELLS`,
+  `DIFF_MAX_LINES`) that show a message instead of a fake diff. Pure Blood
+  implementation in `diff.blood`; `pkg/diff` was rejected because it requires
+  FFI callbacks.
+- Usability: scrollable `F1` help generated from the palette command table;
+  find match highlights with `pos/total` counter and `Alt+C` case toggle;
+  `Alt+Up/Down` move line, `Ctrl+D` duplicate line, `Ctrl+/` language-aware
+  comment toggle; `Alt+Z` visual wrap and `wrap` setting;
+  `review_before_save` setting (default true); compact dialogs; legacy `0x08`
+  Ctrl+Backspace maps to Backspace.
+- Linux integrated terminal panel (`Ctrl+T` or palette `Terminal`): `$SHELL`
+  (fallback `/bin/sh`), all keys except `Ctrl+T` forwarded to the shell,
+  `Ctrl+C` to the shell, PTY resize and scrollback, clean close/reap without
+  zombies, confirmation when closing/quitting with a running process, shell
+  output parsed by pure `pkg/vt` and sanitized (OSC 52, title and malformed
+  sequences never reach the real terminal), and warning when a terminal
+  command changes the open file on disk.
+- CLI flags `vein --version` (`vein 0.5.0-alpha`) and `vein --help`.
+- Linux x86_64 release workflow with SHA-256 checksum, release notes and
+  known limitations; glibc/CPU requirements documented.
+- Tests: `diff_tests.blood` (two hunks, 20k insertion, reconstruction fuzz,
+  limits, final newline/EOL/trailing spaces), `usability_tests.blood`,
+  `terminal_tests.blood` and PTY coverage for diff scroll/hunks, help, find,
+  line actions, wrap, settings, terminal panel, escape filtering, resize,
+  Ctrl+C, confirmation and reaping.
+- Benchmark v0.5 report and raw results against the v0.4 baseline.
+
+### Changed
+
+- `Effect.Save` honors `review_before_save`; `wrap` is applied from settings.
+- Theme save preserves `review_before_save` and `wrap`.
+- `docs/THREAT_MODEL.md` documents the v0.5 integrated-terminal boundary.
+
 ## [Unreleased] (v0.2 and v0.3)
 
 ### Added (v0.3)
