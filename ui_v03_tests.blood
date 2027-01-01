@@ -1,0 +1,128 @@
+// Screen and key tests for v0.3 highlighting, language label and theme panel.
+namespace vein
+
+test "header and basic mode always show the language label" {
+    let a: App = App.new("main.c", "int main(void) { return 1; }\n", 80u64, 24u64)
+    App.ensure_highlight(mut a)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("main.c")
+    assert app.contains("[C]")
+    assert app.contains("int main(void)")
+    let b: App = App.new("notes.txt", "plain", 80u64, 24u64)
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(b, mut v) }
+    assert app2.contains("[Text]")
+    let small: App = App.new("lib.rs", "fn main() {}", 30u64, 8u64)
+    let app3 = tui.TestApp.new<Msg>(30u16, 8u16)
+    app3.draw { mut v => draw(small, mut v) }
+    assert app3.contains("[Rust]")
+}
+
+test "monochrome and 16-color depths keep the language label and render text" {
+    let a: App = App.new("main.py", "def f():\n    return 1\n", 80u64, 24u64)
+    App.set_depth(mut a, .Mono)
+    App.ensure_highlight(mut a)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("[Python]")
+    assert app.contains("def f():")
+    assert app.contains("return 1")
+    App.set_depth(mut a, .C16)
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(a, mut v) }
+    assert app2.contains("[Python]")
+    assert app2.contains("def f():")
+    App.set_depth(mut a, .C256)
+    let app3 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app3.draw { mut v => draw(a, mut v) }
+    assert app3.contains("[Python]")
+    assert app3.contains("return 1")
+}
+
+test "plain languages still draw their label and content" {
+    let a: App = App.new("Main.java", "public class Main {}\n", 80u64, 24u64)
+    App.ensure_highlight(mut a)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("[Java]")
+    assert app.contains("public class Main {}")
+    let b: App = App.new("README.md", "# Title\n", 80u64, 24u64)
+    App.ensure_highlight(mut b)
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(b, mut v) }
+    assert app2.contains("[Markdown]")
+    assert app2.contains("# Title")
+}
+
+test "theme panel previews with arrows and applies or cancels" {
+    let a: App = App.new("main.c", "int main(void) { return 1; }\n", 80u64, 24u64)
+    App.ensure_highlight(mut a)
+    let open_ev: terminal.Event = terminal.Event.Key { code: 'g', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    assert App.handle_event(mut a, open_ev, []) == Effect.Redraw
+    assert a.mode is Mode.Themes
+    assert a.theme_selection == 0u64
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Themes")
+    assert app.contains("Blood Dark")
+    assert app.contains("Paper Light")
+    assert app.contains("Preview")
+    assert app.contains("↑↓ Choose")
+    let down: terminal.Event = terminal.Event.Key { code: terminal.KEY_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
+    assert App.handle_event(mut a, down, []) == Effect.Redraw
+    assert a.theme_selection == 1u64
+    // Preview changes what is drawn, not the saved active theme yet.
+    assert App.active_theme_name(a) == "Paper Light"
+    assert a.theme_index == 0u64
+    let esc: terminal.Event = terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }
+    assert App.handle_event(mut a, esc, []) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.theme_selection == 0u64
+    assert App.active_theme_name(a) == "Blood Dark"
+    let _ = App.handle_event(mut a, open_ev, [])
+    let _ = App.handle_event(mut a, down, [])
+    let enter: terminal.Event = terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }
+    assert App.handle_event(mut a, enter, []) == Effect.SaveTheme
+    assert a.mode is Mode.Edit
+    assert App.active_theme_name(a) == "Paper Light"
+}
+
+test "reload colors command and custom theme are available in the palette" {
+    let a: App = App.new("main.c", "int main(void) { return 1; }\n", 80u64, 24u64)
+    let text: str = "[interface]\nbackground = \"#000000\"\n[language.C]\nkeyword = \"#ff0000\"\n"
+    let def: ThemeDef = match parse_colors(text) {
+        Result.Ok { value } => value,
+        Result.Err { .. } => { assert false; builtin_themes()[0] },
+    }
+    let ok: bool = App.configure_themes(mut a, Option<ThemeDef>.Some { value: def }, "Custom")
+    assert ok
+    assert App.active_theme_name(a) == "Custom"
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    let open_ev: terminal.Event = terminal.Event.Key { code: 'g', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, open_ev, [])
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(a, mut v) }
+    assert app2.contains("Custom")
+    let esc: terminal.Event = terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, esc, [])
+    let reload: terminal.Event = terminal.Event.Key { code: 'r', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    assert App.handle_event(mut a, reload, []) == Effect.ReloadColors
+    let _ = App.handle_event(mut a, open_ev, [])
+    // The palette lists both view commands with their shortcuts.
+    let _ = App.handle_event(mut a, esc, [])
+    let pal: terminal.Event = terminal.Event.Key { code: 'p', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, pal, [])
+    let app3 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app3.draw { mut v => draw(a, mut v) }
+    for ch in "themes".chars() {
+        let code: u32 = ch
+        let ev: terminal.Event = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+        let _ = App.handle_event(mut a, ev, [])
+    }
+    let app4 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app4.draw { mut v => draw(a, mut v) }
+    assert app4.contains("Themes")
+    assert app4.contains("Ctrl+G")
+}

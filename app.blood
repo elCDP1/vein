@@ -16,6 +16,7 @@ pub enum Mode {
     Recover,
     ExternalChange,
     SaveReview,
+    Themes,
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -26,6 +27,8 @@ pub enum Effect {
     Quit,
     ClearJournal,
     SaveNow,
+    SaveTheme,
+    ReloadColors,
 }
 
 pub struct App {
@@ -54,12 +57,19 @@ pub struct App {
     raw_mixed_eol: bool,
     pub save_base_exists: bool,
     pub save_base_text: str,
+    pub language: Language,
+    pub themes: Vec<ThemeDef>,
+    pub theme_index: u64,
+    pub theme_selection: u64,
+    pub depth: std.sys.ColorDepth,
+    pub highlight: HighlightCache,
     quit_after_save: bool,
     quit_now: bool,
 }
 
 pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
     let detected: Warnings = analyze(content)
+    let lang: Language = detect_language(path)
     App {
         path: path.clone(),
         editor: Editor.new(content),
@@ -86,9 +96,102 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         raw_mixed_eol: detected.mixed_eol,
         save_base_exists: false,
         save_base_text: "",
+        language: lang,
+        themes: builtin_themes(),
+        theme_index: 0u64,
+        theme_selection: 0u64,
+        depth: .Truecolor,
+        highlight: HighlightCache.new(lang),
         quit_after_save: false,
         quit_now: false,
     }
+}
+
+pub fn App.set_depth(mut a: App, depth: std.sys.ColorDepth) {
+    a.depth = depth
+}
+
+/// Installs the built-in themes plus an optional custom theme and selects
+/// `active` by name. Returns false when `active` does not exist.
+pub fn App.configure_themes(mut a: App, custom: Option<ThemeDef>, active: str) -> bool {
+    let list: Vec<ThemeDef> = builtin_themes()
+    if custom is Option.Some { value: def } {
+        list.push(def.clone())
+    }
+    a.themes = list.clone()
+    match find_theme_index(a.themes, active) {
+        Option.Some { value: idx } => {
+            a.theme_index = idx
+            a.theme_selection = idx
+            true
+        }
+        Option.None => false,
+    }
+}
+
+pub fn App.active_theme_def(a: App) -> ThemeDef {
+    let idx: u64 = if a.mode is Mode.Themes { a.theme_selection } else { a.theme_index }
+    let safe: u64 = if idx < a.themes.len() { idx } else { 0u64 }
+    a.themes[safe].clone()
+}
+
+pub fn App.active_theme_name(a: App) -> str {
+    App.active_theme_def(a).name
+}
+
+pub fn App.active_tui_theme(a: App) -> tui.Theme {
+    resolve_theme(App.active_theme_def(a), a.depth)
+}
+
+/// Lexes only the rows visible in the current view. Called by the event loop
+/// before drawing; draw itself never lexes.
+pub fn App.ensure_highlight(mut a: App) {
+    a.highlight.language = a.language
+    let rows: u64 = App.text_rows(a)
+    let want: u64 = a.scroll_top + if rows > 0u64 { rows - 1u64 } else { 0u64 }
+    a.highlight.ensure(a.editor, want)
+}
+
+priv fn App.open_themes(mut a: App) {
+    a.mode = Mode.Themes
+    a.theme_selection = a.theme_index
+    a.message = ""
+    a.message_is_error = false
+}
+
+priv fn App.handle_themes(mut a: App, ev: terminal.Event) -> Effect {
+    let total: u64 = a.themes.len()
+    if total == 0u64 {
+        a.mode = Mode.Edit
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.theme_selection = a.theme_index
+        a.mode = Mode.Edit
+        a.message = "Theme cancelled"
+        a.message_is_error = false
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
+        if a.theme_selection > 0u64 {
+            a.theme_selection -= 1u64
+        } else {
+            a.theme_selection = total - 1u64
+        }
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) {
+        a.theme_selection = (a.theme_selection + 1u64) % total
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        a.theme_index = a.theme_selection
+        a.mode = Mode.Edit
+        a.message = "Theme applied"
+        a.message_is_error = false
+        return Effect.SaveTheme
+    }
+    Effect.None
 }
 
 pub fn App.is_basic(a: App) -> bool {
@@ -164,6 +267,8 @@ pub fn App.commands() -> Vec<tui.CommandSpec> {
         tui.CommandSpec { id: 4u32, title: "Undo", hint: "undo edit", shortcut: "Ctrl+Z", group: "Edit" },
         tui.CommandSpec { id: 5u32, title: "Redo", hint: "redo edit", shortcut: "Ctrl+Y", group: "Edit" },
         tui.CommandSpec { id: 6u32, title: "Quit", hint: "quit editor", shortcut: "Ctrl+Q", group: "File" },
+        tui.CommandSpec { id: 7u32, title: "Themes", hint: "preview and choose a theme", shortcut: "Ctrl+G", group: "View" },
+        tui.CommandSpec { id: 8u32, title: "Reload colors", hint: "reload colors.toml and settings.toml", shortcut: "Ctrl+R", group: "View" },
     ]
     cmds
 }
@@ -229,6 +334,11 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
                 Effect.Quit
             }
         },
+        7u32 => {
+            App.open_themes(mut a)
+            Effect.Redraw
+        },
+        8u32 => Effect.ReloadColors,
         _ => Effect.None,
     }
 }
@@ -468,6 +578,11 @@ pub fn App.finish_save(mut a: App, ok: bool, err: str) {
         if a.pending_path.len() > 0u64 {
             a.path = a.pending_path.clone()
             a.pending_path = ""
+            let next_lang: Language = detect_language(a.path)
+            if next_lang != a.language {
+                a.language = next_lang
+                a.highlight = HighlightCache.new(next_lang)
+            }
         }
         a.editor.mark_saved()
         a.disk_text = a.editor.text()
@@ -651,6 +766,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if a.mode is .SaveReview {
             return App.handle_save_review(mut a, ev)
         }
+        if a.mode is .Themes {
+            return App.handle_themes(mut a, ev)
+        }
         if a.mode is .SaveAs {
             return App.handle_save_as(mut a, ev, code, mods)
         }
@@ -796,6 +914,13 @@ priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         return Effect.Quit
     }
     a.message = ""
+    if tui.matches_chord(tui.chord('g', terminal.MOD_CTRL), ev) {
+        App.open_themes(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord('r', terminal.MOD_CTRL), ev) {
+        return Effect.ReloadColors
+    }
     if tui.matches_chord(tui.chord('f', terminal.MOD_CTRL), ev) {
         a.mode = Mode.Find
         a.find_query = ""

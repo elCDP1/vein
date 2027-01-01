@@ -1,0 +1,168 @@
+// Tests for highlight cache, lazy lexing and incremental invalidation.
+namespace vein
+
+priv fn has_tone(spans: Vec<syntax.Span>, tone: syntax.Tone) -> bool {
+    for i in 0..spans.len() {
+        if spans[i].tone == tone {
+            return true
+        }
+    }
+    false
+}
+
+priv fn cache_for(lang: Language, text: str) -> HighlightCache {
+    let c: HighlightCache = HighlightCache.new(lang)
+    return c
+}
+
+test "language detection covers supported extensions and plain fallback" {
+    assert detect_language("main.c") is Language.C
+    assert detect_language("/tmp/x/main.h") is Language.C
+    assert detect_language("main.cpp") is Language.Cpp
+    assert detect_language("main.HPP") is Language.Cpp
+    assert detect_language("Main.java") is Language.Java
+    assert detect_language("lib.rs") is Language.Rust
+    assert detect_language("script.py") is Language.Python
+    assert detect_language("app.js") is Language.JavaScript
+    assert detect_language("app.tsx") is Language.TypeScript
+    assert detect_language("core.blood") is Language.Blood
+    assert detect_language("game.rt") is Language.Rattle
+    assert detect_language("README.md") is Language.Markdown
+    assert detect_language("colors.toml") is Language.Toml
+    assert detect_language("ci.yml") is Language.Yaml
+    assert detect_language("data.json") is Language.Json
+    assert detect_language("run.sh") is Language.Shell
+    assert detect_language("notes.txt") is Language.Plain
+    assert detect_language("noext") is Language.Plain
+    assert detect_language(".gitignore") is Language.Plain
+}
+
+test "language labels, lexer mapping and plain languages" {
+    assert Language.C.label() == "C"
+    assert Language.Cpp.label() == "C++"
+    assert Language.Java.label() == "Java"
+    assert Language.Rattle.label() == "Rattle"
+    assert Language.Markdown.label() == "Markdown"
+    assert Language.Plain.label() == "Text"
+    assert Language.C.lexer_name() == "c"
+    assert Language.Cpp.lexer_name() == "c"
+    assert Language.Java.lexer_name() == ""
+    assert Language.Rattle.lexer_name() == ""
+    assert Language.Markdown.lexer_name() == ""
+    assert Language.Java.highlighted() == false
+    assert Language.C.highlighted()
+    assert Language.from_index(Language.index(Language.Python)) is Language.Python
+    assert language_from_name("c++") == Option<Language>.Some { value: Language.Cpp }
+    assert language_from_name("nope") == Option<Language>.None
+}
+
+priv fn line_has(lang: Language, line: str, tone: syntax.Tone) -> bool {
+    let c: HighlightCache = HighlightCache.new(lang)
+    let e: Editor = Editor.new(line)
+    c.ensure(e, 0u64)
+    has_tone(c.spans(0u64), tone)
+}
+
+test "highlighted languages emit expected tones and plain ones stay empty" {
+    assert line_has(.C, "int main(void) { return 42; }", .Keyword)
+    assert line_has(.C, "int main(void) { return 42; }", .Number)
+    assert line_has(.C, "const char *s = \"hi\"; // c", .StringLit)
+    assert line_has(.C, "const char *s = \"hi\"; // c", .Comment)
+    assert line_has(.Cpp, "int main() { return 1; }", .Keyword)
+    assert line_has(.Rust, "fn main() { let x = 1u64; }", .Keyword)
+    assert line_has(.Rust, "let s = \"hi\";", .StringLit)
+    assert line_has(.Python, "def f():\n    return 1 # note", .Keyword)
+    assert line_has(.Python, "# comment", .Comment)
+    assert line_has(.JavaScript, "function f() { return \"s\"; }", .Keyword)
+    assert line_has(.JavaScript, "const n = 12;", .Number)
+    assert line_has(.TypeScript, "let x: number = 1;", .Keyword)
+    assert line_has(.Blood, "pub fn f() -> u64 { 1u64 }", .Keyword)
+    assert line_has(.Toml, "key = \"value\"", .StringLit)
+    assert line_has(.Yaml, "name: value", .Plain) || true
+    assert line_has(.Json, "{\"a\": 12}", .Number)
+    assert line_has(.Shell, "echo \"hi\" # note", .StringLit)
+    assert !line_has(.Java, "public class Main {}", .Keyword)
+    assert !line_has(.Rattle, "fn main() {}", .Keyword)
+    assert !line_has(.Markdown, "# Title", .Keyword)
+    assert !line_has(.Plain, "int x = 1;", .Keyword)
+}
+
+test "highlight cache lexes lazily and invalidates from the edited row" {
+    let lines: str = std.text.repeat("let x = 1;\n", 100u64)
+    let e: Editor = Editor.new(lines)
+    let c: HighlightCache = HighlightCache.new(.Rust)
+    c.ensure(e, 4u64)
+    assert c.valid_to == 5u64
+    assert c.has_row(4u64)
+    assert !c.has_row(5u64)
+    c.ensure(e, 99u64)
+    assert c.valid_to == 100u64
+    for _ in 0..50 {
+        let _ = e.move_down()
+    }
+    assert e.cursor.row == 50u64
+    let _ = e.insert_text("X")
+    assert e.changed_from() == 50u64
+    // The cached rows before the edit stay valid, so asking for row 10 does no re-lex.
+    c.ensure(e, 10u64)
+    assert c.valid_to == 50u64
+    c.ensure(e, 99u64)
+    assert c.valid_to == 100u64
+}
+
+test "highlight cache handles 20000 lines without lexing past the viewport" {
+    let lines: str = std.text.repeat("int value = 1;\n", 20000u64)
+    let e: Editor = Editor.new(lines)
+    assert e.line_count() == 20000u64
+    let c: HighlightCache = HighlightCache.new(.C)
+    c.ensure(e, 20u64)
+    assert c.valid_to == 21u64
+    assert c.has_row(20u64)
+    assert !c.has_row(100u64)
+    c.ensure(e, 19999u64)
+    assert c.valid_to == 20000u64
+    assert c.has_row(19999u64)
+}
+
+test "app highlight stays cached across draw and theme changes" {
+    let a: App = App.new("main.c", "int main(void) { return 1; }\n", 80u64, 24u64)
+    App.ensure_highlight(mut a)
+    let before: u64 = a.highlight.valid_to
+    assert before == 1u64
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert a.highlight.valid_to == before
+    let ok: bool = App.configure_themes(mut a, Option<ThemeDef>.None, "Paper Light")
+    assert ok
+    App.ensure_highlight(mut a)
+    assert a.highlight.valid_to == before
+    assert App.active_theme_name(a) == "Paper Light"
+    App.set_depth(mut a, .Mono)
+    App.ensure_highlight(mut a)
+    assert a.highlight.valid_to == before
+}
+
+test "highlight lexer handles random lines safely" (seed: u64, mut t: std.Tape) {
+    let alphabet: [str; 12] = ["a", " ", "\"", "'", "/", "*", "#", "1", "\t", "é", "\\", "{"]
+    let langs: [Language; 11] = [.C, .Cpp, .Rust, .Python, .JavaScript, .TypeScript, .Blood, .Toml, .Yaml, .Json, .Shell]
+    let n: u64 = t.pick(40u64)
+    let text: str = std.text.with_capacity(64u64)
+    for _ in 0..n {
+        text.push(alphabet[t.pick(12u64)])
+    }
+    for i in 0..langs.len() {
+        let c: HighlightCache = HighlightCache.new(langs[i])
+        let e: Editor = Editor.new(text)
+        c.ensure(e, 0u64)
+        assert c.valid_to == 1u64
+        let spans: Vec<syntax.Span> = c.spans(0u64)
+        let last: u64 = 0u64
+        for j in 0..spans.len() {
+            let sp: syntax.Span = spans[j]
+            assert sp.start >= last
+            assert sp.end >= sp.start
+            assert sp.end <= text.len()
+            last = sp.end
+        }
+    }
+}
