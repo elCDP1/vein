@@ -1,4 +1,4 @@
-// Tests for the line diff used by review and external-change dialogs.
+// Tests for the minimal line diff used by review and external-change dialogs.
 namespace vein
 
 priv fn lines_equal(a: Vec<str>, b: Vec<str>) -> bool {
@@ -19,28 +19,119 @@ test "diff shows removed and added middle lines with context" {
     let d: DiffResult = diff_lines(old, new)
     assert d.removed == 1u64
     assert d.added == 1u64
+    assert d.hunks.len() == 1u64
     let old_lines: Vec<str> = Buffer.from_text(old).lines
     let new_lines: Vec<str> = Buffer.from_text(new).lines
     assert lines_equal(diff_reconstruct(d, true), old_lines)
     assert lines_equal(diff_reconstruct(d, false), new_lines)
     let first: u64 = diff_first_change(d)
-    assert d.lines[first].kind == 1u8
-    assert d.lines[first].text == "two"
-    assert d.lines[first + 1u64].kind == 2u8
-    assert d.lines[first + 1u64].text == "TWO"
+    assert d.rows[first].kind == 1u8
+    assert d.rows[first].text == "two"
+    assert d.rows[first + 1u64].kind == 2u8
+    assert d.rows[first + 1u64].text == "TWO"
+    assert d.rows[first].old_line == 2u64
+    assert d.rows[first + 1u64].new_line == 2u64
+    assert d.rows[first].intra_start == 0u64
+    assert d.rows[first].intra_end == 3u64
+    assert d.rows[first + 1u64].intra_start == 0u64
+    assert d.rows[first + 1u64].intra_end == 3u64
 }
 
 test "diff of identical text has no changes and empty text is handled" {
     let same: DiffResult = diff_lines("a\nb\n", "a\nb\n")
     assert same.removed == 0u64
     assert same.added == 0u64
-    assert diff_first_change(same) == same.lines.len()
+    assert same.hunks.len() == 0u64
+    assert diff_first_change(same) == same.rows.len()
     let empty: DiffResult = diff_lines("", "new\nline\n")
     assert empty.removed == 1u64
     assert empty.added == 2u64
     let from_empty: DiffResult = diff_lines("", "")
     assert from_empty.removed == 0u64
     assert from_empty.added == 0u64
+}
+
+test "reproduction 200 lines yields two minimal hunks with real line numbers" {
+    let old_lines: Vec<str> = Vec.with_capacity<str>(200u64)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(200u64)
+    for i in 0..200u64 {
+        old_lines.push("line ${i + 1u64}")
+        if i == 0u64 {
+            new_lines.push("!line 1")
+        } else if i == 189u64 {
+            new_lines.push("?line 190")
+        } else {
+            new_lines.push("line ${i + 1u64}")
+        }
+    }
+    let old_text: str = "${std.text.join(old_lines, "\n")}\n"
+    let new_text: str = "${std.text.join(new_lines, "\n")}\n"
+    let d: DiffResult = diff_lines(old_text, new_text)
+    assert d.removed == 2u64
+    assert d.added == 2u64
+    assert d.hunks.len() == 2u64
+    assert d.exceeded == false
+    assert lines_equal(diff_reconstruct(d, true), Buffer.from_text(old_text).lines)
+    assert lines_equal(diff_reconstruct(d, false), Buffer.from_text(new_text).lines)
+    assert d.rows[diff_first_change(d)].text == "line 1"
+    let last_change: u64 = d.rows.len() - 1u64
+    while last_change > 0u64 && d.rows[last_change].kind != 2u8 {
+        last_change -= 1u64
+    }
+    assert d.rows[last_change].text == "?line 190"
+    assert d.rows[last_change].new_line == 190u64
+}
+
+test "diff detects line endings, final newline and trailing spaces" {
+    let a: DiffResult = diff_lines("a\n", "a\r\n")
+    assert a.eol_changed
+    assert a.old_eol == "\n" && a.new_eol == "\r\n"
+    assert !a.final_newline_changed
+    let b: DiffResult = diff_lines("a", "a\n")
+    assert b.final_newline_changed
+    assert b.old_ends_with_newline == false
+    assert b.new_ends_with_newline
+    let c: DiffResult = diff_lines("a\n", "a   \n")
+    assert c.whitespace_changed
+    assert c.removed == 1u64 && c.added == 1u64
+    let d: DiffResult = diff_lines("a\n", "a")
+    assert d.final_newline_changed
+}
+
+test "20k line diff with a small insertion is minimal and exact" {
+    let old_lines: Vec<str> = Vec.with_capacity<str>(20000u64)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(20001u64)
+    for i in 0..20000u64 {
+        let line: str = "line ${i + 1u64}"
+        old_lines.push(line.clone())
+        new_lines.push(line)
+        if i == 9999u64 {
+            new_lines.push("inserted")
+        }
+    }
+    let old_text: str = "${std.text.join(old_lines, "\n")}\n"
+    let new_text: str = "${std.text.join(new_lines, "\n")}\n"
+    let d: DiffResult = diff_lines(old_text, new_text)
+    assert d.exceeded == false
+    assert d.removed == 0u64
+    assert d.added == 1u64
+    assert d.hunks.len() == 1u64
+    assert lines_equal(diff_reconstruct(d, true), Buffer.from_text(old_text).lines)
+    assert lines_equal(diff_reconstruct(d, false), Buffer.from_text(new_text).lines)
+}
+
+test "diff reports a clear limit instead of faking a huge replacement" {
+    let old_lines: Vec<str> = Vec.with_capacity<str>(3000u64)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(3000u64)
+    for i in 0..3000u64 {
+        old_lines.push("old ${i}")
+        new_lines.push("new ${i}")
+    }
+    let d: DiffResult = diff_lines(std.text.join(old_lines, "\n"), std.text.join(new_lines, "\n"))
+    assert d.exceeded
+    assert d.reason.len() > 0u64
+    assert d.rows.len() == 0u64
+    assert d.removed == 0u64 && d.added == 0u64
 }
 
 test "diff reconstructs random old and new texts" (seed: u64, mut t: std.Tape) {

@@ -394,6 +394,191 @@ priv fn prompt_footer(
     }
 }
 
+priv fn pad_num(n: u64, width: u64) -> str {
+    let s: str = if n == 0u64 { "" } else { "${n}" }
+    let out: str = std.text.with_capacity(width)
+    let pad: u64 = if width > s.len() { width - s.len() } else { 0u64 }
+    for _ in 0..pad {
+        out.push(" ")
+    }
+    out.push(s)
+    out
+}
+
+priv fn eol_name(eol: str) -> str {
+    if eol == "\r\n" { "CRLF" } else { "LF" }
+}
+
+priv fn diff_meta_line(d: DiffResult) -> str {
+    let out: str = std.text.with_capacity(96u64)
+    if d.eol_changed {
+        out.push("Line endings: ${eol_name(d.old_eol)} -> ${eol_name(d.new_eol)}")
+    }
+    if d.final_newline_changed {
+        if out.len() > 0u64 { out.push("   ") }
+        let what: str = if d.new_ends_with_newline { "added" } else { "removed" }
+        out.push("Final newline: ${what}")
+    }
+    if d.whitespace_changed {
+        if out.len() > 0u64 { out.push("   ") }
+        out.push("Trailing spaces: ·")
+    }
+    out
+}
+
+priv fn diff_num_width(d: DiffResult) -> u64 {
+    let max_n = 1u64
+    for i in 0..d.rows.len() {
+        let r: DiffRow = d.rows[i]
+        if r.old_line > max_n { max_n = r.old_line }
+        if r.new_line > max_n { max_n = r.new_line }
+    }
+    digits(max_n)
+}
+
+priv fn trailing_start(s: str) -> u64 {
+    let i: u64 = s.len()
+    while i > 0u64 {
+        let b: u8 = s.byte(i - 1u64)
+        if b == 32u8 || b == 9u8 {
+            i -= 1u64
+        } else {
+            break
+        }
+    }
+    i
+}
+
+priv fn visible_diff_text(s: str) -> (str, bool) {
+    let ts: u64 = trailing_start(s)
+    if ts == s.len() {
+        let same: str = s.clone()
+        return (same, false)
+    }
+    let out: str = std.text.with_capacity(s.len + 8u64)
+    let i = 0u64
+    while i < s.len() {
+        if i >= ts {
+            let b: u8 = s.byte(i)
+            if b == 32u8 {
+                out.push("·")
+            } else if b == 9u8 {
+                out.push("→")
+            } else {
+                out.push(s[i..i + 1u64])
+            }
+            i += 1u64
+        } else {
+            let ce: u64 = cluster_end_at(s, i)
+            out.push(s[i..ce])
+            i = if ce > i { ce } else { i + 1u64 }
+        }
+    }
+    (out, true)
+}
+
+priv fn draw_diff_row(a: App, row: DiffRow, num_w: u64, inner: u64, mut v: tui.View<Msg>) {
+    let t = v.theme()
+    let nums: str = "${pad_num(row.old_line, num_w)} ${pad_num(row.new_line, num_w)} "
+    if row.kind == 3u8 {
+        v.rich(.{ foreground: t.accent.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
+            v.span(clip_cells(terminal.sanitize(row.text), inner), tui.Style { foreground: t.accent.foreground, bold: true })
+        }
+        return
+    }
+    let sign: str = if row.kind == 1u8 { "- " } else if row.kind == 2u8 { "+ " } else { "  " }
+    let row_st: tui.Style = if row.kind == 1u8 {
+        tui.Style { foreground: t.danger.foreground, attributes: t.danger.attributes }
+    } else if row.kind == 2u8 {
+        tui.Style { foreground: t.ok.foreground, attributes: t.ok.attributes }
+    } else {
+        tui.Style { foreground: t.quiet.foreground, attributes: t.quiet.attributes }
+    }
+    let sanitized: str = terminal.sanitize(row.text)
+    let (visible, replaced) = visible_diff_text(sanitized)
+    let prefix_cells: u64 = cells(nums) + 2u64
+    let room: u64 = if inner > prefix_cells { inner - prefix_cells } else { 1u64 }
+    let clipped: str = clip_cells(visible, room)
+    let ds0: u64 = if row.kind == 0u8 || replaced { 0u64 } else { row.intra_start }
+    let de0: u64 = if row.kind == 0u8 || replaced { 0u64 } else { row.intra_end }
+    let ds: u64 = if ds0 > clipped.len() { clipped.len() } else { ds0 }
+    let de: u64 = if de0 > clipped.len() { clipped.len() } else { de0 }
+    let has_intra: bool = de > ds
+    v.rich(.{ foreground: row_st.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
+        v.span(nums, tui.Style { foreground: t.quiet.foreground })
+        v.span(sign, row_st)
+        if has_intra {
+            v.span(clipped[0..ds].clone(), row_st)
+            let hl: tui.Style = style_with_bg(row_st, t.selected)
+            v.span(clipped[ds..de].clone(), hl)
+            v.span(clipped[de..clipped.len()].clone(), row_st)
+        } else {
+            v.span(clipped, row_st)
+        }
+    }
+}
+
+fn draw_diff_dialog(a: App, mut v: tui.View<Msg>, title: str, external: bool) {
+    let d: DiffResult = a.diff_cache
+    let vw: u64 = a.width
+    let dlg_w: u16 = if vw > 88u64 { 84u16 } else if vw > 8u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+    let inner: u64 = if dlg_w > 4u16 { dlg_w.to_u64() - 4u64 } else { 1u64 }
+    let max_rows: u64 = App.diff_visible_rows(a)
+    let num_w: u64 = diff_num_width(d)
+    let meta: str = diff_meta_line(d)
+    let hunk_total: u64 = d.hunks.len()
+    let hunk_pos: u64 = if hunk_total == 0u64 { 0u64 } else if a.diff_hunk_index < hunk_total { a.diff_hunk_index + 1u64 } else { hunk_total }
+    let key: str = if external { "external" } else { "review" }
+    let footer: str = if external {
+        "↑↓ Scroll  PgUp/PgDn Page  Tab Hunk  R Reload  K Keep mine  Esc Cancel"
+    } else {
+        "↑↓ Scroll  PgUp/PgDn Page  Tab Hunk  Y Save  N Cancel  Esc Cancel"
+    }
+    v.overlay(key, tui.Overlay {
+        anchor: .Center,
+        width: .fixed(dlg_w),
+        height: .Hug,
+        background: v.theme().overlay,
+        border: .Rounded,
+        border_color: v.theme().border_focus,
+        padding: .xy(1, 1),
+        gap: 0,
+        backdrop: false,
+        trap_focus: false,
+    }) { mut v =>
+        let t = v.theme()
+        v.text(title, .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
+        if d.exceeded {
+            let why: str = "Cannot show accurate diff: ${d.reason}"
+            v.text_untrusted(clip_cells(why, inner), .{ foreground: t.danger.foreground, width: .Fill, height: .fixed(1) })
+        } else {
+            let counts: str = if hunk_total > 0u64 {
+                "${d.removed} removed, ${d.added} added   hunk ${hunk_pos}/${hunk_total}"
+            } else {
+                "${d.removed} removed, ${d.added} added"
+            }
+            v.text_untrusted(counts, .{ foreground: t.quiet.foreground, width: .Fill, height: .fixed(1) })
+        }
+        if meta.len() > 0u64 {
+            v.text_untrusted(clip_cells(meta, inner), .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1) })
+        }
+        if !d.exceeded {
+            if d.rows.len() == 0u64 {
+                v.text("No line differences", .{ foreground: t.quiet.foreground, width: .Fill, height: .fixed(1) })
+            } else {
+                for i in 0..max_rows {
+                    let idx: u64 = a.diff_scroll + i
+                    if idx >= d.rows.len() {
+                        break
+                    }
+                    draw_diff_row(a, d.rows[idx], num_w, inner, mut v)
+                }
+            }
+        }
+        v.text_untrusted(footer, .{ foreground: t.accent.foreground, width: .Fill, height: .fixed(1) })
+    }
+}
+
 fn draw_editor(a: App, mut v: tui.View<Msg>) {
     let t = v.theme()
     let show_numbers: bool = a.width >= 60u64
@@ -683,82 +868,10 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         }
     }
     if a.mode is .SaveReview {
-        let d: DiffResult = a.diff_cache
-        let vw: u64 = a.width
-        let vh: u64 = a.height
-        let dlg_w: u16 = if vw > 84u64 { 80u16 } else if vw > 8u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
-        let max_rows: u64 = if vh > 14u64 { 10u64 } else if vh > 8u64 { vh - 8u64 } else { 2u64 }
-        let first: u64 = diff_first_change(d)
-        let start: u64 = if first > 2u64 { first - 2u64 } else { 0u64 }
-        v.overlay("review", tui.Overlay {
-            anchor: .Center,
-            width: .fixed(dlg_w),
-            height: .Hug,
-            background: t.overlay,
-            border: .Rounded,
-            border_color: t.border_focus,
-            padding: .xy(1, 1),
-            gap: 1,
-            backdrop: false,
-            trap_focus: false,
-        }) { mut v =>
-            v.text("Review changes", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
-            let counts: str = "${d.removed} removed, ${d.added} added"
-            v.text_untrusted(counts, .{ foreground: t.quiet.foreground, width: .Fill })
-            if first >= d.lines.len() {
-                v.text("No line differences (line endings changed)", .{ foreground: t.quiet.foreground, width: .Fill })
-            } else {
-                for i in 0..max_rows {
-                    let idx: u64 = start + i
-                    if idx >= d.lines.len() {
-                        break
-                    }
-                    let line: DiffLine = d.lines[idx]
-                    let prefix: str = if line.kind == 1u8 { "- " } else if line.kind == 2u8 { "+ " } else { "  " }
-                    let ink = if line.kind == 1u8 { t.danger } else if line.kind == 2u8 { t.ok } else { t.quiet }
-                    v.text_untrusted("${prefix}${line.text}", .{ foreground: ink.foreground, width: .Fill, height: .fixed(1) })
-                }
-            }
-            v.text("Y Save   N Cancel   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
-        }
+        draw_diff_dialog(a, mut v, "Review changes", false)
     }
     if a.mode is .ExternalChange {
-        let d: DiffResult = a.diff_cache
-        let vw: u64 = a.width
-        let vh: u64 = a.height
-        let dlg_w: u16 = if vw > 84u64 { 80u16 } else if vw > 8u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
-        let max_rows: u64 = if vh > 14u64 { 10u64 } else if vh > 8u64 { vh - 8u64 } else { 2u64 }
-        let first: u64 = diff_first_change(d)
-        let start: u64 = if first > 2u64 { first - 2u64 } else { 0u64 }
-        v.overlay("external", tui.Overlay {
-            anchor: .Center,
-            width: .fixed(dlg_w),
-            height: .Hug,
-            background: t.overlay,
-            border: .Rounded,
-            border_color: t.border_focus,
-            padding: .xy(1, 1),
-            gap: 1,
-            backdrop: false,
-            trap_focus: false,
-        }) { mut v =>
-            v.text("File changed on disk", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
-            if first >= d.lines.len() {
-                v.text("No line differences (line endings or metadata changed)", .{ foreground: t.quiet.foreground, width: .Fill })
-            } else {
-                for i in 0..max_rows {
-                    let idx: u64 = start + i
-                    if idx >= d.lines.len() {
-                        break
-                    }
-                    let line: DiffLine = d.lines[idx]
-                    let prefix: str = if line.kind == 1u8 { "- " } else if line.kind == 2u8 { "+ " } else { "  " }
-                    let ink = if line.kind == 1u8 { t.danger } else if line.kind == 2u8 { t.ok } else { t.quiet }
-                    v.text_untrusted("${prefix}${line.text}", .{ foreground: ink.foreground, width: .Fill, height: .fixed(1) })
-                }
-            }
-            v.text("R Reload   K Keep mine   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
-        }
+        draw_diff_dialog(a, mut v, "File changed on disk", true)
     }
     if a.mode is .Recover {
         let vw: u64 = a.width

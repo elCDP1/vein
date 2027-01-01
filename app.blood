@@ -105,6 +105,8 @@ pub struct App {
     pub diff_cache_new: str,
     pub diff_cache_valid: bool,
     pub diff_computations: u64,
+    pub diff_scroll: u64,
+    pub diff_hunk_index: u64,
     quit_after_save: bool,
     quit_now: bool,
 }
@@ -188,11 +190,28 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         replace_count: 0u64,
         dragging: false,
         drag_anchor: Cursor {},
-        diff_cache: DiffResult { lines: Vec.new<DiffLine>(), removed: 0u64, added: 0u64 },
+        diff_cache: DiffResult {
+            rows: Vec.new<DiffRow>(),
+            all_rows: Vec.new<DiffRow>(),
+            hunks: Vec.new<DiffHunk>(),
+            removed: 0u64,
+            added: 0u64,
+            eol_changed: false,
+            old_eol: "",
+            new_eol: "",
+            final_newline_changed: false,
+            old_ends_with_newline: false,
+            new_ends_with_newline: false,
+            whitespace_changed: false,
+            exceeded: false,
+            reason: "",
+        },
         diff_cache_old: "",
         diff_cache_new: "",
         diff_cache_valid: false,
         diff_computations: 0u64,
+        diff_scroll: 0u64,
+        diff_hunk_index: 0u64,
         quit_after_save: false,
         quit_now: false,
     }
@@ -577,6 +596,93 @@ pub fn App.set_disk_state(mut a: App, exists: bool, text: str) {
     a.disk_text = text.clone()
 }
 
+/// Visible diff rows for the current terminal height. Shared by drawing and
+/// key handling so scrolling never drifts from the rendered window.
+pub fn App.diff_visible_rows(a: App) -> u64 {
+    if a.height > 14u64 {
+        10u64
+    } else if a.height > 8u64 {
+        a.height - 8u64
+    } else {
+        2u64
+    }
+}
+
+priv fn App.diff_max_scroll(a: App) -> u64 {
+    let total: u64 = a.diff_cache.rows.len()
+    let vis: u64 = App.diff_visible_rows(a)
+    if total > vis { total - vis } else { 0u64 }
+}
+
+priv fn App.diff_sync_hunk(mut a: App) {
+    let idx = 0u64
+    for h in 0..a.diff_cache.hunks.len() {
+        if a.diff_cache.hunks[h].header_row <= a.diff_scroll {
+            idx = h
+        }
+    }
+    a.diff_hunk_index = idx
+}
+
+priv fn App.diff_scroll_to(mut a: App, target: i64) {
+    let max_scroll: i64 = App.diff_max_scroll(a).to_i64()
+    if target < 0i64 {
+        a.diff_scroll = 0u64
+    } else if target > max_scroll {
+        a.diff_scroll = max_scroll.to_u64()
+    } else {
+        a.diff_scroll = target.to_u64()
+    }
+    App.diff_sync_hunk(mut a)
+}
+
+priv fn App.diff_nav(mut a: App, ev: terminal.Event) -> bool {
+    let cur: i64 = a.diff_scroll.to_i64()
+    let page: i64 = App.diff_visible_rows(a).to_i64()
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
+        App.diff_scroll_to(mut a, cur - 1i64)
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) {
+        App.diff_scroll_to(mut a, cur + 1i64)
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_PAGE_UP, 0u8), ev) {
+        App.diff_scroll_to(mut a, cur - page)
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_PAGE_DOWN, 0u8), ev) {
+        App.diff_scroll_to(mut a, cur + page)
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_HOME, 0u8), ev) {
+        App.diff_scroll_to(mut a, 0i64)
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_END, 0u8), ev) {
+        App.diff_scroll_to(mut a, App.diff_max_scroll(a).to_i64())
+        return true
+    }
+    let total: u64 = a.diff_cache.hunks.len()
+    if total > 0u64 {
+        if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0u8), ev) {
+            let next: u64 = if a.diff_hunk_index + 1u64 < total { a.diff_hunk_index + 1u64 } else { 0u64 }
+            let target: u64 = a.diff_cache.hunks[next].header_row
+            App.diff_scroll_to(mut a, target.to_i64())
+            a.diff_hunk_index = next
+            return true
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_SHIFT), ev) {
+            let next: u64 = if a.diff_hunk_index > 0u64 { a.diff_hunk_index - 1u64 } else { total - 1u64 }
+            let target: u64 = a.diff_cache.hunks[next].header_row
+            App.diff_scroll_to(mut a, target.to_i64())
+            a.diff_hunk_index = next
+            return true
+        }
+    }
+    false
+}
+
 /// Recomputes the review/external diff only when its inputs changed.
 pub fn App.refresh_review_diff(mut a: App) {
     let old_text: str = if a.mode is Mode.ExternalChange { a.disk_text.clone() } else { a.save_base_text.clone() }
@@ -589,6 +695,8 @@ pub fn App.refresh_review_diff(mut a: App) {
     a.diff_cache_new = new_text
     a.diff_cache_valid = true
     a.diff_computations = a.diff_computations + 1u64
+    a.diff_scroll = 0u64
+    a.diff_hunk_index = 0u64
 }
 
 pub fn App.show_save_review(mut a: App) {
@@ -597,6 +705,8 @@ pub fn App.show_save_review(mut a: App) {
     a.save_base_text = a.disk_text.clone()
     a.message = ""
     a.message_is_error = false
+    a.diff_scroll = 0u64
+    a.diff_hunk_index = 0u64
     App.refresh_review_diff(mut a)
 }
 
@@ -608,6 +718,8 @@ pub fn App.show_save_as_review(mut a: App, exists: bool, text: str) {
     a.mode = Mode.SaveReview
     a.message = ""
     a.message_is_error = false
+    a.diff_scroll = 0u64
+    a.diff_hunk_index = 0u64
     App.refresh_review_diff(mut a)
 }
 
@@ -648,6 +760,9 @@ pub fn App.confirm_save_target(mut a: App, exists: bool, text: str) -> bool {
 }
 
 priv fn App.handle_save_review(mut a: App, ev: terminal.Event) -> Effect {
+    if App.diff_nav(mut a, ev) {
+        return Effect.Redraw
+    }
     if letter_chord('y', ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
         a.mode = Mode.Edit
         a.message = ""
@@ -673,10 +788,15 @@ pub fn App.show_external_change(mut a: App, exists: bool, text: str) {
     a.mode = Mode.ExternalChange
     a.message = ""
     a.message_is_error = false
+    a.diff_scroll = 0u64
+    a.diff_hunk_index = 0u64
     App.refresh_review_diff(mut a)
 }
 
 priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
+    if App.diff_nav(mut a, ev) {
+        return Effect.Redraw
+    }
     if letter_chord('r', ev) {
         let reloaded_text: str = a.external_text.clone()
         a.editor = Editor.new(reloaded_text)

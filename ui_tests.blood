@@ -174,6 +174,88 @@ test "save review dialog shows diff, counts and keys" {
     assert app.contains("Esc Cancel")
 }
 
+test "review view shows minimal hunks, scrolls and jumps between hunks" {
+    let old_lines: Vec<str> = Vec.with_capacity<str>(200u64)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(200u64)
+    for i in 0..200u64 {
+        old_lines.push("line ${i + 1u64}")
+        if i == 0u64 {
+            new_lines.push("!line 1")
+        } else if i == 189u64 {
+            new_lines.push("?line 190")
+        } else {
+            new_lines.push("line ${i + 1u64}")
+        }
+    }
+    let old_text: str = "${std.text.join(old_lines, "\n")}\n"
+    let new_text: str = "${std.text.join(new_lines, "\n")}\n"
+    let a: App = App.new("f.txt", new_text, 80u64, 24u64)
+    App.set_disk_state(mut a, true, old_text)
+    App.show_save_review(mut a)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("2 removed, 2 added")
+    assert app.contains("hunk 1/2")
+    assert app.contains("- line 1")
+    assert app.contains("+ !line 1")
+    assert !app.contains("?line 190")
+    let tab: terminal.Event = terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, tab, [])
+    assert a.diff_hunk_index == 1u64
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(a, mut v) }
+    assert app2.contains("hunk 2/2")
+    assert app2.contains("+ ?line 190")
+    let bt: terminal.Event = terminal.Event.Key { code: terminal.KEY_TAB, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, bt, [])
+    assert a.diff_hunk_index == 0u64
+    let pgdn: terminal.Event = terminal.Event.Key { code: terminal.KEY_PAGE_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, pgdn, [])
+    assert a.diff_scroll > 0u64
+    let home: terminal.Event = terminal.Event.Key { code: terminal.KEY_HOME, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, home, [])
+    assert a.diff_scroll == 0u64
+    let last: terminal.Event = terminal.Event.Key { code: terminal.KEY_END, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, last, [])
+    assert a.diff_scroll > 0u64
+}
+
+test "review view shows line ending, final newline and trailing space changes" {
+    let a: App = App.new("f.txt", "a\n", 80u64, 24u64)
+    App.set_disk_state(mut a, true, "a\r\n")
+    App.show_save_review(mut a)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Line endings: CRLF -> LF")
+    let b: App = App.new("f.txt", "a\n", 80u64, 24u64)
+    App.set_disk_state(mut b, true, "a   ")
+    App.show_save_review(mut b)
+    let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    app2.draw { mut v => draw(b, mut v) }
+    assert app2.contains("Final newline: added")
+    assert app2.contains("Trailing spaces: ·")
+    assert app2.contains("·")
+}
+
+test "review view reports a diff limit clearly without faking rows" {
+    let old_lines: Vec<str> = Vec.with_capacity<str>(3000u64)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(3000u64)
+    for i in 0..3000u64 {
+        old_lines.push("old ${i}")
+        new_lines.push("new ${i}")
+    }
+    let old_text: str = std.text.join(old_lines, "\n")
+    let new_text: str = std.text.join(new_lines, "\n")
+    let a: App = App.new("f.txt", new_text, 80u64, 24u64)
+    App.set_disk_state(mut a, true, old_text)
+    App.show_save_review(mut a)
+    assert a.diff_cache.exceeded
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Cannot show accurate diff")
+    assert !app.contains("- old 0")
+}
+
 test "warning banner shows counts and reduces text rows" {
     let a: App = App.new("f.txt", "one​two‮", 80u64, 24u64)
     assert App.text_rows(a) == 21u64
