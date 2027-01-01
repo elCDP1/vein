@@ -140,3 +140,124 @@ test "colors.toml parser handles random text safely" (seed: u64, mut t: std.Tape
     }
     assert accepted
 }
+
+priv fn wcag_lin(v: u8) -> f64 {
+    let x: f64 = v.to_u64().to_f64() / 255.0
+    if x <= 0.03928 {
+        x / 12.92
+    } else {
+        std.f64.pow((x + 0.055) / 1.055, 2.4)
+    }
+}
+
+priv fn wcag_lum(c: Rgb) -> f64 {
+    0.2126 * wcag_lin(c.r) + 0.7152 * wcag_lin(c.g) + 0.0722 * wcag_lin(c.b)
+}
+
+priv fn wcag_ratio(a: Rgb, b: Rgb) -> f64 {
+    let la: f64 = wcag_lum(a)
+    let lb: f64 = wcag_lum(b)
+    let hi: f64 = if la > lb { la } else { lb }
+    let lo: f64 = if la > lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+priv fn xterm_cube_level(ix: u64) -> u8 {
+    match ix {
+        0u64 => 0u8,
+        1u64 => 95u8,
+        2u64 => 135u8,
+        3u64 => 175u8,
+        4u64 => 215u8,
+        _ => 255u8,
+    }
+}
+
+priv fn xterm256_rgb(i: u64) -> Rgb {
+    if i < 16u64 {
+        let base: [Rgb; 16] = [
+            Rgb.new(0u8, 0u8, 0u8),
+            Rgb.new(128u8, 0u8, 0u8),
+            Rgb.new(0u8, 128u8, 0u8),
+            Rgb.new(128u8, 128u8, 0u8),
+            Rgb.new(0u8, 0u8, 128u8),
+            Rgb.new(128u8, 0u8, 128u8),
+            Rgb.new(0u8, 128u8, 128u8),
+            Rgb.new(192u8, 192u8, 192u8),
+            Rgb.new(128u8, 128u8, 128u8),
+            Rgb.new(255u8, 0u8, 0u8),
+            Rgb.new(0u8, 255u8, 0u8),
+            Rgb.new(255u8, 255u8, 0u8),
+            Rgb.new(0u8, 0u8, 255u8),
+            Rgb.new(255u8, 0u8, 255u8),
+            Rgb.new(0u8, 255u8, 255u8),
+            Rgb.new(255u8, 255u8, 255u8),
+        ]
+        return base[i]
+    }
+    if i < 232u64 {
+        let n: u64 = i - 16u64
+        return Rgb.new(xterm_cube_level(n / 36u64), xterm_cube_level((n % 36u64) / 6u64), xterm_cube_level(n % 6u64))
+    }
+    let v: u8 = (8u64 + 10u64 * (i - 232u64)).to_u8()
+    Rgb.new(v, v, v)
+}
+
+priv fn nearest_xterm256(c: Rgb) -> Rgb {
+    let best: u64 = 0u64
+    let best_d: u64 = std.u64.MAX
+    for i in 0..256u64 {
+        let p: Rgb = xterm256_rgb(i)
+        let dr: i64 = c.r.to_i64() - p.r.to_i64()
+        let dg: i64 = c.g.to_i64() - p.g.to_i64()
+        let db: i64 = c.b.to_i64() - p.b.to_i64()
+        let d: u64 = (dr * dr + dg * dg + db * db).to_u64()
+        if d < best_d {
+            best_d = d
+            best = i
+        }
+    }
+    xterm256_rgb(best)
+}
+
+priv fn check_wcag(fg: Rgb, bg: Rgb, threshold: f64) {
+    let direct: f64 = wcag_ratio(fg, bg)
+    assert direct >= threshold
+    let c256: f64 = wcag_ratio(nearest_xterm256(fg), nearest_xterm256(bg))
+    assert c256 >= threshold
+}
+
+test "built-in themes meet WCAG contrast in truecolor and 256-color" {
+    let themes: Vec<ThemeDef> = builtin_themes()
+    for ti in 0..themes.len() {
+        let def: ThemeDef = themes[ti]
+        let ic: InterfaceColors = def.interface
+        assert ic.selection != ic.background
+        // Text and interface colors on the base background.
+        check_wcag(ic.text, ic.background, 4.5)
+        check_wcag(ic.quiet, ic.background, 4.5)
+        check_wcag(ic.accent, ic.background, 4.5)
+        check_wcag(ic.warning, ic.background, 4.5)
+        check_wcag(ic.error, ic.background, 4.5)
+        check_wcag(ic.ok, ic.background, 4.5)
+        // Text and accents on the selection background.
+        check_wcag(ic.text, ic.selection, 4.5)
+        check_wcag(ic.quiet, ic.selection, 4.5)
+        check_wcag(ic.accent, ic.selection, 4.5)
+        check_wcag(ic.warning, ic.selection, 4.5)
+        check_wcag(ic.error, ic.selection, 4.5)
+        check_wcag(ic.ok, ic.selection, 4.5)
+        // Interface borders are large visual components.
+        check_wcag(ic.border, ic.background, 3.0)
+        check_wcag(ic.border_focus, ic.background, 3.0)
+        // Every syntax tone of every language on both backgrounds.
+        for li in 0..def.tones.len() {
+            let tc: ToneColors = def.tones[li]
+            let tones: [Rgb; 6] = [tc.keyword, tc.string_lit, tc.comment, tc.number, tc.function, tc.type_name]
+            for k in 0..tones.len() {
+                check_wcag(tones[k], ic.background, 4.5)
+                check_wcag(tones[k], ic.selection, 4.5)
+            }
+        }
+    }
+}

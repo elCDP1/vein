@@ -1,6 +1,13 @@
 // Terminal drawing for the editor with pkg/tui. Pure view of App state.
 namespace vein
 
+@derive(Copy)
+struct RenderRun {
+    start: u64,
+    end: u64,
+    style: tui.Style,
+}
+
 priv fn digits(n: u64) -> u64 {
     let x: u64 = if n == 0u64 { 1u64 } else { n }
     let d = 0u64
@@ -9,6 +16,46 @@ priv fn digits(n: u64) -> u64 {
         x /= 10u64
     }
     d
+}
+
+priv fn cells(s: str) -> u64 {
+    ui.tokens.str_width_with(s, ui.tokens.WidthMethod.Unicode)
+}
+
+priv fn spaces(n: u64) -> str {
+    let out: str = std.text.with_capacity(n)
+    for _ in 0..n {
+        out.push(" ")
+    }
+    out
+}
+
+/// Cuts `s` to at most `max_cells` display cells, marking truncation with `…`.
+priv fn clip_cells(s: str, max_cells: u64) -> str {
+    if max_cells == 0u64 {
+        return ""
+    }
+    if cells(s) <= max_cells {
+        return s.clone()
+    }
+    let out: str = std.text.with_capacity(s.len)
+    let cell = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let end: u64 = cluster_end_at(s, i)
+        let w: u64 = cluster_width_at(s, i)
+        if cell + w + 1u64 > max_cells {
+            break
+        }
+        out.push(s[i..end])
+        cell += w
+        if end <= i {
+            break
+        }
+        i = end
+    }
+    out.push("…")
+    out
 }
 
 priv fn line_number(row: u64, width: u64) -> str {
@@ -23,60 +70,209 @@ priv fn line_number(row: u64, width: u64) -> str {
     out
 }
 
-priv fn concat_prefix(prefix: str, body: str) -> str {
-    let out: str = std.text.with_capacity(prefix.len + body.len)
-    out.push(prefix)
-    out.push(body)
-    out
+priv fn plain_runs(line: str, style: tui.Style) -> Vec<RenderRun> {
+    let runs: Vec<RenderRun> = Vec.with_capacity<RenderRun>(1u64)
+    runs.push(RenderRun { start: 0u64, end: line.len(), style })
+    runs
 }
 
-priv fn cursor_line(line: str, col: u64) -> str {
-    let c: u64 = if col > line.len() { line.len() } else { col }
-    let out: str = std.text.with_capacity(line.len() + 4u64)
-    out.push(line[0..c])
-    out.push("▏")
-    out.push(line[c..line.len()])
-    out
-}
-
-/// Byte offset of the scalar that starts at or covers display cell `start_cell`.
-priv fn byte_at_cell(line: str, start_cell: u64) -> u64 {
-    if start_cell == 0u64 {
-        return 0u64
+priv fn runs_for_spans(
+    line: str,
+    spans: Vec<syntax.Span>,
+    lang: Language,
+    def: ThemeDef,
+    depth: std.sys.ColorDepth,
+    plain_style: tui.Style,
+) -> Vec<RenderRun> {
+    if spans.len() == 0u64 {
+        return plain_runs(line, plain_style)
     }
-    let i: u64 = 0u64
-    let cell: u64 = 0u64
-    while i < line.len() {
-        let d = std.text.decode_char(line, i)
-        let piece: str = line[i..i + d.len]
-        let w: u64 = ui.tokens.str_width_with(piece, ui.tokens.WidthMethod.Wcwidth)
-        if cell + w > start_cell {
-            break
+    let runs: Vec<RenderRun> = Vec.with_capacity<RenderRun>(spans.len() + 2u64)
+    let pos = 0u64
+    for i in 0..spans.len() {
+        let sp: syntax.Span = spans[i]
+        let s: u64 = if sp.start > line.len() { line.len() } else { sp.start }
+        let e: u64 = if sp.end > line.len() { line.len() } else { sp.end }
+        if s > pos {
+            runs.push(RenderRun { start: pos, end: s, style: plain_style })
+            pos = s
         }
-        cell += w
-        i += d.len
+        if e > pos {
+            let style: tui.Style = tone_style(def, lang, sp.tone, depth)
+            runs.push(RenderRun { start: pos, end: e, style })
+            pos = e
+        }
     }
-    i
+    if pos < line.len() {
+        runs.push(RenderRun { start: pos, end: line.len(), style: plain_style })
+    }
+    if runs.len() == 0u64 {
+        runs.push(RenderRun { start: 0u64, end: line.len(), style: plain_style })
+    }
+    runs
+}
+
+/// Paints the visible cell window `[clip_left, clip_left + clip_cols)` of one
+/// line. Tabs are expanded to spaces with stops of `TAB_WIDTH`;
+/// the buffer text is never changed. The cursor is drawn as a reverse-video
+/// cell over the character (or one reversed space at end of line).
+priv fn paint_visible(
+    mut v: tui.View<Msg>,
+    line: str,
+    runs: Vec<RenderRun>,
+    clip_left: u64,
+    clip_cols: u64,
+    cursor_byte: Option<u64>,
+    cursor_style: tui.Style,
+) {
+    let line_len: u64 = line.len()
+    let limit: u64 = clip_left + clip_cols
+    let cell = 0u64
+    let r = 0u64
+    while r < runs.len() {
+        let run: RenderRun = runs[r]
+        let s: u64 = if run.start > line_len { line_len } else { run.start }
+        let e: u64 = if run.end > line_len { line_len } else { run.end }
+        let i = s
+        while i < e && cell < limit {
+            if line.byte(i) == 9u8 {
+                let tab_end: u64 = cell + (TAB_WIDTH - (cell % TAB_WIDTH))
+                let vis_from: u64 = if cell > clip_left { cell } else { clip_left }
+                let vis_to: u64 = if tab_end < limit { tab_end } else { limit }
+                if vis_to > vis_from {
+                    let w: u64 = vis_to - vis_from
+                    let cur_here: bool = match cursor_byte {
+                        Option.Some { value: cb } => cb == i,
+                        Option.None => false,
+                    }
+                    if cur_here && cell >= clip_left {
+                        v.span(" ", cursor_style)
+                        if w > 1u64 {
+                            v.span(spaces(w - 1u64), run.style)
+                        }
+                    } else {
+                        v.span(spaces(w), run.style)
+                    }
+                }
+                cell = tab_end
+                i += 1u64
+            } else {
+                let ce: u64 = cluster_end_at(line, i)
+                let w: u64 = cluster_width_at(line, i)
+                let vis_from: u64 = if cell > clip_left { cell } else { clip_left }
+                let vis_to: u64 = if cell + w < limit { cell + w } else { limit }
+                let cur_here: bool = match cursor_byte {
+                    Option.Some { value: cb } => cb == i,
+                    Option.None => false,
+                }
+                let style: tui.Style = if cur_here { cursor_style } else { run.style }
+                if w > 0u64 && vis_from == cell && vis_to == cell + w {
+                    let piece: str = line[i..ce].clone()
+                    let clean: str = terminal.sanitize(piece)
+                    v.span(clean, style)
+                } else if w > 0u64 {
+                    if vis_to > vis_from {
+                        v.span(spaces(vis_to - vis_from), style)
+                    }
+                } else if cell >= clip_left && cell < limit {
+                    let piece: str = line[i..ce].clone()
+                    let clean: str = terminal.sanitize(piece)
+                    v.span(clean, style)
+                }
+                cell += w
+                i = if ce > i { ce } else { i + 1u64 }
+            }
+        }
+        r += 1u64
+    }
+    match cursor_byte {
+        Option.Some { value: cb } => {
+            if cb == line_len && cell >= clip_left && cell < limit {
+                v.span(" ", cursor_style)
+            }
+        }
+        Option.None => (),
+    }
+}
+
+priv fn draw_plain_row(
+    a: App,
+    row: u64,
+    line: str,
+    show_numbers: bool,
+    num_width: u64,
+    mut v: tui.View<Msg>,
+) {
+    let t = v.theme()
+    let is_cursor: bool = row == a.editor.cursor.row
+    let bg = if is_cursor { t.selected } else { t.base }
+    let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
+    let cursor_style: tui.Style = tui.Style { foreground: t.accent.foreground, bold: true, reverse: true }
+    let prefix: u64 = if show_numbers { num_width + 2u64 } else { 0u64 }
+    let view_cols: u64 = if a.width > prefix { a.width - prefix } else { 1u64 }
+    let cursor: Option<u64> = if is_cursor { Option<u64>.Some { value: a.editor.cursor.col } } else { Option<u64>.None }
+    v.rich(.{ foreground: t.text.foreground, background: bg, width: .Fill, height: .fixed(1) }) { mut v =>
+        if show_numbers {
+            let num: str = line_number(row, num_width)
+            v.span(terminal.sanitize(num), tui.Style { foreground: t.quiet.foreground })
+        }
+        let runs: Vec<RenderRun> = plain_runs(line, plain_style)
+        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style)
+    }
+}
+
+priv fn draw_rich_line(
+    a: App,
+    def: ThemeDef,
+    row: u64,
+    line: str,
+    show_numbers: bool,
+    num_width: u64,
+    mut v: tui.View<Msg>,
+) {
+    let t = v.theme()
+    let is_cursor: bool = row == a.editor.cursor.row
+    let bg = if is_cursor { t.selected } else { t.base }
+    let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
+    let cursor_style: tui.Style = tui.Style { foreground: t.accent.foreground, bold: true, reverse: true }
+    let prefix: u64 = if show_numbers { num_width + 2u64 } else { 0u64 }
+    let view_cols: u64 = if a.width > prefix { a.width - prefix } else { 1u64 }
+    let cursor: Option<u64> = if is_cursor { Option<u64>.Some { value: a.editor.cursor.col } } else { Option<u64>.None }
+    let spans: Vec<syntax.Span> = if a.language.highlighted() && a.highlight.has_row(row) {
+        a.highlight.spans(row)
+    } else {
+        Vec.new<syntax.Span>()
+    }
+    let runs: Vec<RenderRun> = runs_for_spans(line, spans, a.language, def, a.depth, plain_style)
+    v.rich(.{ foreground: t.text.foreground, background: bg, width: .Fill, height: .fixed(1) }) { mut v =>
+        if show_numbers {
+            let num: str = line_number(row, num_width)
+            v.span(terminal.sanitize(num), tui.Style { foreground: t.quiet.foreground })
+        }
+        paint_visible(mut v, line, runs, a.scroll_left, view_cols, cursor, cursor_style)
+    }
 }
 
 fn draw_basic(a: App, mut v: tui.View<Msg>) {
     let t = v.theme()
+    let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
+    let cursor_style: tui.Style = tui.Style { foreground: t.accent.foreground, bold: true, reverse: true }
     v.col_keyed("root", width: .Fill, height: .Fill) { mut v =>
         let rows: u64 = App.text_rows(a)
         let total: u64 = a.editor.line_count()
+        let clip_cols: u64 = if a.width > 0u64 { a.width } else { 1u64 }
         for i in 0..rows {
             let row: u64 = a.scroll_top + i
             if row >= total {
                 break
             }
             let line: str = a.editor.line_str(row)
-            let start: u64 = byte_at_cell(line, a.scroll_left)
-            let shown: str = line[start..line.len()]
-            if row == a.editor.cursor.row {
-                let rel: u64 = if a.editor.cursor.col >= start { a.editor.cursor.col - start } else { 0u64 }
-                v.text_untrusted(cursor_line(shown, rel), .{ foreground: t.text.foreground, background: t.selected, width: .Fill, height: .fixed(1) })
-            } else {
-                v.text_untrusted(shown, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+            let is_cursor: bool = row == a.editor.cursor.row
+            let bg = if is_cursor { t.selected } else { t.base }
+            let cursor: Option<u64> = if is_cursor { Option<u64>.Some { value: a.editor.cursor.col } } else { Option<u64>.None }
+            let runs: Vec<RenderRun> = plain_runs(line, plain_style)
+            v.rich(.{ foreground: t.text.foreground, background: bg, width: .Fill, height: .fixed(1) }) { mut v =>
+                paint_visible(mut v, line, runs, a.scroll_left, clip_cols, cursor, cursor_style)
             }
         }
         if a.height > 1u64 {
@@ -87,102 +283,63 @@ fn draw_basic(a: App, mut v: tui.View<Msg>) {
     }
 }
 
-priv fn rich_segment(mut v: tui.View<Msg>, text: str, style: tui.Style) {
-    if text.len() == 0u64 {
-        return
-    }
-    let clean: str = terminal.sanitize(text)
-    v.span(clean, style)
+priv fn hint_width(h: tui.kit.KeyHint) -> u64 {
+    cells(h.key) + 1u64 + cells(h.label)
 }
 
-priv fn draw_rich_line(
+/// Contextual footer hints. Shows the priority prefix that fits in the
+/// terminal width; remaining actions stay available in the palette.
+priv fn footer_hints(a: App, mut v: tui.View<Msg>, hints: Vec<tui.kit.KeyHint>) {
+    let t = v.theme()
+    let budget: u64 = if a.width > 2u64 { a.width - 2u64 } else { a.width }
+    let gap: u64 = if a.width < 60u64 { 1u64 } else { 2u64 }
+    let row_gap: u8 = gap.to_u8()
+    let used = 0u64
+    let count = 0u64
+    for i in 0..hints.len() {
+        let w: u64 = hint_width(hints[i])
+        let need: u64 = if count == 0u64 { w } else { w + gap }
+        if count > 0u64 && used + need > budget {
+            break
+        }
+        used += need
+        count += 1u64
+    }
+    let key_st: tui.Style = tui.Style { foreground: t.accent.foreground, attributes: t.accent.attributes, bold: true }
+    let sep_st: tui.Style = tui.Style { foreground: t.quiet.foreground }
+    let lbl_st: tui.Style = tui.Style { foreground: t.quiet.foreground, attributes: t.quiet.attributes }
+    v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1), gap: row_gap) { mut v =>
+        for i in 0..count {
+            v.rich { mut v =>
+                v.span(hints[i].key, key_st)
+                v.span(" ", sep_st)
+                v.span(hints[i].label, lbl_st)
+            }
+        }
+    }
+}
+
+priv fn prompt_footer(
     a: App,
-    def: ThemeDef,
-    row: u64,
-    line: str,
-    start: u64,
-    show_numbers: bool,
-    num_width: u64,
     mut v: tui.View<Msg>,
+    label: str,
+    value: str,
+    hints: Vec<tui.kit.KeyHint>,
 ) {
     let t = v.theme()
-    let is_cursor: bool = row == a.editor.cursor.row
-    let bg = if is_cursor { t.selected } else { t.base }
-    let cursor_col: u64 = if is_cursor { a.editor.cursor.col } else { std.u64.MAX }
-    let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
-    let cursor_style: tui.Style = tui.Style { foreground: t.accent.foreground, bold: true }
-    let spans: Vec<syntax.Span> = a.highlight.spans(row)
-    v.rich(.{ foreground: t.text.foreground, background: bg, width: .Fill, height: .fixed(1) }) { mut v =>
-        if show_numbers {
-            let prefix: str = line_number(row, num_width)
-            v.span(terminal.sanitize(prefix), tui.Style { foreground: t.quiet.foreground })
-        }
-        let pos: u64 = start
-        let emitted: bool = false
-        if cursor_col == start {
-            v.span("▏", cursor_style)
-            emitted = true
-        }
-        for i in 0..spans.len() {
-            let sp: syntax.Span = spans[i]
-            if sp.end <= start {
-                continue
-            }
-            if sp.start >= line.len() {
-                break
-            }
-            let s: u64 = if sp.start < start { start } else { sp.start }
-            let e: u64 = if sp.end > line.len() { line.len() } else { sp.end }
-            if s > pos {
-                let gap: str = line[pos..s]
-                rich_segment(mut v, gap, plain_style)
-                pos = s
-                if cursor_col == pos {
-                    v.span("▏", cursor_style)
-                    emitted = true
-                }
-            }
-            if e <= pos {
-                continue
-            }
-            let style: tui.Style = tone_style(def, a.language, sp.tone, a.depth)
-            if cursor_col > pos && cursor_col < e {
-                rich_segment(mut v, line[pos..cursor_col], style)
-                v.span("▏", cursor_style)
-                emitted = true
-                rich_segment(mut v, line[cursor_col..e], style)
-            } else {
-                rich_segment(mut v, line[pos..e], style)
-            }
-            pos = e
-            if cursor_col == pos {
-                v.span("▏", cursor_style)
-                emitted = true
-            }
-        }
-        if pos < line.len() {
-            rich_segment(mut v, line[pos..line.len()], plain_style)
-            pos = line.len()
-        }
-        if cursor_col == pos && !emitted {
-            v.span("▏", cursor_style)
-            emitted = true
-        }
-        if !emitted {
-            v.span("", plain_style)
-        }
-    }
-}
-
-fn prompt_footer(a: App, mut v: tui.View<Msg>, label: str, value: str) {
-    let t = v.theme()
-    let shown: str = std.text.with_capacity(label.len + value.len + 8u64)
+    let shown: str = std.text.with_capacity(label.len + value.len + 48u64)
     shown.push(label)
     shown.push(value)
     shown.push("▏")
     if a.message.len() > 0u64 {
         shown.push("  ")
         shown.push(a.message)
+    }
+    for i in 0..hints.len() {
+        shown.push("  ")
+        shown.push(hints[i].key)
+        shown.push(" ")
+        shown.push(hints[i].label)
     }
     let ink = if a.message_is_error { t.danger } else { t.accent }
     v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
@@ -196,16 +353,27 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
     let total: u64 = a.editor.line_count()
     let num_width: u64 = digits(total)
     v.col_keyed("root", width: .Fill, height: .Fill) { mut v =>
+        let lang_label: str = "[${a.language.label()}]"
+        let dirty: bool = a.editor.is_dirty()
+        let mark: str = if dirty { if a.width >= 50u64 { "● modified" } else { "●" } } else { "" }
+        let eol_str: str = App.eol_label(a)
+        let (ln, col) = App.visual_position(a)
+        let pos_str: str = "Ln ${ln}, Col ${col}"
+        let fixed: u64 = cells(lang_label) + cells(mark) + cells(eol_str) + cells(pos_str)
+        let gaps: u64 = if dirty { 5u64 } else { 4u64 }
+        let inner: u64 = if a.width > 2u64 { a.width - 2u64 } else { a.width }
+        let name_room: u64 = if inner > fixed + gaps + 1u64 { inner - fixed - gaps } else { 1u64 }
+        let raw_name: str = if a.path.len() > 0u64 { a.path } else { "[No Name]" }
+        let name: str = clip_cells(raw_name, name_room)
         v.row_keyed("header", width: .Fill, height: .fixed(1), padding: .xy(1, 0), gap: 1) { mut v =>
-            let name: str = if a.path.len() > 0u64 { a.path } else { "[No Name]" }
             v.text_untrusted(name, .{ foreground: t.text.foreground, bold: true, height: .fixed(1) })
-            v.text("[${a.language.label()}]", .{ foreground: t.accent.foreground, height: .fixed(1) })
-            if a.editor.is_dirty() {
-                v.text("● modified", .{ foreground: t.accent.foreground, height: .fixed(1) })
+            v.text_untrusted(lang_label, .{ foreground: t.accent.foreground, height: .fixed(1) })
+            if dirty {
+                v.text(mark, .{ foreground: t.accent.foreground, height: .fixed(1) })
             }
             v.spacer(.Fill, .fixed(1))
-            let (ln, col) = a.editor.position()
-            v.text("${ln}:${col}", .{ foreground: t.quiet.foreground, height: .fixed(1) })
+            v.text_untrusted(eol_str, .{ foreground: t.quiet.foreground, height: .fixed(1) })
+            v.text_untrusted(pos_str, .{ foreground: t.quiet.foreground, height: .fixed(1) })
         }
         if Warnings.has_any(a.warnings) {
             v.row_keyed("warnings", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
@@ -226,26 +394,10 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                     break
                 }
                 let line: str = a.editor.line_str(row)
-                let start: u64 = byte_at_cell(line, a.scroll_left)
-                let shown_line: str = line[start..line.len()]
                 if a.language.highlighted() && a.highlight.has_row(row) {
-                    draw_rich_line(a, def, row, line, start, show_numbers, num_width, mut v)
-                } else if row == a.editor.cursor.row {
-                    let rel: u64 = if a.editor.cursor.col >= start { a.editor.cursor.col - start } else { 0u64 }
-                    let marked: str = cursor_line(shown_line, rel)
-                    let shown: str = if show_numbers {
-                        concat_prefix(line_number(row, num_width), marked)
-                    } else {
-                        marked
-                    }
-                    v.text_untrusted(shown, .{ foreground: t.text.foreground, background: t.selected, width: .Fill, height: .fixed(1) })
+                    draw_rich_line(a, def, row, line, show_numbers, num_width, mut v)
                 } else {
-                    let shown: str = if show_numbers {
-                        concat_prefix(line_number(row, num_width), shown_line)
-                    } else {
-                        shown_line
-                    }
-                    v.text_untrusted(shown, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                    draw_plain_row(a, row, line, show_numbers, num_width, mut v)
                 }
             }
         }
@@ -255,14 +407,14 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "N", label: "Cancel" },
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
-            tui.kit.key_hints(mut v, "footer", hints)
+            footer_hints(a, mut v, hints)
         } else if a.mode is .ExternalChange {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "R", label: "Reload" },
                 tui.kit.KeyHint { key: "K", label: "Keep mine" },
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
-            tui.kit.key_hints(mut v, "footer", hints)
+            footer_hints(a, mut v, hints)
         } else if a.mode is .Recover {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "↑↓", label: "Select" },
@@ -270,25 +422,34 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "D", label: "Discard" },
                 tui.kit.KeyHint { key: "Esc", label: "Keep" },
             ]
-            tui.kit.key_hints(mut v, "footer", hints)
+            footer_hints(a, mut v, hints)
         } else if a.mode is .Palette {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "↑↓", label: "Choose" },
                 tui.kit.KeyHint { key: "Enter", label: "Run" },
                 tui.kit.KeyHint { key: "Esc", label: "Close" },
             ]
-            tui.kit.key_hints(mut v, "footer", hints)
+            footer_hints(a, mut v, hints)
         } else if a.mode is .Themes {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "↑↓", label: "Preview" },
                 tui.kit.KeyHint { key: "Enter", label: "Apply" },
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
-            tui.kit.key_hints(mut v, "footer", hints)
+            footer_hints(a, mut v, hints)
         } else if a.mode is .Find {
-            prompt_footer(a, mut v, "Find: ", a.find_query)
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "Enter", label: "Next" },
+                tui.kit.KeyHint { key: "Shift+Enter", label: "Prev" },
+                tui.kit.KeyHint { key: "Esc", label: "Close" },
+            ]
+            prompt_footer(a, mut v, "Find: ", a.find_query, hints)
         } else if a.mode is .SaveAs {
-            prompt_footer(a, mut v, "Save as: ", a.prompt)
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "Enter", label: "Save" },
+                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
+            ]
+            prompt_footer(a, mut v, "Save as: ", a.prompt, hints)
         } else if a.message.len() > 0u64 {
             let ink = if a.message_is_error { t.danger } else { t.ok }
             v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
@@ -297,27 +458,33 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         } else if a.mode is .Edit {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Ctrl+S", label: "Save" },
-                tui.kit.KeyHint { key: "Ctrl+F", label: "Find" },
-                tui.kit.KeyHint { key: "Alt+S", label: "Save as" },
-                tui.kit.KeyHint { key: "Ctrl+Z", label: "Undo" },
+                tui.kit.KeyHint { key: "Ctrl+P", label: "Palette" },
                 tui.kit.KeyHint { key: "Ctrl+Q", label: "Quit" },
+                tui.kit.KeyHint { key: "Ctrl+F", label: "Find" },
+                tui.kit.KeyHint { key: "Ctrl+Z", label: "Undo" },
+                tui.kit.KeyHint { key: "Ctrl+Y", label: "Redo" },
+                tui.kit.KeyHint { key: "Ctrl+G", label: "Themes" },
+                tui.kit.KeyHint { key: "Alt+S", label: "Save as" },
+                tui.kit.KeyHint { key: "Ctrl+R", label: "Reload colors" },
             ]
-            tui.kit.key_hints(mut v, "footer", hints)
+            footer_hints(a, mut v, hints)
         } else {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Y", label: "Save and quit" },
                 tui.kit.KeyHint { key: "N", label: "Discard" },
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
-            tui.kit.key_hints(mut v, "footer", hints)
+            footer_hints(a, mut v, hints)
         }
     }
     if a.mode is .Themes {
         let vw: u64 = a.width
         let vh: u64 = a.height
         let dlg_w: u16 = if vw > 72u64 { 68u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
-        let max_list: u64 = if vh > 18u64 { 6u64 } else if vh > 14u64 { 3u64 } else { 2u64 }
+        let max_list: u64 = if vh > 20u64 { 6u64 } else if vh > 14u64 { 3u64 } else { 2u64 }
+        let preview_rows: u64 = if vh > 20u64 { 6u64 } else if vh > 14u64 { 3u64 } else { 1u64 }
         let def: ThemeDef = App.active_theme_def(a)
+        let inner: u64 = if dlg_w > 4u16 { dlg_w.to_u64() - 4u64 } else { 1u64 }
         v.overlay("themes", tui.Overlay {
             anchor: .Center,
             width: .fixed(dlg_w),
@@ -326,7 +493,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             border: .Rounded,
             border_color: t.border_focus,
             padding: .xy(1, 1),
-            gap: 1,
+            gap: 0,
             backdrop: false,
             trap_focus: false,
         }) { mut v =>
@@ -348,32 +515,21 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 }
             }
             v.text("Preview", .{ foreground: t.quiet.foreground, attributes: t.title.attributes })
-            let kw: tui.Style = tone_style(def, .C, syntax.Tone.Keyword, a.depth)
-            let str_style: tui.Style = tone_style(def, .C, syntax.Tone.StringLit, a.depth)
-            let com: tui.Style = tone_style(def, .C, syntax.Tone.Comment, a.depth)
-            let num: tui.Style = tone_style(def, .C, syntax.Tone.Number, a.depth)
-            let fn_style: tui.Style = tone_style(def, .C, syntax.Tone.Function, a.depth)
-            let ty: tui.Style = tone_style(def, .C, syntax.Tone.Type, a.depth)
-            let text_style: tui.Style = tui.Style { foreground: resolve_color(def.interface.text, a.depth) }
-            v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
-                v.span("# Title", kw)
-            }
-            v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
-                v.span("normal ", text_style)
-                v.span("text", text_style)
-            }
-            v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
-                v.span("// comment", com)
-            }
-            v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
-                v.span("\"string\"", str_style)
-                v.span("  ", text_style)
-                v.span("123", num)
-                v.span("  ", text_style)
-                v.span("fn", kw)
-                v.span(" run", fn_style)
-                v.span("  ", text_style)
-                v.span("int", ty)
+            let plain_style: tui.Style = tui.Style { foreground: resolve_color(def.interface.text, a.depth) }
+            for i in 0..preview_rows {
+                if i >= a.preview_lines.len() {
+                    break
+                }
+                let pline: str = a.preview_lines[i]
+                let pspans: Vec<syntax.Span> = if i < a.preview_spans.len() {
+                    a.preview_spans[i].spans
+                } else {
+                    Vec.new<syntax.Span>()
+                }
+                let runs: Vec<RenderRun> = runs_for_spans(pline, pspans, .Rust, def, a.depth, plain_style)
+                v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
+                    paint_visible(mut v, pline, runs, 0u64, inner, Option<u64>.None, plain_style)
+                }
             }
             v.text("↑↓ Choose   Enter Apply   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
         }
@@ -381,9 +537,13 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
     if a.mode is .Palette {
         let vw: u64 = a.width
         let vh: u64 = a.height
-        let dlg_w: u16 = if vw > 64u64 { 60u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
-        let rows_visible: u64 = if vh > 12u64 { 6u64 } else if vh > 6u64 { vh - 6u64 } else { 2u64 }
+        let dlg_w: u16 = if vw > 76u64 { 76u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+        let inner: u64 = if dlg_w > 4u16 { dlg_w.to_u64() - 4u64 } else { 1u64 }
+        let base_rows: u64 = if vh > 6u64 { vh - 6u64 } else { 1u64 }
+        let max_rows: u64 = if base_rows > 2u64 { base_rows - 2u64 } else { base_rows }
         let cmds: Vec<tui.CommandSpec> = App.commands()
+        let total: u64 = a.palette_matches.len()
+        let rows_visible: u64 = if total < max_rows { total } else { max_rows }
         v.overlay("palette", tui.Overlay {
             anchor: .Center,
             width: .fixed(dlg_w),
@@ -392,28 +552,48 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             border: .Rounded,
             border_color: t.border_focus,
             padding: .xy(1, 1),
-            gap: 1,
+            gap: 0,
             backdrop: false,
             trap_focus: false,
         }) { mut v =>
             v.text("Commands", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
-            v.text_untrusted("> ${a.palette_query}▏", .{ foreground: t.accent.foreground, width: .Fill })
-            if a.palette_matches.len() == 0u64 {
+            let query_line: str = "> ${a.palette_query}▏"
+            v.text_untrusted(clip_cells(terminal.sanitize(query_line), inner), .{ foreground: t.accent.foreground, width: .Fill })
+            if total == 0u64 {
                 v.text("No matching commands", .{ foreground: t.quiet.foreground, width: .Fill })
             } else {
                 let start: u64 = if a.palette_index >= rows_visible { a.palette_index - rows_visible + 1u64 } else { 0u64 }
+                if start > 0u64 {
+                    v.text("↑ ${start} more above", .{ foreground: t.quiet.foreground, width: .Fill })
+                }
                 for i in 0..rows_visible {
                     let pos: u64 = start + i
-                    if pos >= a.palette_matches.len() {
+                    if pos >= total {
                         break
                     }
                     let item: tui.CommandSpec = cmds[a.palette_matches[pos]]
                     let selected: bool = pos == a.palette_index
                     let bg = if selected { t.selected } else { t.overlay }
-                    v.row_keyed("palette-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
-                        v.text_untrusted(item.title, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
-                        v.text_untrusted(item.shortcut, .{ foreground: t.quiet.foreground, width: .fixed(item.shortcut.len().to_u16()), height: .fixed(1) })
+                    let mark: str = if selected { "› " } else { "  " }
+                    let row_text: str = if inner >= 46u64 {
+                        let title: str = clip_cells(terminal.sanitize(item.title), 18u64)
+                        let short: str = clip_cells(terminal.sanitize(item.shortcut), 9u64)
+                        let title_pad: u64 = if 18u64 > cells(title) { 18u64 - cells(title) } else { 0u64 }
+                        let short_pad: u64 = if 9u64 > cells(short) { 9u64 - cells(short) } else { 0u64 }
+                        let hint_room: u64 = if inner > 32u64 { inner - 32u64 } else { 1u64 }
+                        let hint: str = clip_cells(terminal.sanitize(item.hint), hint_room)
+                        "${mark}${title}${spaces(title_pad)} ${short}${spaces(short_pad)} ${hint}"
+                    } else {
+                        let compact: str = "${mark}${item.title} ${item.shortcut} ${item.hint}"
+                        clip_cells(terminal.sanitize(compact), inner)
                     }
+                    v.row_keyed("palette-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
+                        v.text_untrusted(row_text, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                    }
+                }
+                if start + rows_visible < total {
+                    let below: u64 = total - start - rows_visible
+                    v.text("↓ ${below} more below", .{ foreground: t.quiet.foreground, width: .Fill })
                 }
             }
         }
