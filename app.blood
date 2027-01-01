@@ -1937,7 +1937,16 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         let backward: bool = (mods & terminal.MOD_SHIFT) != 0u8
         let direction: FindDirection = if backward { .Backward } else { .Forward }
         let skip: bool = !a.find_fresh
-        let found: bool = a.editor.find_pick(a.find_matches, direction, skip)
+        let found: bool = if a.find_case_sensitive {
+            let query: str = a.find_query.clone()
+            if backward {
+                if skip { a.editor.find_backward(query, true) } else { a.editor.find_backward(query, false) }
+            } else {
+                if skip { a.editor.find_forward(query, true) } else { a.editor.find_forward(query, false) }
+            }
+        } else {
+            a.editor.find_pick(a.find_matches, direction, skip)
+        }
         if found {
             a.find_fresh = false
             a.message = ""
