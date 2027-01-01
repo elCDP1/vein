@@ -81,7 +81,7 @@ pub fn parse_hex_color(s: str) -> Option<Rgb> {
     if h0 < 0i32 || h1 < 0i32 || h2 < 0i32 || h3 < 0i32 || h4 < 0i32 || h5 < 0i32 {
         return Option<Rgb>.None
     }
-    Option<Rgb>.Some { value: Rgb { r: hex_byte(h0, h1), g: hex_byte(h2, h3), b: hex_byte(h4, h5) } }
+    Option<Rgb>.Some { value: Rgb.new(hex_byte(h0, h1), hex_byte(h2, h3), hex_byte(h4, h5)) }
 }
 
 fn dark_interface() -> InterfaceColors {
