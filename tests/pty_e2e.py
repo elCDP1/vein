@@ -1179,6 +1179,7 @@ sc_sess.drain(0.7)
 sc = sc_sess.send('D', 0.5)
 left = glob.glob(os.path.join(state_m, 'journal-*.txt'))
 check('multiple: discarding one recovery keeps the other journal', len(left) == 1, left)
+sc_sess.send(b'\x1b', 0.4)
 sc_sess.send(b'\x11', 0.4)
 code = sc_sess.finish()
 check('multiple: flow exits 0', code == 0, code)
@@ -1277,6 +1278,330 @@ check('v03: symlinked settings is rejected', 'symlinks are not allowed' in sc.ro
 s.send(b'\x11', 0.4)
 code = s.finish()
 check('v03: symlink flow exits 0', code == 0, code)
+
+
+# 33. Concurrent recovery locks, live sessions, selector and journal transfer
+def state_files(state, kind):
+    if kind == 'journal':
+        return sorted(glob.glob(os.path.join(state, 'journal-*.txt')))
+    return sorted(glob.glob(os.path.join(state, 'lock-*.lock')))
+
+def wait_journals(state, n, timeout=2.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        j = state_files(state, 'journal')
+        if len(j) >= n:
+            return j
+        time.sleep(0.05)
+    return state_files(state, 'journal')
+
+def session_from_journal(path):
+    base = os.path.basename(path)
+    stem = base[len('journal-'):-len('.txt')]
+    # journal-<hash>-<session>.txt; hash is decimal digits, session may contain '-'
+    parts = stem.split('-', 1)
+    return parts[1]
+
+def lock_for_journal(path):
+    base = os.path.basename(path)
+    stem = base[len('journal-'):-len('.txt')]
+    parts = stem.split('-', 1)
+    return 'lock-' + parts[0] + '-' + parts[1] + '.lock'
+
+# 1. A live session with a journal: B warns, does not offer or delete it.
+lp = os.path.join(TMP, 'lock-live.txt')
+open(lp, 'wb').write(b'base\n')
+lst = os.path.join(TMP, 'state-lock-live')
+lenv = {'VEIN_STATE_DIR': lst}
+sa = Session([lp], env=lenv)
+sa.drain(0.7)
+sa.send('A', 0.4)
+lj = wait_journals(lst, 1)
+check('locks: live session writes journal and lock', len(lj) == 1 and len(state_files(lst, 'lock')) == 1, (lj, state_files(lst, 'lock')))
+sb = Session([lp], env=lenv)
+sc = sb.drain(0.8)
+check('locks: open file in live session warns', 'file is open in another instance' in sc.text(), repr(sc.text()[:500]))
+check('locks: live journal is not offered', 'Unsaved changes found' not in sc.text(), repr(sc.text()[-300:]))
+check('locks: live journal unchanged after B opens', len(state_files(lst, 'journal')) == 1, state_files(lst, 'journal'))
+sb.send(b'\x11', 0.3)
+code_b = sb.finish()
+check('locks: B quits cleanly and leaves A journal', code_b == 0 and len(state_files(lst, 'journal')) == 1 and len(state_files(lst, 'lock')) == 1, (code_b, state_files(lst, 'journal'), state_files(lst, 'lock')))
+# Live session detection works before any journal exists.
+lp2 = os.path.join(TMP, 'lock-nojournal.txt')
+open(lp2, 'wb').write(b'base\n')
+lst2 = os.path.join(TMP, 'state-lock-nojournal')
+sa2 = Session([lp2], env={'VEIN_STATE_DIR': lst2})
+sa2.drain(0.7)
+sb2 = Session([lp2], env={'VEIN_STATE_DIR': lst2})
+sc2 = sb2.drain(0.8)
+check('locks: active session detected without a journal', 'file is open in another instance' in sc2.text() and len(state_files(lst2, 'journal')) == 0, repr(sc2.text()[:400]))
+sa2.send(b'\x11', 0.3)
+sa2.finish()
+sb2.send(b'\x11', 0.3)
+sb2.finish()
+sa.send(b'\x11', 0.3)
+sa.send('N', 0.4)
+sa.finish()
+
+# 2 and 5. kill -9 releases the lock; restore followed by an immediate kill stays recoverable.
+kp = os.path.join(TMP, 'lock-kill.txt')
+open(kp, 'wb').write(b'base\n')
+kst = os.path.join(TMP, 'state-lock-kill')
+kenv = {'VEIN_STATE_DIR': kst}
+sa = Session([kp], env=kenv)
+sa.drain(0.7)
+sa.send('K', 0.4)
+wait_journals(kst, 1)
+kill_hard(sa)
+check('locks: kill -9 leaves orphan journal and lock file', len(state_files(kst, 'journal')) == 1 and len(state_files(kst, 'lock')) == 1, (state_files(kst, 'journal'), state_files(kst, 'lock')))
+sb = Session([kp], env=kenv)
+sc = sb.drain(0.8)
+check('locks: orphan recovery offered after kill -9', 'Unsaved changes found' in sc.text() and 'Recovery (session' in sc.text(), repr(sc.text()[-400:]))
+os.write(sb.fd, b'R')
+kill_hard(sb)
+check('locks: journal survives after kill right after restore', len(state_files(kst, 'journal')) >= 1, state_files(kst, 'journal'))
+sc2 = Session([kp], env=kenv)
+sc2.drain(0.8)
+t2 = sc2.screen.text()
+check('locks: recovered content still offered after kill right after restore', 'Unsaved changes found' in t2, repr(t2[-400:]))
+sc = sc2.send('R', 0.5)
+check('locks: second restore recovers the edited text', 'Kbase' in sc.text(), repr(sc.text()[-300:]))
+sc2.send(b'\x11', 0.4)
+sc2.send('N', 0.5)
+sc2.finish()
+
+# 3 and 8. Multiple orphan recoveries: choose the second, discard one and keep the other.
+mp = os.path.join(TMP, 'lock-multi.txt')
+open(mp, 'wb').write(b'base\n')
+mst = os.path.join(TMP, 'state-lock-multi')
+menv = {'VEIN_STATE_DIR': mst}
+sxa = Session([mp], env=menv)
+sxa.drain(0.7)
+sxb = Session([mp], env=menv)
+sxb.drain(0.7)
+sxa.send('A', 0.4)
+sxb.send('B', 0.4)
+wait_journals(mst, 2)
+kill_hard(sxa)
+kill_hard(sxb)
+mj = sorted(state_files(mst, 'journal'))
+check('locks: two crashed sessions leave two orphan journals', len(mj) == 2, mj)
+sx = Session([mp], env=menv)
+sc = sx.drain(0.9)
+t = sc.text()
+check('locks: selector shows both recoveries', 'Unsaved changes found' in t and '1 of 2 recoveries' in t, repr(t[-500:]))
+sc = sx.send('\x1b[B', 0.4)
+check('locks: selector moves to the second recovery', '2 of 2 recoveries' in sc.text(), repr(sc.text()[-400:]))
+sc = sx.send('R', 0.5)
+check('locks: restoring the second recovery keeps its text', 'Bbase' in sc.text() and 'modified' in sc.row(0), (repr(sc.row(0)), repr(sc.row(1)), repr(sc.text()[-200:])))
+sx.send(b'\x11', 0.4)
+sx.send('N', 0.5)
+code = sx.finish()
+left = state_files(mst, 'journal')
+check('locks: after restoring one recovery the other journal is kept', code == 0 and len(left) == 1, (code, left))
+# Discard one of two orphans leaves the other on disk.
+mp2 = os.path.join(TMP, 'lock-multi-discard.txt')
+open(mp2, 'wb').write(b'base\n')
+mst2 = os.path.join(TMP, 'state-lock-multi-discard')
+menv2 = {'VEIN_STATE_DIR': mst2}
+sxa = Session([mp2], env=menv2)
+sxa.drain(0.7)
+sxb = Session([mp2], env=menv2)
+sxb.drain(0.7)
+sxa.send('C', 0.4)
+sxb.send('D', 0.4)
+wait_journals(mst2, 2)
+kill_hard(sxa)
+kill_hard(sxb)
+check('locks: second multi set has two journals', len(state_files(mst2, 'journal')) == 2, state_files(mst2, 'journal'))
+sx = Session([mp2], env=menv2)
+sc = sx.drain(0.9)
+sc = sx.send('D', 0.5)
+check('locks: discarding one orphan keeps one journal', len(state_files(mst2, 'journal')) == 1, state_files(mst2, 'journal'))
+check('locks: selector stays open with remaining recovery', 'Unsaved changes found' in sc.text() and 'Recovery discarded; other entries kept' in sc.text(), repr(sc.text()[-300:]))
+sc = sx.send('\x1b', 0.4)
+check('locks: escape keeps the remaining recovery and closes selector', 'Unsaved changes found' not in sc.text() and len(state_files(mst2, 'journal')) == 1, (repr(sc.text()[-200:]), state_files(mst2, 'journal')))
+sx.send(b'\x11', 0.4)
+code = sx.finish()
+check('locks: selector exit code is 0', code == 0, code)
+
+# 4. Two processes race to claim the same orphan: only one gets the dialog.
+rp = os.path.join(TMP, 'lock-race.txt')
+open(rp, 'wb').write(b'base\n')
+rst = os.path.join(TMP, 'state-lock-race')
+renv = {'VEIN_STATE_DIR': rst}
+sx = Session([rp], env=renv)
+sx.drain(0.7)
+sx.send('R', 0.4)
+wait_journals(rst, 1)
+kill_hard(sx)
+r1 = Session([rp], env=renv)
+r2 = Session([rp], env=renv)
+r1.drain(0.9)
+r2.drain(0.9)
+t1 = r1.screen.text()
+t2 = r2.screen.text()
+offered = sum(1 for tt in (t1, t2) if 'Unsaved changes found' in tt)
+warned = sum(1 for tt in (t1, t2) if 'file is open in another instance' in tt)
+check('locks: two processes racing to claim an orphan: only one claims it', offered == 1 and warned == 1, (offered, warned, repr(t1[-200:]), repr(t2[-200:])))
+kill_hard(r1)
+kill_hard(r2)
+check('locks: race keeps the orphan journal on disk', len(state_files(rst, 'journal')) == 1, state_files(rst, 'journal'))
+
+# 6. A failed write of the new journal keeps the old recovery entry.
+fp = os.path.join(TMP, 'lock-transfer.txt')
+open(fp, 'wb').write(b'base\n')
+fst = os.path.join(TMP, 'state-lock-transfer')
+fenv = {'VEIN_STATE_DIR': fst}
+sx = Session([fp], env=fenv)
+sx.drain(0.7)
+sx.send('E', 0.4)
+wait_journals(fst, 1)
+oldj = state_files(fst, 'journal')[0]
+kill_hard(sx)
+sf = Session([fp], env=fenv)
+sf.drain(0.8)
+lock_names = [os.path.basename(x) for x in state_files(fst, 'lock')]
+bses = [x[len('lock-') : -len('.lock')].split('-', 1)[1] for x in lock_names]
+bses = [x for x in bses if oldj.find('-' + x + '.txt') == -1]
+bses.sort()
+bpid = bses[0].split('-')[0]
+blocker = os.path.join(fst, '.journal-' + bpid + '-' + bses[0] + '.tmp')
+os.mkdir(blocker, 0o700)
+sc = sf.send('R', 0.5)
+check('locks: failed journal write keeps the old recovery', os.path.exists(oldj) and os.path.exists(blocker), (oldj, state_files(fst, 'journal'), blocker))
+os.rmdir(blocker)
+sc = sf.send('Z', 0.5)
+check('locks: later successful write removes the old recovery', (not os.path.exists(oldj)) and len(state_files(fst, 'journal')) == 1, (oldj, state_files(fst, 'journal')))
+sf.send(b'\x11', 0.4)
+sf.send('N', 0.5)
+code = sf.finish()
+check('locks: transfer flow exits 0', code == 0, code)
+
+# 7. Several active sessions on the same file keep separate journals.
+ap = os.path.join(TMP, 'lock-many.txt')
+open(ap, 'wb').write(b'base\n')
+ast = os.path.join(TMP, 'state-lock-many')
+aenv = {'VEIN_STATE_DIR': ast}
+s1 = Session([ap], env=aenv)
+s1.drain(0.7)
+s2 = Session([ap], env=aenv)
+s2.drain(0.7)
+s3 = Session([ap], env=aenv)
+sc3 = s3.drain(0.8)
+check('locks: third active session sees the warning', 'file is open in another instance' in sc3.text(), repr(sc3.text()[:400]))
+s1.send('1', 0.4)
+s2.send('2', 0.4)
+s3.send('3', 0.4)
+aj = wait_journals(ast, 3)
+check('locks: three active sessions write three journals and three locks', len(aj) == 3 and len(state_files(ast, 'lock')) == 3, (aj, state_files(ast, 'lock')))
+
+# 12. Normal close cleans only the session's own journal and lock file.
+s1.send(b'\x11', 0.4)
+s1.send('N', 0.5)
+c1 = s1.finish()
+check('locks: quitting one session removes only its own files', c1 == 0 and len(state_files(ast, 'journal')) == 2 and len(state_files(ast, 'lock')) == 2, (c1, state_files(ast, 'journal'), state_files(ast, 'lock')))
+s2.send(b'\x11', 0.4)
+s2.send('N', 0.5)
+c2 = s2.finish()
+s3.send(b'\x11', 0.4)
+s3.send('N', 0.5)
+c3 = s3.finish()
+check('locks: last normal close leaves no own journal or lock', c2 == 0 and c3 == 0 and len(state_files(ast, 'journal')) == 0 and len(state_files(ast, 'lock')) == 0, (c2, c3, state_files(ast, 'journal'), state_files(ast, 'lock')))
+
+# 9. Reused PID: a lock held by a different live process protects the journal.
+up = os.path.join(TMP, 'lock-pid.txt')
+open(up, 'wb').write(b'base\n')
+ust = os.path.join(TMP, 'state-lock-pid')
+uenv = {'VEIN_STATE_DIR': ust}
+sx = Session([up], env=uenv)
+sx.drain(0.7)
+sx.send('U', 0.4)
+wait_journals(ust, 1)
+oj = state_files(ust, 'journal')[0]
+kill_hard(sx)
+# Simulate an old PID that is now held by another live process.
+ses = session_from_journal(oj)
+old_lock = os.path.join(ust, lock_for_journal(oj))
+os.rename(old_lock, os.path.join(ust, 'lock-placeholder'))
+import fcntl as _fcntl
+holder = open(old_lock, 'wb')
+_fcntl.flock(holder, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+su = Session([up], env=uenv)
+sc = su.drain(0.8)
+check('locks: a live lock holder makes the journal unavailable even with an old PID', 'Unsaved changes found' not in sc.text() and 'file is open in another instance' in sc.text(), repr(sc.text()[-400:]))
+su.send(b'\x11', 0.3)
+su.finish()
+holder.close()
+os.unlink(old_lock)
+os.rename(os.path.join(ust, 'lock-placeholder'), old_lock)
+# Without a lock file the same journal is still recoverable as an orphan.
+su2 = Session([up], env=uenv)
+su2.drain(0.8)
+jnow = state_files(ust, 'journal')
+if jnow:
+    lf = os.path.join(ust, lock_for_journal(jnow[0]))
+    if os.path.exists(lf):
+        os.unlink(lf)
+su3 = Session([up], env=uenv)
+sc = su3.drain(0.8)
+check('locks: orphan journal without a lock file is offered', 'Unsaved changes found' in sc.text(), repr(sc.text()[-300:]))
+su3.send('\x1b', 0.4)
+su3.send(b'\x11', 0.3)
+su3.finish()
+su2.send(b'\x11', 0.3)
+su2.finish()
+
+# 10. Lock files: symlink and non-regular entries are skipped and the journal is kept.
+gp = os.path.join(TMP, 'lock-badlock.txt')
+open(gp, 'wb').write(b'base\n')
+gst = os.path.join(TMP, 'state-lock-badlock')
+genv = {'VEIN_STATE_DIR': gst}
+sx = Session([gp], env=genv)
+sx.drain(0.7)
+sx.send('G', 0.4)
+wait_journals(gst, 1)
+gj = state_files(gst, 'journal')[0]
+kill_hard(sx)
+glock = os.path.join(gst, lock_for_journal(gj))
+if os.path.exists(glock):
+    os.unlink(glock)
+os.symlink('/etc/hostname', glock)
+sg = Session([gp], env=genv)
+sc = sg.drain(0.8)
+check('locks: symlinked lock skips recovery and keeps journal', 'Unsaved changes found' not in sc.text() and os.path.exists(gj), repr(sc.text()[-300:]))
+sg.send(b'\x11', 0.3)
+sg.finish()
+os.unlink(glock)
+os.mkdir(glock, 0o700)
+sg2 = Session([gp], env=genv)
+sc = sg2.drain(0.8)
+check('locks: directory lock skips recovery and keeps journal', 'Unsaved changes found' not in sc.text() and os.path.exists(gj), repr(sc.text()[-300:]))
+sg2.send(b'\x11', 0.3)
+sg2.finish()
+# Corrupt journal data is skipped and kept.
+os.rmdir(glock)
+with open(gj, 'wb') as f:
+    f.write(b'garbage not a journal')
+sg3 = Session([gp], env=genv)
+sc = sg3.drain(0.8)
+check('locks: corrupt journal is skipped and kept', 'Unsaved changes found' not in sc.text() and os.path.exists(gj), repr(sc.text()[-300:]))
+sg3.send(b'\x11', 0.3)
+sg3.finish()
+
+# 11. Unwritable state directory still lets the editor work and warns.
+wp = os.path.join(TMP, 'lock-nowrite.txt')
+open(wp, 'wb').write(b'keep\n')
+wst = os.path.join(TMP, 'state-lock-nowrite')
+open(wst, 'wb').write(b'blocker')
+sw = Session([wp], env={'VEIN_STATE_DIR': wst})
+sw.drain(0.8)
+sc = sw.send('W', 0.4)
+check('locks: unusable state keeps editing with journal warning', 'W' in sc.row(1) and 'keep' in sc.row(1) and 'Recovery unavailable' in sc.row(23), (repr(sc.row(1)), repr(sc.row(23))))
+sw.send(b'\x11', 0.4)
+sw.send('N', 0.5)
+code = sw.finish()
+check('locks: unusable state discard exits 0', code == 0, code)
 
 # Summary
 failed = [r for r in results if not r[1]]
