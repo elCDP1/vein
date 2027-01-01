@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux-x86_64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.28
+        run: |
+          set -euo pipefail
+          ver=0.0.28
+          archive="blood-${ver}-linux-x86_64.tar.gz"
+          base="https://github.com/anomalyco/blood/releases/download/v${ver}"
+          mkdir -p "$RUNNER_TEMP/blood"
+          curl -fsSL "$base/$archive" -o "$RUNNER_TEMP/$archive"
+          curl -fsSL "$base/SHA256SUMS.txt" -o "$RUNNER_TEMP/SHA256SUMS.txt"
+          (
+            cd "$RUNNER_TEMP"
+            grep "  $archive\$" SHA256SUMS.txt > archive.sha256
+            sha256sum -c archive.sha256
+          )
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/blood"
+          test -x "$RUNNER_TEMP/blood/blood"
+          test -s "$RUNNER_TEMP/blood/std-store/sysroot.k2"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/blood/blood" --version
+      - name: Install Clang
+        run: |
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y clang
+          fi
+          clang --version
+      - name: Check
+        run: blood check
+      - name: Test
+        run: blood test
+      - name: Lint
+        run: blood lint
+      - name: Fuzz 300
+        run: blood test --fuzz 300
+      - name: Build and test Linux x86_64 binary
+        run: |
+          set -euo pipefail
+          blood build
+          test -x ./vein
+          python3 tests/pty_e2e.py ./vein
+      - name: Compute SHA-256 and release notes
+        run: |
+          set -euo pipefail
+          cp ./vein ./vein-linux-x86_64
+          sha256sum ./vein-linux-x86_64 > ./vein-linux-x86_64.sha256
+          cp docs/release-notes-v0.5.0-alpha.md ./release-notes.md
+          {
+            printf '\n## Binary\n\n'
+            printf -- '- File: `vein-linux-x86_64`\n'
+            printf -- '- Built from commit: `%s`\n' "$GITHUB_SHA"
+            printf -- '- SHA-256: `%s`\n' "$(cut -d' ' -f1 ./vein-linux-x86_64.sha256)"
+            printf '\n## Checksum file\n\n```\n'
+            cat ./vein-linux-x86_64.sha256
+            printf '```\n'
+          } >> ./release-notes.md
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" \
+            ./vein-linux-x86_64 \
+            ./vein-linux-x86_64.sha256 \
+            --title "Vein ${GITHUB_REF_NAME}" \
+            --notes-file ./release-notes.md

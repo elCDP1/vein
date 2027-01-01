@@ -4,6 +4,21 @@ namespace vein
 pub fn main() -> u8 {
     provide { pty.PtySys, std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
         let args = std.os.args()
+        if args.len() > 0u64 {
+            let flag: str = args[0]
+            if flag == "--version" || flag == "-V" {
+                let ver: str = "vein ${VERSION}\n"
+                let vb: [u8] = ver
+                let _ = try { std.sys.Stdio.write_out(vb)?; true } catch { std.sys.IoError { .. } => false }
+                return 0
+            }
+            if flag == "--help" || flag == "-h" {
+                let help: str = "Vein ${VERSION} - terminal text editor\nUsage: vein [FILE]\n\nOptions:\n  -h, --help       Show this help and exit\n  -V, --version    Show version and exit\n\nKeys: Ctrl+S save, Ctrl+F find, Ctrl+P commands, F1 help,\n      Ctrl+T integrated terminal, Ctrl+Q quit.\nConfig: $$VEIN_CONFIG_DIR or $$XDG_CONFIG_HOME/vein/settings.toml\n"
+                let hb: [u8] = help
+                let _ = try { std.sys.Stdio.write_out(hb)?; true } catch { std.sys.IoError { .. } => false }
+                return 0
+            }
+        }
         let path: str = if args.len() > 0u64 { args[0].clone() } else { "" }
         let content: str = if path.len() == 0u64 {
             ""
