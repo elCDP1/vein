@@ -27,7 +27,8 @@ yet). All changes are made on temporary branches and merged back (see
 
 Current files: `core.blood`, `app.blood`, `ui.blood`, `language.blood`,
 `highlight.blood`, `theme.blood`, `journal.blood`, `diff.blood`,
-`warnings.blood`, `display.blood` and their `*_tests.blood`.
+`warnings.blood`, `display.blood`, their `*_tests.blood` test files, and
+`tests/capture_screens.py` (documentation captures from PTY output).
 
 ### `linux` (Linux layer)
 
@@ -47,8 +48,8 @@ Current files: `core.blood`, `app.blood`, `ui.blood`, `language.blood`,
 
 Current files: `main.blood`, `save.blood`, `config.blood`,
 `terminal_panel.blood`, `save_tests.blood`, `config_tests.blood`,
-`terminal_tests.blood`, `tests/pty_e2e.py`, and `package.blood` with the
-`vein.main` entry.
+`terminal_tests.blood`, `tests/pty_e2e.py`, `.github/workflows/release.yml`,
+and `package.blood` with the `vein.main` entry.
 
 Rule: `main` has no platform `if` or platform files. If something from
 `linux` serves the core, it goes through a branch from `main`.
@@ -83,9 +84,10 @@ Rule: `main` has no platform `if` or platform files. If something from
 
 ## Current data flow
 
-1. `main.blood` reads arguments, loads text with `load_text`, opens the
-   terminal host and creates `App` with the terminal size and initial path.
-   The language is detected from the path extension.
+1. `main.blood` reads arguments: `--version`/`-V` and `--help`/`-h` print
+   fixed text and exit before opening state; otherwise it loads text with
+   `load_text`, opens the terminal host and creates `App` with the terminal
+   size and initial path. The language is detected from the path extension.
 2. `main.blood` reads `settings.toml` and `colors.toml` through `config.blood`.
    Invalid files show an error in the footer and keep the default/previous
    configuration. The configured depth (`auto`, `mono`, `c16`, `c256`,
@@ -103,8 +105,10 @@ Rule: `main` has no platform `if` or platform files. If something from
    review dialog. `Effect.SaveNow` confirms the target, writes with
    `save_text` (read-only targets are refused), reports the result and clears
    only the current session's journal.
-6. After each event, `main.blood` writes or clears the current session's
-   journal, and clears the offered recovery entry when leaving recovery.
+6. `main.blood` schedules deferred journal writes (250 ms debounce, 1 s
+   maximum) for the current session, flushes them on save, clean exit and
+   `SIGINT`/`SIGTERM`/`SIGHUP`, clears the current session's journal on save,
+   and clears the offered recovery entry when leaving recovery.
 7. Before redraw, `App.ensure_highlight` lexes lazily only up to the visible
    rows from the last checkpoint. `draw` reads cached spans and never lexes.
    Theme changes and redraws reuse spans; edits invalidate only from the
@@ -126,6 +130,10 @@ Rule: `main` has no platform `if` or platform files. If something from
 
 ## Known limitations
 
+- The integrated terminal runs `$SHELL` with the operator's privileges and
+  renders complex full-screen programs as plain text only; shell output is
+  filtered through `pkg/vt` and sanitized, but Kitty graphics and hyperlinks
+  are not supported.
 - Hard links are not detected: two hard-linked paths have different canonical
   path keys and therefore separate journals. Opening the same inode through a
   symlink or an equivalent relative/absolute path shares one key.

@@ -199,7 +199,7 @@ depth = "auto"
   the previous active theme and closes the panel.
 - On narrow terminals the list and the sample strip stay in one column.
 - Hyprland theme import, "Automatic" desktop theme and the terminal background
-  follow option are v0.4 planned work, not part of v0.3.
+  follow option are planned work, not part of v0.3 or v0.4.
 
 ## Terminal panel (v0.5, implemented on Linux)
 
@@ -245,8 +245,8 @@ $ █
 - File text never uses the accent color for its whole background.
 - Colors come from theme tokens (`ui.tokens` / `tui.Theme`) or the color TOML;
   never loose values in code.
-- Respect the terminal background when the theme is "Automatic" (v0.4
-  planned; not implemented in v0.3).
+- Respect the terminal background when the theme is "Automatic" (planned;
+  not implemented).
 - In syntax highlighting, each language has its own default palette; color is
   not the only language signal (the name is always visible).
 
@@ -254,11 +254,12 @@ $ █
 
 - Common editor base: `Ctrl+S` save, `Alt+S` save as, `Ctrl+Q` quit,
   `Ctrl+Z` undo, `Ctrl+Y` redo, `Ctrl+F` find, `Ctrl+P` palette (v0.2),
-  `Ctrl+G` theme panel, `Ctrl+R` reload colors (v0.3), `Ctrl+T` terminal
-  panel (v0.4), arrows / `Home` / `End` / `Page Up` / `Page Down`.
-- `Ctrl+T` is proposed because it does not conflict with Vein's base shortcuts
-  or the terminal flow control (`Ctrl+S`/`Ctrl+Q`). If tabs need it later, it
-  changes and always stays in the palette.
+  `Ctrl+G` theme panel, `Ctrl+R` reload colors (v0.3), `Ctrl+C`/`Ctrl+X`/
+  `Ctrl+V` copy/cut/paste and selection keys (v0.4), `F1` help and `Ctrl+T`
+  terminal panel (v0.5), arrows / `Home` / `End` / `Page Up` / `Page Down`.
+- `Ctrl+T` is used because it does not conflict with Vein's base shortcuts or
+  the terminal flow control (`Ctrl+S`/`Ctrl+Q`). If tabs need it later, it
+  changes and always stays in the palette. `Ctrl+C` never quits.
 - `Esc` closes the top layer (prompt, dialog, palette, selector) and never
   closes the editor with unsaved changes. Inside the terminal panel, `Esc`
   goes to the shell.

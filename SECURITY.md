@@ -3,8 +3,9 @@
 ## Supported versions
 
 Only the latest state of the `linux` branch (and the `main` core it builds on)
-is supported. v0.2 and v0.3 are implemented and unreleased; `0.1.0` is the
-package version in `package.blood`, and no tag or release has been published.
+is supported. v0.2 through v0.5 are implemented and unreleased; `0.5.0-alpha`
+is the package version in `package.blood`, and no tag or release has been
+published.
 
 ## Reporting a vulnerability
 
@@ -63,6 +64,31 @@ should be reported to the Blood project.
   config and state directories are trusted.
 - Theme preview changes only the drawn colors; `settings.toml` is written
   atomically with mode 0600 only when a theme is applied.
+
+## v0.5 controls and tests
+
+- The integrated terminal panel starts only from an explicit operator action
+  (`Ctrl+T` or the palette `Terminal` command) on the Linux branch. It runs
+  `$SHELL` (fallback `/bin/sh`) with the operator's full privileges; the
+  environment variable is trusted, and shell commands can change or delete any
+  file the operator can. Vein shows a warning when the opened file changes on
+  disk but does not prevent the change.
+- Raw PTY output is fed only into the pure `pkg/vt` emulator. Rendered rows
+  and the title are plain text passed through `terminal.sanitize` and
+  `text_untrusted`; OSC 52, title sequences and malformed escapes from shell
+  output are never forwarded to the host terminal or clipboard. Tests cover
+  OSC 52, titles and malformed escapes in `terminal_tests.blood` and the PTY
+  suite.
+- Closing a panel with a running process, or quitting while it runs, requires
+  confirmation; cancellation keeps the shell alive. Closing and exiting reap
+  the child process, and the PTY suite verifies no zombie remains.
+- CLI `--version`/`-V` and `--help`/`-h` print fixed text and exit 0 without
+  opening files, state or configuration. Unknown flags remain file paths.
+- Mouse events are parsed only in Edit mode and only when mouse support is
+  enabled; coordinates are clamped to document rows and columns.
+- The release workflow runs only on `v*` tags, pins `actions/checkout` to a
+  commit SHA, verifies the downloaded Blood archive against `SHA256SUMS.txt`,
+  and uses `GITHUB_TOKEN` with `contents: write` only in that tag-triggered job.
 
 ## v0.4 controls and tests
 

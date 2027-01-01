@@ -33,8 +33,9 @@ alpha binary is built from the `linux` branch.
 - Safe saving: a sibling temporary file is written, synced and renamed over the
   target. Permission bits are kept. A final symlink is followed and preserved.
   A failed save leaves the target unchanged.
-- Quit with `Ctrl+Q` or `Ctrl+C`; a confirmation dialog appears when there are
-  unsaved changes. The dialog uses `Y` (save and quit), `N` (discard) and `Esc`.
+- Quit with `Ctrl+Q`; a confirmation dialog appears when there are unsaved
+  changes. The dialog uses `Y` (save and quit), `N` (discard) and `Esc`.
+  `Ctrl+C` never quits; from v0.4 it copies the selection.
 - Undo and redo (`Ctrl+Z`, `Ctrl+Y`).
 - Find text (`Ctrl+F`): type a query, `Enter` goes to the next match,
   `Shift+Enter` to the previous match, `Esc` closes the prompt.
@@ -99,6 +100,27 @@ alpha binary is built from the `linux` branch.
   entries.
 - Hard links are a documented limitation (different paths, separate journals).
 
+### Implemented (v0.4, unreleased)
+
+- Selection (`Shift+arrows`, `Shift+Home/End`, `Ctrl+A`) drawn with the theme
+  selection background; undo/redo restore text, cursor, selection and modified
+  state. Word movement/deletion (`Ctrl+left/right`, `Ctrl+Backspace/Delete`),
+  `Ctrl+Home/End`, and `Ctrl+L` go to line.
+- Copy/cut/paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`) with an internal clipboard and
+  OSC 52 terminal clipboard write; paste reads OSC 52 only on request with a
+  150 ms timeout and size limits, then falls back to the internal clipboard.
+- Auto-indent on `Enter`; `Tab`/`Shift+Tab` indent/unindent a selection;
+  palette Replace with match count, confirmation, cancellation and one undo
+  entry.
+- Linux mouse support: click to place the cursor, drag to select, wheel to
+  scroll; `mouse` setting in `settings.toml` (default true) and palette toggle.
+- Incremental `HighlightCache` across edits with lazy lexing outside `draw`;
+  deferred journal writes with 250 ms debounce and 1 s maximum, flushed on save,
+  normal exit and `SIGINT`/`SIGTERM`/`SIGHUP` without I/O in signal handlers;
+  cached save-review and external-change diffs.
+- Reproducible benchmark (`python3 tests/benchmark.py ./vein`) and seeded edit
+  fuzz tests in `fuzz_edit_tests.blood`.
+
 ### Implemented (v0.5, unreleased: 0.5.0-alpha)
 
 - Correct save-review diff: minimal Myers diff with hunks and context, scrolling
@@ -126,7 +148,7 @@ alpha binary is built from the `linux` branch.
 
 ### Planned (not implemented yet)
 
-- Hyprland desktop theme import, indentation and bracket closing.
+- Hyprland desktop theme import and bracket closing.
 - Later: validation of TOML/JSON/YAML on save, secret warnings, named
   checkpoints, and saving files that require root.
 
@@ -185,7 +207,10 @@ Vein reads two optional TOML files from `$VEIN_CONFIG_DIR`, else
   theme. Unknown keys and bad colors reject the whole file.
 - `settings.toml` (limit 4 KiB, written atomically with mode 0600 when a theme
   is applied): `theme` selects a built-in or `Custom` theme; `depth` is
-  `auto`, `mono`, `c16`, `c256` or `truecolor`. Unknown keys are rejected.
+  `auto`, `mono`, `c16`, `c256` or `truecolor`; `mouse` (default `true`),
+  `review_before_save` (default `true`) and `wrap` (default `false`) control
+  mouse input, the save-review dialog and visual wrapping. Unknown keys are
+  rejected.
 
 Symlinked or non-regular configuration files are rejected, and invalid files
 show an error while keeping the previous palette. `colors.toml` example:
@@ -209,32 +234,49 @@ type = "#8be9fd"
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+S` | Save; opens the save-as prompt when the buffer has no file name |
+| `Ctrl+S` | Save; opens Save review when modified, or the save-as prompt without a file name |
 | `Alt+S` | Save as |
 | `Ctrl+P` | Command palette with fuzzy search, themes, reload colors and shortcut hints |
 | `Ctrl+G` | Theme panel: `↑↓` preview, `Enter` apply and save, `Esc` cancel |
 | `Ctrl+R` | Reload `colors.toml` and `settings.toml` without restarting |
-| `Ctrl+F` | Find: type text, `Enter` next match, `Shift+Enter` previous match, `Esc` close |
+| `Ctrl+F` | Find: type text, `Enter` next match, `Shift+Enter` previous match, `Alt+C` case toggle, `Esc` close |
 | `Ctrl+Q` | Quit (asks before discarding unsaved changes) |
-| `Ctrl+C` | Quit when clean; asks before discarding when modified |
+| `Ctrl+C` | Copy selection to the internal clipboard and OSC 52; never quits |
+| `Ctrl+X` | Cut selection |
+| `Ctrl+V` | Paste (requests OSC 52 from the terminal if supported, else internal clipboard) |
+| `Ctrl+A` | Select all |
+| `Shift+arrows`, `Shift+Home/End` | Select text |
+| `Ctrl+left/right` | Move by word |
+| `Ctrl+Backspace/Delete` | Delete previous/next word |
+| `Ctrl+Home/End` | Start or end of document |
+| `Ctrl+L` | Go to line |
 | `Ctrl+Z` | Undo |
 | `Ctrl+Y` | Redo |
+| `Ctrl+D` | Duplicate current line or selection |
+| `Ctrl+/` | Toggle language-aware comment on selected lines |
+| `Alt+Up/Down` | Move current line or selection up/down |
+| `Alt+Z` | Toggle visual wrap |
+| `F1` | Scrollable help generated from the command table |
+| `Ctrl+T` | Open or focus the integrated terminal panel (Linux) |
 | Arrow keys | Move the cursor; long lines scroll horizontally |
 | `Home`, `End` | Start or end of line |
 | `Page Up`, `Page Down` | Move by one screen |
-| `Enter` | New line |
+| `Enter` | New line with auto-indent |
 | `Backspace`, `Delete` | Delete before or after the cursor |
-| `Tab` | Insert four spaces |
+| `Tab`, `Shift+Tab` | Insert four spaces, or indent/unindent the selection |
 | Paste | Insert text at the cursor (bracketed paste) |
-| `Esc` | Close the find or save-as prompt, or the confirmation dialog |
+| `Esc` | Close the top prompt or dialog; inside the terminal panel it goes to the shell |
+| Mouse | Click to place the cursor, drag to select, wheel to scroll (when `mouse = true`) |
 
 The confirmation dialog for unsaved changes uses `Y` (save and quit), `N`
 (discard and quit) and `Esc` (cancel). Other keys in the dialog do nothing.
 
-- Crash recovery dialog: `R` restore, `D` discard.
-- External change dialog: `R` reload from disk, `K` keep mine and save,
-  `Esc` cancel.
-- Save review dialog: `Y` or `Enter` save, `N` or `Esc` cancel.
+- Crash recovery dialog: `↑↓` select, `R` restore, `D` discard, `Esc` keep.
+- External change dialog: scroll with arrows/page/home/end, `Tab`/`Shift+Tab`
+  hunk jump, `R` reload from disk, `K` keep mine and save, `Esc` cancel.
+- Save review dialog: scroll and hunk jump as above, `Y` or `Enter` save,
+  `N` or `Esc` cancel.
+- Running terminal confirmation: `Y` close or quit anyway, `Esc` cancel.
 
 ## Tests
 
@@ -253,16 +295,22 @@ python3 tests/pty_e2e.py ./vein
 sequences and random text round-trips).
 
 `tests/pty_e2e.py ./vein` runs the real binary in a pseudoterminal with a
-built-in screen reconstruction (244 checks). It covers empty and missing files,
+built-in screen reconstruction (386 checks). It covers empty and missing files,
 UTF-8, CRLF, no final newline, long lines and horizontal scroll, a 20000-line
 file, unreadable and read-only directories, binary and invalid UTF-8 files,
-small terminals, resizing, `Ctrl+C`, the quit dialog, save as, find, symlinks,
+small terminals, resizing, `Ctrl+Q`, the quit dialog, save as, find, symlinks,
 palette, crash recovery, external changes, save review, dangerous character
 warnings, terminal restoration, pending Save As, read-only targets, canonical
 per-session journals, multiple recoveries, syntax highlighting, custom colors,
-theme preview/apply/save, reload colors, invalid configuration and rejected
-symlinked configuration. It uses only files under the system temporary
-directory and requires Python 3 on a POSIX system.
+theme preview/apply/save, reload colors, invalid configuration, rejected
+symlinked configuration, selection, clipboard and OSC 52, mouse, replace,
+auto-indent, deferred journal and signal flush, 300-case fuzz, save-review and
+external-change diff scrolling and hunks, help, find counters and case toggle,
+line actions, wrap and settings, the integrated terminal panel (keys, resize,
+scrollback, escape filtering, confirmations, reaping and disk-change warning),
+advisory session locks and recovery transfer, and CLI `--version`/`--help`. It
+uses only files under the system temporary directory and requires Python 3 on
+a POSIX system.
 
 On `main` (no binary): `blood check`, `blood test`, `blood lint`.
 
@@ -272,10 +320,12 @@ On `main` (no binary): `blood check`, `blood test`, `blood lint`.
   language detection, highlight cache, themes and strict TOML parsing,
   application state, key handling, UI drawing and their tests. It has no
   operating-system code.
-- `linux` adds `main.blood` (entry point and terminal loop), `save.blood`
-  (safe file loading, saving and recovery journals), `config.blood`
-  (configuration paths, limits and atomic settings), their tests, the Linux
-  `package.blood` entry, and `tests/pty_e2e.py`.
+- `linux` adds `main.blood` (entry point, CLI flags and terminal loop),
+  `save.blood` (safe file loading, saving and recovery journals),
+  `config.blood` (configuration paths, limits and atomic settings),
+  `terminal_panel.blood` (PTY process and `pkg/vt` output handling), their
+  tests, the Linux `package.blood` entry, `.github/workflows/release.yml` and
+  `tests/pty_e2e.py`.
 
 `main` is merged into `linux`, never the other way.
 
@@ -315,28 +365,3 @@ See `ROADMAP.md` for details and `docs/IDEAS.md` for evaluated ideas.
 ## License
 
 MIT. See `LICENSE`.
-
-## v0.5 highlights
-
-- Save review and external-change diff viewer: minimal Myers diff, hunks,
-  scrolling, hunk jump, line numbers, colors and intra-line highlighting,
-  EOL/final-newline/trailing-space indicators, limits with a clear message.
-- Help (`F1`) generated from the command table, find matches/counter/case,
-  line move/duplicate/comment, visual wrap, `review_before_save` and `wrap`
-  settings, compact dialogs.
-- Integrated terminal panel (`Ctrl+T`) on Linux with `$SHELL`, filtered shell
-  output, resize, scrollback, confirmation for running processes and disk
-  change warnings.
-- CLI `--version` and `--help`; version `0.5.0-alpha`.
-
-## v0.4 editing highlights
-
-- Selection with `Shift` keys and `Ctrl+A`; copy/cut/paste with internal
-  clipboard plus OSC 52 write/read fallback; word editing and document
-  boundaries; `Ctrl+L` go to line; auto-indent and selection indent/unindent.
-- Palette Replace with count and confirmation; mouse click/drag/wheel on Linux
-  with `mouse = true|false` in `settings.toml`.
-- Incremental highlight cache, deferred atomic journal with 250 ms debounce and
-  1 s maximum, signal-safe flush on `SIGINT`/`SIGTERM`/`SIGHUP`, cached review
-  diffs, and a reproducible benchmark (`python3 tests/benchmark.py ./vein`).
-- Seeded edit fuzzing in `fuzz_edit_tests.blood`.

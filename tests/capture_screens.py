@@ -4,11 +4,13 @@
 Usage: python3 tests/capture_screens.py ./vein docs/reports/screens
 Requires a PTY and Linux (the integrated terminal screens use /bin/sh).
 """
-import os, pty, select, fcntl, termios, struct, time, sys, signal, tempfile, shutil, codecs, unicodedata
+import os, pty, select, fcntl, termios, struct, time, sys, signal, tempfile, shutil, codecs, re, unicodedata
 
 BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else './vein')
 OUT = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else 'docs/reports/screens')
 TMP = tempfile.mkdtemp(prefix='vein-capture-')
+# Fixed-length placeholders keep the captures reproducible without hiding layout.
+NORMALIZED_TMP = '/tmp/vein-capture-00000000'
 
 class Screen:
     def __init__(self, cols, rows):
@@ -219,6 +221,7 @@ class Session:
             os.environ['TERM'] = 'xterm-256color'
             os.environ['COLORTERM'] = 'truecolor'
             os.environ['LANG'] = 'C.UTF-8'
+            os.environ.pop('NO_COLOR', None)
             for k, v in (env or {}).items():
                 os.environ[k] = v
             if cwd:
@@ -275,10 +278,14 @@ class Session:
         except OSError:
             pass
 
+def normalize(text):
+    text = text.replace(TMP, NORMALIZED_TMP)
+    return re.sub(r'\(session (\d+)\)', lambda m: '(session ' + '0' * len(m.group(1)) + ')', text)
+
 def save(name, screen):
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, name), 'w', encoding='utf-8') as f:
-        f.write(screen.text() + '\n')
+        f.write(normalize(screen.text()) + '\n')
     print('wrote', name)
 
 def make_env(tag, extra=None):

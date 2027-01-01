@@ -1,4 +1,4 @@
- /tmp/vein-capture-yhi8wb1l/external.txt [Text] ● modified                           LF Ln 1, Col 2
+ /tmp/vein-capture-00000000/external.txt [Text] ● modified                           LF Ln 1, Col 2
 1 Xold
 2 keep
 
