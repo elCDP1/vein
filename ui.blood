@@ -534,6 +534,9 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 let first_line: str = first_preview_line(a.recoveries[a.recovery_index].text)
                 v.text_untrusted(first_line, .{ foreground: t.quiet.foreground, width: .Fill })
             }
+            if a.message.len() > 0u64 {
+                v.text_untrusted(a.message, .{ foreground: t.quiet.foreground, width: .Fill })
+            }
             v.text("↑↓ Select   R Restore   D Discard   Esc Keep", .{ foreground: t.accent.foreground, width: .Fill })
         }
     }

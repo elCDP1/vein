@@ -534,15 +534,6 @@ priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
     Effect.None
 }
 
-pub fn App.offer_recovery(mut a: App, text: str) {
-    a.recovery_text = text.clone()
-    a.recoveries = [RecoveryItem { text: text.clone(), label: "session", file: "" }]
-    a.recovery_index = 0u64
-    a.mode = Mode.Recover
-    a.message = ""
-    a.message_is_error = false
-}
-
 /// Opens the recovery selector with one entry per orphan recovery journal.
 pub fn App.offer_recoveries(mut a: App, items: Vec<RecoveryItem>) {
     if items.len() == 0u64 {
