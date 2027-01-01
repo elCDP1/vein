@@ -353,3 +353,24 @@ test "ctrl+c does not quit or discard in non-edit modes" {
     assert a.mode is Mode.Palette
     assert a.editor.text() == "xchanged"
 }
+
+test "review and external diff are cached and not recomputed in draw" {
+    let a: App = App.new("f.txt", "a\nb\n", 80u64, 24u64)
+    App.show_save_review(mut a)
+    assert a.mode is Mode.SaveReview
+    assert a.diff_computations == 1u64
+    let ta = tui.TestApp.new<Msg>(80u16, 24u16)
+    ta.draw { mut v => draw(a, mut v) }
+    assert a.diff_computations == 1u64
+    App.refresh_review_diff(mut a)
+    assert a.diff_computations == 1u64
+    App.show_external_change(mut a, true, "a\nc\n")
+    assert a.mode is Mode.ExternalChange
+    assert a.diff_computations == 2u64
+    ta.draw { mut v => draw(a, mut v) }
+    assert a.diff_computations == 2u64
+    App.refresh_review_diff(mut a)
+    assert a.diff_computations == 2u64
+    assert a.diff_cache.added == 1u64
+    assert a.diff_cache.removed == 1u64
+}

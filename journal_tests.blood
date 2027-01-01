@@ -66,3 +66,15 @@ test "journal round-trips random paths and text" (seed: u64, mut t: std.Tape) {
         Result.Err { .. } => assert false,
     }
 }
+
+test "journal debounce and maximum deadline math" {
+    assert journal_due_time(0u64, 0u64, 0u64) == 0u64
+    let first: (u64, u64) = journal_mark_dirty(1000u64, 0u64)
+    assert first.0 == 1000u64 + JOURNAL_DEBOUNCE_NS
+    assert first.1 == 1000u64 + JOURNAL_MAX_NS
+    let second: (u64, u64) = journal_mark_dirty(1200u64, first.1)
+    assert second.0 == 1200u64 + JOURNAL_DEBOUNCE_NS
+    assert second.1 == first.1
+    assert journal_due_time(1300u64, second.0, second.1) == second.0
+    assert journal_due_time(second.1 + 1u64, second.1 + 500u64, second.1) == second.1
+}

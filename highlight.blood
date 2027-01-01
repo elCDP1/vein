@@ -5,13 +5,33 @@ pub struct LineSpans {
     pub spans: Vec<syntax.Span>,
 }
 
+priv struct CachedLine {
+    cached: bool,
+    text: str,
+    spans: Vec<syntax.Span>,
+    before: syntax.Lexer,
+    after: syntax.Lexer,
+}
+
 pub struct HighlightCache {
     pub language: Language,
     pub rev: u64,
     pub line_count: u64,
     pub valid_to: u64,
-    checkpoints: Vec<syntax.Lexer>,
-    lines: Vec<LineSpans>,
+    /// Total lines passed to the lexer by this cache (structural test counter).
+    pub lexed: u64,
+    lines: Vec<CachedLine>,
+}
+
+priv fn blank_line(language: Language) -> CachedLine {
+    let empty: syntax.Lexer = syntax.start(language.lexer_name())
+    CachedLine {
+        cached: false,
+        text: "",
+        spans: Vec.new<syntax.Span>(),
+        before: empty,
+        after: empty,
+    }
 }
 
 pub fn HighlightCache.new(language: Language) -> HighlightCache {
@@ -20,52 +40,90 @@ pub fn HighlightCache.new(language: Language) -> HighlightCache {
         rev: 0u64,
         line_count: 0u64,
         valid_to: 0u64,
-        checkpoints: Vec.new<syntax.Lexer>(),
-        lines: Vec.new<LineSpans>(),
+        lexed: 0u64,
+        lines: Vec.new<CachedLine>(),
     }
 }
 
-fn HighlightCache.reset(mut c: HighlightCache, language: Language, total: u64, rev: u64) {
-    c.language = language
+fn HighlightCache.reset(mut c: HighlightCache, total: u64, rev: u64) {
     c.rev = rev
     c.line_count = total
     c.valid_to = 0u64
-    c.checkpoints.clear()
     c.lines.clear()
 }
 
-// Invalidates only from the changed row onward. Rows before it stay cached.
-fn HighlightCache.invalidate_from(mut c: HighlightCache, language: Language, from: u64, total: u64, rev: u64) {
-    if c.language != language {
-        HighlightCache.reset(mut c, language, total, rev)
+// Reconciles the cached rows with a single editor mutation. Valid rows before the
+// first changed row stay valid. Rows after it are kept as candidates at their
+// shifted offsets and are reused only after text and entry lexer state match.
+fn HighlightCache.sync(mut c: HighlightCache, editor: Editor) {
+    let total: u64 = editor.line_count()
+    let rev: u64 = editor.revision()
+    if rev == c.rev && total == c.line_count {
         return
     }
-    let keep: u64 = if from < c.valid_to { from } else { c.valid_to }
-    if keep < c.lines.len() {
-        c.lines.truncate(keep)
+    if c.lines.len() == 0u64 || c.valid_to == 0u64 || rev < c.rev || rev - c.rev > 1u64 {
+        HighlightCache.reset(mut c, total, rev)
+        return
     }
-    if keep < c.checkpoints.len() {
-        c.checkpoints.truncate(keep)
+    let from: u64 = editor.changed_from()
+    let old_total: u64 = c.line_count
+    let old_valid: u64 = c.valid_to
+    let old_len: u64 = c.lines.len()
+    if from >= old_valid {
+        if c.lines.len() > old_valid {
+            c.lines.truncate(old_valid)
+        }
+        c.line_count = total
+        c.rev = rev
+        return
     }
-    c.valid_to = keep
-    c.lines.truncate(keep)
-    c.checkpoints.truncate(keep)
+    let delta: i64 = total.to_i64() - old_total.to_i64()
+    let next: Vec<CachedLine> = Vec.with_capacity<CachedLine>(old_len)
+    // Keep the still-valid prefix strictly before `from`.
+    for i in 0..from {
+        let old: CachedLine = c.lines[i]
+        next.push(CachedLine {
+            cached: true,
+            text: old.text.clone(),
+            spans: old.spans.clone(),
+            before: old.before,
+            after: old.after,
+        })
+    }
+    // Keep older rows around the edited row as candidates at shifted offsets.
+    let first_old: u64 = if delta != 0i64 { from } else { from + 1u64 }
+    for old_i in first_old..old_len {
+        let moved: i64 = old_i.to_i64() + delta
+        if moved < from.to_i64() || moved < 0i64 || moved >= total.to_i64() {
+            continue
+        }
+        let ni: u64 = moved.to_u64()
+        while next.len() <= ni {
+            next.push(blank_line(c.language))
+        }
+        let old: CachedLine = c.lines[old_i]
+        next[ni] = CachedLine {
+            cached: true,
+            text: old.text.clone(),
+            spans: old.spans.clone(),
+            before: old.before,
+            after: old.after,
+        }
+    }
+    if next.len() > total {
+        next.truncate(total)
+    }
+    c.lines = next
+    c.valid_to = from
     c.line_count = total
     c.rev = rev
 }
 
-/// Lexes lines lazily up to `want` (inclusive) using per-line checkpoints.
-/// Stops at the first line that cannot be lexed; later requests retry it.
+/// Lexes lines lazily up to `want` (inclusive), reusing validated checkpoints.
 pub fn HighlightCache.ensure(mut c: HighlightCache, editor: Editor, want: u64) {
+    HighlightCache.sync(mut c, editor)
     let total: u64 = editor.line_count()
-    let rev: u64 = editor.revision()
-    let language: Language = c.language
-    if rev != c.rev || total != c.line_count {
-        let from: u64 = if total != c.line_count { 0u64 } else { editor.changed_from() }
-        HighlightCache.invalidate_from(mut c, language, from, total, rev)
-        c.language = language
-    }
-    if !language.highlighted() {
+    if !c.language.highlighted() {
         c.valid_to = total
         return
     }
@@ -73,35 +131,53 @@ pub fn HighlightCache.ensure(mut c: HighlightCache, editor: Editor, want: u64) {
     while c.valid_to < target {
         let row: u64 = c.valid_to
         let line: str = editor.line_str(row)
-        let lexer: syntax.Lexer = if row == 0u64 {
-            syntax.start(language.lexer_name())
+        let before: syntax.Lexer = if row == 0u64 {
+            syntax.start(c.language.lexer_name())
         } else {
-            c.checkpoints[row - 1u64]
+            c.lines[row - 1u64].after
         }
+        if row < c.lines.len() && c.lines[row].cached && c.lines[row].text == line && c.lines[row].before == before {
+            c.valid_to = row + 1u64
+            continue
+        }
+        let lexer: syntax.Lexer = before
         let spans: Vec<syntax.Span> = Vec.with_capacity<syntax.Span>(8u64)
         syntax.lex_line(mut lexer, line, mut spans)
-        c.checkpoints.push(lexer)
-        c.lines.push(LineSpans { spans })
+        c.lexed = c.lexed + 1u64
+        let entry: CachedLine = CachedLine {
+            cached: true,
+            text: line.clone(),
+            spans,
+            before,
+            after: lexer,
+        }
+        while c.lines.len() < row {
+            c.lines.push(blank_line(c.language))
+        }
+        if row < c.lines.len() {
+            c.lines[row] = entry
+        } else {
+            c.lines.push(entry)
+        }
         c.valid_to = row + 1u64
     }
 }
 
 /// Returns cached spans for a row when already lexed; empty otherwise.
 pub fn HighlightCache.spans(c: HighlightCache, row: u64) -> Vec<syntax.Span> {
-    if row >= c.lines.len() {
+    if row >= c.valid_to || row >= c.lines.len() {
         return Vec.new<syntax.Span>()
     }
     c.lines[row].spans.clone()
 }
 
 pub fn HighlightCache.has_row(c: HighlightCache, row: u64) -> bool {
-    row < c.lines.len()
+    row < c.valid_to && row < c.lines.len()
 }
 
 /// Clears the cache (for tests and language changes).
 pub fn HighlightCache.clear(mut c: HighlightCache) {
     c.valid_to = 0u64
     c.line_count = 0u64
-    c.checkpoints.clear()
     c.lines.clear()
 }

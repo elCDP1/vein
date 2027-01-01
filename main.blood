@@ -87,7 +87,7 @@ fn initial_mouse() -> bool needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
     }
 }
 
-fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Signals, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let started_mouse: bool = initial_mouse()
     let config: tui.RunConfig = tui.RunConfig {
         alt_screen: true,
@@ -101,6 +101,17 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         let _ = terminal.Host.close(move host)
         std.sys.Stdio.eprintln("vein: the editor needs a terminal")
         return 2
+    }
+    let watched: Vec<std.sys.Signal> = Vec.with_capacity<std.sys.Signal>(3u64)
+    watched.push(.Int)
+    watched.push(.Term)
+    watched.push(.Hup)
+    let watcher: std.sys.SignalWatcher = try { std.sys.Signals.open(watched)? } catch {
+        std.sys.IoError { .. } => {
+            let _ = terminal.Host.close(move host)
+            std.sys.Stdio.eprintln("vein: cannot watch termination signals")
+            return 1
+        },
     }
     let ws: terminal.Winsize = host.size()
     let cols: u64 = if ws.ws_col > 0u16 { ws.ws_col.to_u64() } else { 80u64 }
@@ -170,6 +181,11 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
     let journal_path: str = path.clone()
     let last_mode: Mode = app.mode
     let warn_shown: bool = Warnings.has_any(app.warnings)
+    let journal_pending: bool = false
+    let journal_until: u64 = 0u64
+    let journal_max: u64 = 0u64
+    let last_journal_rev: u64 = app.editor.revision()
+    let signal_stop: bool = false
     while host.is_tty() {
         if rt.modes.want != 0u8 {
             if !host.apply(mut rt.modes) {
@@ -185,10 +201,19 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             dirty = false
         }
         let kd0: u64 = rt.keys.deadline
-        let kd: u64 = if clipboard_deadline > 0u64 && (kd0 == 0u64 || clipboard_deadline < kd0) { clipboard_deadline } else { kd0 }
+        let jdue: u64 = journal_due_time(host.now(), if journal_pending { journal_until } else { 0u64 }, if journal_pending { journal_max } else { 0u64 })
+        let kd1: u64 = if clipboard_deadline > 0u64 && (kd0 == 0u64 || clipboard_deadline < kd0) { clipboard_deadline } else { kd0 }
+        let kd2: u64 = if jdue > 0u64 && (kd1 == 0u64 || jdue < kd1) { jdue } else { kd1 }
+        let signal_cap: u64 = host.now() + 100000000u64
+        let kd: u64 = if kd2 == 0u64 || kd2 > signal_cap { signal_cap } else { kd2 }
         host.sync_input_deadline(kd)
         let got: i64 = host.read(kd, mut buf)
         if got < 0i64 {
+            break
+        }
+        let caught: Option<std.sys.Signal> = std.sys.Signals.try_recv(watcher) ?? Option.None
+        if caught is Option.Some { value: _sig } {
+            signal_stop = true
             break
         }
         if got == 0i64 && clipboard_deadline > 0u64 && host.now() >= clipboard_deadline {
@@ -211,7 +236,7 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             match eff {
                 Effect.None => (),
                 Effect.Redraw => { dirty = true },
-                Effect.ClearJournal => { clear_session_journal(journal_key, session); dirty = true },
+                Effect.ClearJournal => { clear_session_journal(journal_key, session); journal_pending = false; journal_until = 0u64; journal_max = 0u64; dirty = true },
                 Effect.Quit => {
                     quit_ok = true
                     break false
@@ -377,30 +402,60 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             if journal_key.len() > 0u64 {
                 own_lock = acquire_own_session_lock(journal_key, session)
             }
+            journal_pending = false
+            journal_until = 0u64
+            journal_max = 0u64
+            last_journal_rev = app.editor.revision()
+            if journal_key.len() > 0u64 && app.editor.is_dirty() {
+                let marked: (u64, u64) = journal_mark_dirty(host.now(), 0u64)
+                journal_until = marked.0
+                journal_max = marked.1
+                journal_pending = true
+            }
         }
-        if events.len() > 0u64 && !(app.mode is Mode.Recover) {
-            if journal_key.len() == 0u64 {
-                ()
-            } else if app.editor.is_dirty() {
-                match write_session_journal(journal_key, app.editor.text(), session) {
-                    Result.Ok { .. } => {
-                        if app.pending_transfer.len() > 0u64 {
-                            clear_recovery_file(app.pending_transfer)
-                            app.pending_transfer = ""
-                            dirty = true
-                        }
-                        if App.report_journal(mut app, true, "") {
-                            dirty = true
-                        }
-                    },
-                    Result.Err { error } => {
-                        if App.report_journal(mut app, false, error) {
-                            dirty = true
-                        }
-                    },
+        if !(app.mode is Mode.Recover) && journal_key.len() > 0u64 {
+            let cur_rev: u64 = app.editor.revision()
+            let now: u64 = host.now()
+            if app.editor.is_dirty() {
+                if cur_rev != last_journal_rev {
+                    let marked: (u64, u64) = journal_mark_dirty(now, if journal_pending { journal_max } else { 0u64 })
+                    journal_until = marked.0
+                    journal_max = marked.1
+                    journal_pending = true
+                    last_journal_rev = cur_rev
                 }
-            } else {
+                let due: u64 = journal_due_time(now, journal_until, journal_max)
+                if journal_pending && due > 0u64 && now >= due {
+                    match write_session_journal(journal_key, app.editor.text(), session) {
+                        Result.Ok { .. } => {
+                            journal_pending = false
+                            journal_until = 0u64
+                            journal_max = 0u64
+                            last_journal_rev = app.editor.revision()
+                            if app.pending_transfer.len() > 0u64 {
+                                clear_recovery_file(app.pending_transfer)
+                                app.pending_transfer = ""
+                                dirty = true
+                            }
+                            if App.report_journal(mut app, true, "") {
+                                dirty = true
+                            }
+                        },
+                        Result.Err { error } => {
+                            journal_until = now + JOURNAL_DEBOUNCE_NS
+                            journal_max = now + JOURNAL_MAX_NS
+                            if App.report_journal(mut app, false, error) {
+                                dirty = true
+                            }
+                        },
+                    }
+                }
+            } else if journal_pending || last_journal_rev != cur_rev {
                 clear_session_journal(journal_key, session)
+                journal_pending = false
+                journal_until = 0u64
+                journal_max = 0u64
+                last_journal_rev = cur_rev
                 if App.report_journal(mut app, true, "") {
                     dirty = true
                 }
@@ -411,19 +466,28 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             dirty = true
         }
     }
+    let exiting_clean: bool = quit_ok || App.should_quit(app)
+    if !exiting_clean && journal_key.len() > 0u64 && app.editor.is_dirty() && app.mode != Mode.Recover {
+        let _ = write_session_journal(journal_key, app.editor.text(), session)
+    }
     if !started_mouse && mouse_on {
         let off: str = "\u{1b}[?1003l\u{1b}[?1006l"
         let off_bytes: [u8] = off
         let _ = host.write(off_bytes)
     }
     if quit_ok || App.should_quit(app) {
+        if app.pending_transfer.len() > 0u64 {
+            clear_recovery_file(app.pending_transfer)
+            app.pending_transfer = ""
+        }
         clear_session_journal(journal_key, session)
         release_own_session_lock(journal_key, session, own_lock)
     }
     scan.release()
+    let signals_closed: bool = try { std.sys.Signals.close(move watcher)?; true } catch { std.sys.IoError { .. } => false }
     let close_code: i32 = terminal.Host.close(move host)
     if close_code != 0 {
         return 1
     }
-    if quit_ok || App.should_quit(app) { 0 } else { 1 }
+    if !signals_closed { 1 } else if signal_stop { 1 } else if quit_ok || App.should_quit(app) { 0 } else { 1 }
 }
