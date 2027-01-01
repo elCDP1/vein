@@ -695,7 +695,8 @@ pub fn App.refresh_review_diff(mut a: App) {
     a.diff_cache_new = new_text
     a.diff_cache_valid = true
     a.diff_computations = a.diff_computations + 1u64
-    a.diff_scroll = 0u64
+    let first: u64 = diff_first_change(a.diff_cache)
+    a.diff_scroll = if first > 0u64 { first - 1u64 } else { 0u64 }
     a.diff_hunk_index = 0u64
 }
 
