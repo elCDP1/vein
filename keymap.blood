@@ -1,0 +1,398 @@
+// Central command table and configurable global keybindings. Pure data.
+namespace vein
+
+/// One editor command. Ids and slugs are stable for settings.toml.
+pub struct CommandDef {
+    pub id: u32,
+    pub slug: str,
+    pub title: str,
+    pub hint: str,
+    pub group: str,
+    pub default_shortcut: str,
+}
+
+/// Effective keybinding for one command. `shortcut` is the canonical display
+/// string (empty when unassigned); `code`/`mods` are the parsed chord.
+pub struct KeyBinding {
+    pub command: u32,
+    pub shortcut: str,
+    pub code: u32,
+    pub mods: u8,
+    pub bound: bool,
+}
+
+/// Command table shared by Commands, Help, Settings and key dispatch.
+pub fn command_defs() -> Vec<CommandDef> {
+    let defs: Vec<CommandDef> = [
+        CommandDef { id: 1u32, slug: "save", title: "Save", hint: "save file", group: "File", default_shortcut: "Ctrl+S" },
+        CommandDef { id: 2u32, slug: "save_as", title: "Save as", hint: "save to another file", group: "File", default_shortcut: "Alt+S" },
+        CommandDef { id: 3u32, slug: "find", title: "Find", hint: "find text", group: "Edit", default_shortcut: "Ctrl+F" },
+        CommandDef { id: 4u32, slug: "undo", title: "Undo", hint: "undo edit", group: "Edit", default_shortcut: "Ctrl+Z" },
+        CommandDef { id: 5u32, slug: "redo", title: "Redo", hint: "redo edit", group: "Edit", default_shortcut: "Ctrl+Y" },
+        CommandDef { id: 6u32, slug: "quit", title: "Quit", hint: "quit editor", group: "File", default_shortcut: "Ctrl+Q" },
+        CommandDef { id: 7u32, slug: "themes", title: "Themes", hint: "preview and choose a theme", group: "View", default_shortcut: "Ctrl+G" },
+        CommandDef { id: 8u32, slug: "reload_colors", title: "Reload colors", hint: "reload colors.toml and settings.toml", group: "View", default_shortcut: "Ctrl+R" },
+        CommandDef { id: 9u32, slug: "go_to_line", title: "Go to line", hint: "jump to a line number", group: "Navigation", default_shortcut: "Ctrl+L" },
+        CommandDef { id: 10u32, slug: "replace", title: "Replace", hint: "replace all matches with confirmation", group: "Edit", default_shortcut: "" },
+        CommandDef { id: 11u32, slug: "select_all", title: "Select all", hint: "select the whole document", group: "Edit", default_shortcut: "Ctrl+A" },
+        CommandDef { id: 12u32, slug: "indent", title: "Indent selection", hint: "indent selected lines", group: "Edit", default_shortcut: "Tab" },
+        CommandDef { id: 13u32, slug: "unindent", title: "Unindent selection", hint: "unindent selected lines", group: "Edit", default_shortcut: "Shift+Tab" },
+        CommandDef { id: 14u32, slug: "toggle_mouse", title: "Toggle mouse", hint: "enable or disable mouse input", group: "View", default_shortcut: "" },
+        CommandDef { id: 15u32, slug: "copy", title: "Copy", hint: "copy selection", group: "Edit", default_shortcut: "Ctrl+C" },
+        CommandDef { id: 16u32, slug: "cut", title: "Cut", hint: "cut selection", group: "Edit", default_shortcut: "Ctrl+X" },
+        CommandDef { id: 17u32, slug: "paste", title: "Paste", hint: "paste from terminal or internal clipboard", group: "Edit", default_shortcut: "Ctrl+V" },
+        CommandDef { id: 18u32, slug: "help", title: "Help", hint: "show all shortcuts", group: "Help", default_shortcut: "F1" },
+        CommandDef { id: 19u32, slug: "duplicate_line", title: "Duplicate line", hint: "duplicate the current line or selection", group: "Edit", default_shortcut: "Ctrl+D" },
+        CommandDef { id: 20u32, slug: "toggle_comment", title: "Toggle comment", hint: "comment or uncomment selected lines", group: "Edit", default_shortcut: "Ctrl+/" },
+        CommandDef { id: 21u32, slug: "toggle_wrap", title: "Toggle wrap", hint: "wrap long lines visually", group: "View", default_shortcut: "Alt+Z" },
+        CommandDef { id: 22u32, slug: "move_line_up", title: "Move line up", hint: "move the current line or selection up", group: "Edit", default_shortcut: "Alt+Up" },
+        CommandDef { id: 23u32, slug: "move_line_down", title: "Move line down", hint: "move the current line or selection down", group: "Edit", default_shortcut: "Alt+Down" },
+        CommandDef { id: 24u32, slug: "terminal", title: "Terminal", hint: "open or focus the terminal panel", group: "View", default_shortcut: "Ctrl+T" },
+        CommandDef { id: 25u32, slug: "commands", title: "Commands", hint: "search and run commands", group: "View", default_shortcut: "Ctrl+P" },
+        CommandDef { id: 26u32, slug: "settings", title: "Settings", hint: "appearance, behavior and keybindings", group: "View", default_shortcut: "" },
+    ]
+    defs
+}
+
+pub fn command_count() -> u64 {
+    26u64
+}
+
+pub fn command_def(id: u32) -> Option<CommandDef> {
+    let defs: Vec<CommandDef> = command_defs()
+    for i in 0..defs.len() {
+        if defs[i].id == id {
+            return Option<CommandDef>.Some { value: defs[i].clone() }
+        }
+    }
+    Option<CommandDef>.None
+}
+
+pub fn command_id_for_slug(slug: str) -> Option<u32> {
+    let defs: Vec<CommandDef> = command_defs()
+    for i in 0..defs.len() {
+        if defs[i].slug == slug {
+            return Option<u32>.Some { value: defs[i].id }
+        }
+    }
+    Option<u32>.None
+}
+
+pub fn command_title(id: u32) -> str {
+    match command_def(id) {
+        Option.Some { value: def } => def.title.clone(),
+        Option.None => "Unknown",
+    }
+}
+
+fn is_ascii_letter(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+fn upper_ascii_byte(b: u8) -> u8 {
+    if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+}
+
+fn f_key_number(code: u32) -> u32 {
+    if code >= terminal.KEY_F1 && code < terminal.KEY_F1 + 24u32 {
+        code - terminal.KEY_F1 + 1u32
+    } else {
+        0u32
+    }
+}
+
+/// Parses a single named key token. Returns its terminal key code and
+/// canonical display name.
+fn named_key(tok: str) -> Option<(u32, str)> {
+    let low: str = std.text.ascii_lower_str(tok)
+    match low {
+        "tab" => Option<(u32, str)>.Some { value: (terminal.KEY_TAB, "Tab") },
+        "enter" | "return" => Option<(u32, str)>.Some { value: (terminal.KEY_ENTER, "Enter") },
+        "esc" | "escape" => Option<(u32, str)>.Some { value: (terminal.KEY_ESCAPE, "Esc") },
+        "backspace" => Option<(u32, str)>.Some { value: (terminal.KEY_BACKSPACE, "Backspace") },
+        "delete" | "del" => Option<(u32, str)>.Some { value: (terminal.KEY_DELETE, "Delete") },
+        "insert" | "ins" => Option<(u32, str)>.Some { value: (terminal.KEY_INSERT, "Insert") },
+        "left" => Option<(u32, str)>.Some { value: (terminal.KEY_LEFT, "Left") },
+        "right" => Option<(u32, str)>.Some { value: (terminal.KEY_RIGHT, "Right") },
+        "up" => Option<(u32, str)>.Some { value: (terminal.KEY_UP, "Up") },
+        "down" => Option<(u32, str)>.Some { value: (terminal.KEY_DOWN, "Down") },
+        "home" => Option<(u32, str)>.Some { value: (terminal.KEY_HOME, "Home") },
+        "end" => Option<(u32, str)>.Some { value: (terminal.KEY_END, "End") },
+        "pageup" | "pgup" => Option<(u32, str)>.Some { value: (terminal.KEY_PAGE_UP, "PgUp") },
+        "pagedown" | "pgdn" => Option<(u32, str)>.Some { value: (terminal.KEY_PAGE_DOWN, "PgDn") },
+        "space" => Option<(u32, str)>.Some { value: (32u32, "Space") },
+        "f1" => Option<(u32, str)>.Some { value: (terminal.KEY_F1, "F1") },
+        "f2" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 1u32, "F2") },
+        "f3" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 2u32, "F3") },
+        "f4" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 3u32, "F4") },
+        "f5" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 4u32, "F5") },
+        "f6" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 5u32, "F6") },
+        "f7" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 6u32, "F7") },
+        "f8" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 7u32, "F8") },
+        "f9" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 8u32, "F9") },
+        "f10" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 9u32, "F10") },
+        "f11" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 10u32, "F11") },
+        "f12" => Option<(u32, str)>.Some { value: (terminal.KEY_F1 + 11u32, "F12") },
+        _ => Option<(u32, str)>.None,
+    }
+}
+
+/// Canonical display name for a supported chord key code.
+fn key_name(code: u32) -> Option<str> {
+    if code >= 33u32 && code <= 126u32 {
+        let b: u8 = code.to_u8()
+        let up: u8 = upper_ascii_byte(b)
+        return Option<str>.Some { value: std.text.from_scalar(up.to_u32()) }
+    }
+    if code == 32u32 {
+        return Option<str>.Some { value: "Space" }
+    }
+    if code == terminal.KEY_TAB { return Option<str>.Some { value: "Tab" } }
+    if code == terminal.KEY_ENTER { return Option<str>.Some { value: "Enter" } }
+    if code == terminal.KEY_ESCAPE { return Option<str>.Some { value: "Esc" } }
+    if code == terminal.KEY_BACKSPACE { return Option<str>.Some { value: "Backspace" } }
+    if code == terminal.KEY_DELETE { return Option<str>.Some { value: "Delete" } }
+    if code == terminal.KEY_INSERT { return Option<str>.Some { value: "Insert" } }
+    if code == terminal.KEY_LEFT { return Option<str>.Some { value: "Left" } }
+    if code == terminal.KEY_RIGHT { return Option<str>.Some { value: "Right" } }
+    if code == terminal.KEY_UP { return Option<str>.Some { value: "Up" } }
+    if code == terminal.KEY_DOWN { return Option<str>.Some { value: "Down" } }
+    if code == terminal.KEY_HOME { return Option<str>.Some { value: "Home" } }
+    if code == terminal.KEY_END { return Option<str>.Some { value: "End" } }
+    if code == terminal.KEY_PAGE_UP { return Option<str>.Some { value: "PgUp" } }
+    if code == terminal.KEY_PAGE_DOWN { return Option<str>.Some { value: "PgDn" } }
+    let n: u32 = f_key_number(code)
+    if n >= 1u32 && n <= 12u32 {
+        return Option<str>.Some { value: "F${n}" }
+    }
+    Option<str>.None
+}
+
+/// Formats a chord in canonical order: Ctrl, Alt, Shift, key.
+pub fn format_chord(c: tui.KeyChord) -> str {
+    let out: str = std.text.with_capacity(24u64)
+    if (c.mods & terminal.MOD_CTRL) != 0u8 { out.push("Ctrl+") }
+    if (c.mods & terminal.MOD_ALT) != 0u8 { out.push("Alt+") }
+    if (c.mods & terminal.MOD_SHIFT) != 0u8 { out.push("Shift+") }
+    match key_name(c.code) {
+        Option.Some { value: name } => out.push(name),
+        Option.None => out.push("?"),
+    }
+    out
+}
+
+/// Parses and validates a shortcut string. Rejects unknown modifiers, keys,
+/// duplicate modifiers and unmodified printable or navigation keys.
+pub fn parse_chord(text: str) -> Result<tui.KeyChord, str> {
+    let raw: str = std.text.trim(text)
+    if raw.len() == 0u64 {
+        return Result.Err { error: "shortcut is empty" }
+    }
+    let parts: Vec<str> = std.text.split(raw, "+")
+    if parts.len() == 0u64 {
+        return Result.Err { error: "shortcut is malformed" }
+    }
+    let mods = 0u8
+    let have_ctrl = false
+    let have_alt = false
+    let have_shift = false
+    for i in 0..parts.len() {
+        let piece: str = std.text.trim(parts[i])
+        if piece.len() == 0u64 {
+            return Result.Err { error: "shortcut has an empty component" }
+        }
+        if i + 1u64 < parts.len() {
+            let low: str = std.text.ascii_lower_str(piece)
+            if low == "ctrl" || low == "control" {
+                if have_ctrl { return Result.Err { error: "shortcut repeats Ctrl" } }
+                have_ctrl = true
+                mods |= terminal.MOD_CTRL
+            } else if low == "alt" || low == "option" {
+                if have_alt { return Result.Err { error: "shortcut repeats Alt" } }
+                have_alt = true
+                mods |= terminal.MOD_ALT
+            } else if low == "shift" {
+                if have_shift { return Result.Err { error: "shortcut repeats Shift" } }
+                have_shift = true
+                mods |= terminal.MOD_SHIFT
+            } else {
+                return Result.Err { error: "unknown modifier `${piece}`" }
+            }
+            continue
+        }
+        let key_tok: str = piece
+        let code = 0u32
+        let recognized = false
+        if key_tok.len() == 1u64 {
+            let b: u8 = key_tok.byte(0u64)
+            if b >= 33u8 && b <= 126u8 {
+                if b == 34u8 || b == 92u8 {
+                    return Result.Err { error: "shortcut key cannot be a quote or backslash" }
+                }
+                if is_ascii_letter(b) {
+                    code = upper_ascii_byte(b).to_u32()
+                } else {
+                    code = b.to_u32()
+                }
+                recognized = true
+            }
+        }
+        if !recognized {
+            match named_key(key_tok) {
+                Option.Some { value: (kc, _) } => { code = kc; recognized = true; },
+                Option.None => (),
+            }
+        }
+        if !recognized {
+            return Result.Err { error: "unknown key `${key_tok}`" }
+        }
+        let printable: bool = key_tok.len() == 1u64 || code == 32u32
+        let fkey: bool = f_key_number(code) >= 1u32 && f_key_number(code) <= 12u32
+        if mods == 0u8 {
+            if printable {
+                return Result.Err { error: "printable shortcuts need Ctrl, Alt or Shift" }
+            }
+            if !fkey && code != terminal.KEY_TAB {
+                return Result.Err { error: "navigation shortcuts need Ctrl, Alt or Shift" }
+            }
+        }
+        return Result.Ok { value: tui.chord(code, mods) }
+    }
+    Result.Err { error: "shortcut has no key" }
+}
+
+/// Parses a shortcut and returns its canonical string.
+pub fn normalize_shortcut(text: str) -> Result<str, str> {
+    match parse_chord(text) {
+        Result.Ok { value: c } => Result.Ok { value: format_chord(c) },
+        Result.Err { error } => Result.Err { error },
+    }
+}
+
+fn make_binding(command: u32, shortcut: str) -> KeyBinding {
+    let raw: str = std.text.trim(shortcut)
+    if raw.len() == 0u64 {
+        return KeyBinding { command, shortcut: "", code: 0u32, mods: 0u8, bound: false }
+    }
+    match parse_chord(raw) {
+        Result.Ok { value: chord } => KeyBinding {
+            command,
+            shortcut: format_chord(chord),
+            code: chord.code,
+            mods: chord.mods,
+            bound: true,
+        },
+        Result.Err { .. } => KeyBinding { command, shortcut: "", code: 0u32, mods: 0u8, bound: false },
+    }
+}
+
+/// Default effective keymap for every command.
+pub fn default_keymap() -> Vec<KeyBinding> {
+    let defs: Vec<CommandDef> = command_defs()
+    let out: Vec<KeyBinding> = Vec.with_capacity<KeyBinding>(defs.len())
+    for i in 0..defs.len() {
+        out.push(make_binding(defs[i].id, defs[i].default_shortcut))
+    }
+    out
+}
+
+pub fn keymap_index(bindings: Vec<KeyBinding>, command: u32) -> Option<u64> {
+    for i in 0..bindings.len() {
+        if bindings[i].command == command {
+            return Option<u64>.Some { value: i }
+        }
+    }
+    Option<u64>.None
+}
+
+pub fn keymap_shortcut(bindings: Vec<KeyBinding>, command: u32) -> str {
+    match keymap_index(bindings, command) {
+        Option.Some { value: idx } => bindings[idx].shortcut.clone(),
+        Option.None => "",
+    }
+}
+
+/// True when `ev` matches the effective binding for `command`.
+pub fn keymap_matches(bindings: Vec<KeyBinding>, command: u32, ev: terminal.Event) -> bool {
+    match keymap_index(bindings, command) {
+        Option.Some { value: idx } => {
+            let b: KeyBinding = bindings[idx]
+            if !b.bound {
+                return false
+            }
+            tui.matches_chord(tui.chord(b.code, b.mods), ev)
+        }
+        Option.None => false,
+    }
+}
+
+/// Returns the id of another command already using `shortcut`, or 0.
+pub fn keymap_conflict(bindings: Vec<KeyBinding>, command: u32, shortcut: str) -> u32 {
+    let raw: str = std.text.trim(shortcut)
+    if raw.len() == 0u64 {
+        return 0u32
+    }
+    match parse_chord(raw) {
+        Result.Ok { value: chord } => {
+            for i in 0..bindings.len() {
+                let b: KeyBinding = bindings[i]
+                if b.command != command && b.bound && b.code == chord.code && b.mods == chord.mods {
+                    return b.command
+                }
+            }
+            0u32
+        }
+        Result.Err { .. } => 0u32,
+    }
+}
+
+/// Sets (or clears with an empty string) one command's binding. Returns the
+/// canonical shortcut or an error for an invalid combination.
+pub fn keymap_set(mut bindings: Vec<KeyBinding>, command: u32, shortcut: str) -> Result<str, str> {
+    let raw: str = std.text.trim(shortcut)
+    let canonical: str = if raw.len() == 0u64 {
+        ""
+    } else {
+        match normalize_shortcut(raw) {
+            Result.Ok { value: s } => s,
+            Result.Err { error } => return Result.Err { error },
+        }
+    }
+    match keymap_index(bindings, command) {
+        Option.Some { value: idx } => {
+            bindings[idx] = make_binding(command, canonical)
+            Result.Ok { value: bindings[idx].shortcut.clone() }
+        }
+        Option.None => Result.Err { error: "unknown command" },
+    }
+}
+
+/// Converts a terminal key event into a canonical shortcut string suitable
+/// for interactive capture. Rejects unmodified printable/navigation keys.
+pub fn shortcut_from_event(ev: terminal.Event) -> Option<str> {
+    if ev is .Key { code, mods, kind, .. } {
+        if kind == terminal.KEY_RELEASE {
+            return Option<str>.None
+        }
+        let base: u8 = mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SHIFT)
+        let extras: u8 = mods & (terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META)
+        if extras != 0u8 {
+            return Option<str>.None
+        }
+        let kc: u32 = code
+        let printable: bool = kc >= 33u32 && kc <= 126u32
+        let fkey: bool = f_key_number(kc) >= 1u32 && f_key_number(kc) <= 12u32
+        if base == 0u8 && printable {
+            return Option<str>.None
+        }
+        if base == 0u8 && !fkey {
+            return Option<str>.None
+        }
+        match key_name(kc) {
+            Option.Some { value: _ } => Option<str>.Some { value: format_chord(tui.chord(kc, base)) },
+            Option.None => Option<str>.None,
+        }
+    } else {
+        Option<str>.None
+    }
+}
