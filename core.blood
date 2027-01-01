@@ -164,6 +164,7 @@ pub struct Editor {
     rev: u64,
     saved_rev: u64,
     next_rev: u64,
+    changed_from: u64,
 }
 
 pub fn Editor.new(content: str) -> Editor {
@@ -176,7 +177,18 @@ pub fn Editor.new(content: str) -> Editor {
         rev: 0u64,
         saved_rev: 0u64,
         next_rev: 1u64,
+        changed_from: 0u64,
     }
+}
+
+/// Monotonic edit revision; changes on every text mutation.
+pub fn Editor.revision(e: Editor) -> u64 {
+    e.rev
+}
+
+/// Lowest row touched by the most recent text mutation (used for incremental highlighting).
+pub fn Editor.changed_from(e: Editor) -> u64 {
+    e.changed_from
 }
 
 pub fn Editor.line_count(e: Editor) -> u64 {
@@ -227,6 +239,7 @@ priv fn push_change(
     let after: u64 = e.next_rev
     e.next_rev += 1u64
     e.rev = after
+    e.changed_from = row
     e.undo.push(Change {
         row,
         old_lines,
@@ -250,6 +263,7 @@ priv fn restore(mut e: Editor, c: Change, to_old: bool) {
     e.buffer.ends_with_newline = if to_old { c.old_ends } else { c.new_ends }
     e.cursor = if to_old { c.old_cursor } else { c.new_cursor }
     e.rev = if to_old { c.rev_before } else { c.rev_after }
+    e.changed_from = c.row
     e.goal = Option<u64>.None
 }
 

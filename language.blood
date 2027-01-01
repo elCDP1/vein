@@ -1,0 +1,205 @@
+// Language detection by file extension and mapping to pkg/syntax.
+namespace vein
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Language {
+    Plain,
+    C,
+    Cpp,
+    Java,
+    Rust,
+    Python,
+    JavaScript,
+    TypeScript,
+    Blood,
+    Rattle,
+    Markdown,
+    Toml,
+    Yaml,
+    Json,
+    Shell,
+}
+
+pub const LANGUAGE_COUNT: u64 = 15u64
+
+pub fn Language.index(l: Language) -> u64 {
+    match l {
+        .Plain => 0u64,
+        .C => 1u64,
+        .Cpp => 2u64,
+        .Java => 3u64,
+        .Rust => 4u64,
+        .Python => 5u64,
+        .JavaScript => 6u64,
+        .TypeScript => 7u64,
+        .Blood => 8u64,
+        .Rattle => 9u64,
+        .Markdown => 10u64,
+        .Toml => 11u64,
+        .Yaml => 12u64,
+        .Json => 13u64,
+        .Shell => 14u64,
+    }
+}
+
+pub fn Language.from_index(i: u64) -> Language {
+    match i {
+        1u64 => .C,
+        2u64 => .Cpp,
+        3u64 => .Java,
+        4u64 => .Rust,
+        5u64 => .Python,
+        6u64 => .JavaScript,
+        7u64 => .TypeScript,
+        8u64 => .Blood,
+        9u64 => .Rattle,
+        10u64 => .Markdown,
+        11u64 => .Toml,
+        12u64 => .Yaml,
+        13u64 => .Json,
+        14u64 => .Shell,
+        _ => .Plain,
+    }
+}
+
+pub fn Language.label(l: Language) -> str {
+    match l {
+        .Plain => "Text",
+        .C => "C",
+        .Cpp => "C++",
+        .Java => "Java",
+        .Rust => "Rust",
+        .Python => "Python",
+        .JavaScript => "JavaScript",
+        .TypeScript => "TypeScript",
+        .Blood => "Blood",
+        .Rattle => "Rattle",
+        .Markdown => "Markdown",
+        .Toml => "TOML",
+        .Yaml => "YAML",
+        .Json => "JSON",
+        .Shell => "Shell",
+    }
+}
+
+/// Name passed to `syntax.start`; empty means no lexer (plain text).
+pub fn Language.lexer_name(l: Language) -> str {
+    match l {
+        .C => "c",
+        .Cpp => "c",
+        .Rust => "rust",
+        .Python => "python",
+        .JavaScript => "javascript",
+        .TypeScript => "typescript",
+        .Blood => "blood",
+        .Toml => "toml",
+        .Yaml => "yaml",
+        .Json => "json",
+        .Shell => "shell",
+        _ => "",
+    }
+}
+
+pub fn Language.highlighted(l: Language) -> bool {
+    Language.lexer_name(l).len() > 0u64
+}
+
+priv fn extension_lower(path: str) -> str {
+    let slash: i64 = -1i64
+    let dot: i64 = -1i64
+    let i: u64 = 0u64
+    while i < path.len() {
+        let d = std.text.decode_char(path, i)
+        if d.len == 1u64 {
+            let b: u8 = path.byte(i)
+            if b == 47u8 {
+                slash = i.to_i64()
+                dot = -1i64
+            } else if b == 46u8 {
+                dot = i.to_i64()
+            }
+        }
+        i += d.len
+    }
+    if dot < 0i64 || dot <= slash {
+        return ""
+    }
+    let start: u64 = (dot + 1i64).to_u64()
+    if start >= path.len() {
+        return ""
+    }
+    let piece: str = path[start..path.len()].clone()
+    std.text.ascii_lower_str(piece)
+}
+
+pub fn Language.from_extension(ext: str) -> Language {
+    let e: str = std.text.ascii_lower_str(ext)
+    match e {
+        "c" => .C,
+        "h" => .C,
+        "m" => .C,
+        "cpp" => .Cpp,
+        "cc" => .Cpp,
+        "cxx" => .Cpp,
+        "c++" => .Cpp,
+        "hpp" => .Cpp,
+        "hxx" => .Cpp,
+        "hh" => .Cpp,
+        "java" => .Java,
+        "rs" => .Rust,
+        "py" => .Python,
+        "pyw" => .Python,
+        "js" => .JavaScript,
+        "jsx" => .JavaScript,
+        "mjs" => .JavaScript,
+        "cjs" => .JavaScript,
+        "ts" => .TypeScript,
+        "tsx" => .TypeScript,
+        "mts" => .TypeScript,
+        "cts" => .TypeScript,
+        "blood" => .Blood,
+        "rt" => .Rattle,
+        "rattle" => .Rattle,
+        "md" => .Markdown,
+        "markdown" => .Markdown,
+        "toml" => .Toml,
+        "yaml" => .Yaml,
+        "yml" => .Yaml,
+        "json" => .Json,
+        "jsonc" => .Json,
+        "json5" => .Json,
+        "sh" => .Shell,
+        "bash" => .Shell,
+        "zsh" => .Shell,
+        "ksh" => .Shell,
+        "fish" => .Shell,
+        _ => .Plain,
+    }
+}
+
+pub fn detect_language(path: str) -> Language {
+    Language.from_extension(extension_lower(path))
+}
+
+/// Matches a `[language.NAME]` table key case-insensitively.
+pub fn language_from_name(name: str) -> Option<Language> {
+    let n: str = std.text.ascii_lower_str(std.text.trim(name))
+    match n {
+        "c" => Option<Language>.Some { value: .C },
+        "c++" | "cpp" | "cxx" => Option<Language>.Some { value: .Cpp },
+        "java" => Option<Language>.Some { value: .Java },
+        "rust" => Option<Language>.Some { value: .Rust },
+        "python" => Option<Language>.Some { value: .Python },
+        "javascript" | "js" => Option<Language>.Some { value: .JavaScript },
+        "typescript" | "ts" => Option<Language>.Some { value: .TypeScript },
+        "blood" => Option<Language>.Some { value: .Blood },
+        "rattle" | "rt" => Option<Language>.Some { value: .Rattle },
+        "markdown" | "md" => Option<Language>.Some { value: .Markdown },
+        "toml" => Option<Language>.Some { value: .Toml },
+        "yaml" | "yml" => Option<Language>.Some { value: .Yaml },
+        "json" => Option<Language>.Some { value: .Json },
+        "shell" | "sh" | "bash" => Option<Language>.Some { value: .Shell },
+        "text" | "plain" => Option<Language>.Some { value: .Plain },
+        _ => Option<Language>.None,
+    }
+}

@@ -1,0 +1,507 @@
+// Theme palettes, strict TOML parsing and color-depth resolution. Pure data: no filesystem.
+namespace vein
+
+@derive(Copy, std.Eq, std.Show)
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+@derive(Copy)
+pub struct InterfaceColors {
+    pub background: Rgb,
+    pub text: Rgb,
+    pub quiet: Rgb,
+    pub accent: Rgb,
+    pub selection: Rgb,
+    pub border: Rgb,
+    pub border_focus: Rgb,
+    pub warning: Rgb,
+    pub error: Rgb,
+    pub ok: Rgb,
+}
+
+@derive(Copy)
+pub struct ToneColors {
+    pub keyword: Rgb,
+    pub string_lit: Rgb,
+    pub comment: Rgb,
+    pub number: Rgb,
+    pub function: Rgb,
+    pub type_name: Rgb,
+}
+
+pub struct ThemeDef {
+    pub name: str,
+    pub mode: ui.tokens.Theme,
+    pub interface: InterfaceColors,
+    pub tones: Vec<ToneColors>,
+}
+
+pub const THEME_BLOOD_DARK: str = "Blood Dark"
+pub const THEME_PAPER_LIGHT: str = "Paper Light"
+pub const THEME_CUSTOM: str = "Custom"
+
+pub fn Rgb.new(r: u8, g: u8, b: u8) -> Rgb {
+    Rgb { r, g, b }
+}
+
+fn hex_digit(c: u8) -> i32 {
+    if c >= 48u8 && c <= 57u8 {
+        return (c - 48u8).to_i32()
+    }
+    if c >= 97u8 && c <= 102u8 {
+        return (c - 97u8 + 10u8).to_i32()
+    }
+    if c >= 65u8 && c <= 70u8 {
+        return (c - 65u8 + 10u8).to_i32()
+    }
+    -1i32
+}
+
+fn hex_byte(hi: i32, lo: i32) -> u8 {
+    (hi * 16i32 + lo).to_u8()
+}
+
+/// Parses exactly `#RRGGBB`.
+pub fn parse_hex_color(s: str) -> Option<Rgb> {
+    if s.len() != 7u64 {
+        return Option<Rgb>.None
+    }
+    if s.byte(0) != 35u8 {
+        return Option<Rgb>.None
+    }
+    let h0: i32 = hex_digit(s.byte(1u64))
+    let h1: i32 = hex_digit(s.byte(2u64))
+    let h2: i32 = hex_digit(s.byte(3u64))
+    let h3: i32 = hex_digit(s.byte(4u64))
+    let h4: i32 = hex_digit(s.byte(5u64))
+    let h5: i32 = hex_digit(s.byte(6u64))
+    if h0 < 0i32 || h1 < 0i32 || h2 < 0i32 || h3 < 0i32 || h4 < 0i32 || h5 < 0i32 {
+        return Option<Rgb>.None
+    }
+    Option<Rgb>.Some { value: Rgb { r: hex_byte(h0, h1), g: hex_byte(h2, h3), b: hex_byte(h4, h5) } }
+}
+
+fn dark_interface() -> InterfaceColors {
+    InterfaceColors {
+        background: Rgb { r: 16u8, g: 16u8, b: 20u8 },
+        text: Rgb { r: 230u8, g: 230u8, b: 240u8 },
+        quiet: Rgb { r: 139u8, g: 139u8, b: 158u8 },
+        accent: Rgb { r: 255u8, g: 77u8, b: 109u8 },
+        selection: Rgb { r: 42u8, g: 42u8, b: 58u8 },
+        border: Rgb { r: 68u8, g: 68u8, b: 90u8 },
+        border_focus: Rgb { r: 255u8, g: 77u8, b: 109u8 },
+        warning: Rgb { r: 241u8, g: 196u8, b: 15u8 },
+        error: Rgb { r: 231u8, g: 76u8, b: 60u8 },
+        ok: Rgb { r: 80u8, g: 250u8, b: 123u8 },
+    }
+}
+
+fn light_interface() -> InterfaceColors {
+    InterfaceColors {
+        background: Rgb { r: 247u8, g: 245u8, b: 239u8 },
+        text: Rgb { r: 28u8, g: 27u8, b: 24u8 },
+        quiet: Rgb { r: 107u8, g: 104u8, b: 96u8 },
+        accent: Rgb { r: 179u8, g: 38u8, b: 74u8 },
+        selection: Rgb { r: 230u8, g: 225u8, b: 214u8 },
+        border: Rgb { r: 201u8, g: 195u8, b: 182u8 },
+        border_focus: Rgb { r: 179u8, g: 38u8, b: 74u8 },
+        warning: Rgb { r: 138u8, g: 90u8, b: 0u8 },
+        error: Rgb { r: 179u8, g: 38u8, b: 30u8 },
+        ok: Rgb { r: 30u8, g: 107u8, b: 58u8 },
+    }
+}
+
+fn dark_keyword(i: u64) -> Rgb {
+    match i {
+        1u64 => Rgb { r: 255u8, g: 121u8, b: 198u8 },
+        2u64 => Rgb { r: 255u8, g: 121u8, b: 198u8 },
+        3u64 => Rgb { r: 255u8, g: 126u8, b: 219u8 },
+        4u64 => Rgb { r: 255u8, g: 158u8, b: 100u8 },
+        5u64 => Rgb { r: 255u8, g: 216u8, b: 102u8 },
+        6u64 => Rgb { r: 249u8, g: 117u8, b: 131u8 },
+        7u64 => Rgb { r: 121u8, g: 184u8, b: 255u8 },
+        8u64 => Rgb { r: 255u8, g: 106u8, b: 193u8 },
+        9u64 => Rgb { r: 255u8, g: 184u8, b: 108u8 },
+        11u64 => Rgb { r: 199u8, g: 146u8, b: 234u8 },
+        12u64 => Rgb { r: 130u8, g: 170u8, b: 255u8 },
+        13u64 => Rgb { r: 130u8, g: 170u8, b: 255u8 },
+        14u64 => Rgb { r: 166u8, g: 226u8, b: 46u8 },
+        _ => Rgb { r: 230u8, g: 230u8, b: 240u8 },
+    }
+}
+
+fn dark_function(i: u64) -> Rgb {
+    match i {
+        1u64 => Rgb { r: 139u8, g: 233u8, b: 253u8 },
+        2u64 => Rgb { r: 162u8, g: 155u8, b: 254u8 },
+        3u64 => Rgb { r: 125u8, g: 207u8, b: 255u8 },
+        4u64 => Rgb { r: 179u8, g: 247u8, b: 202u8 },
+        5u64 => Rgb { r: 255u8, g: 224u8, b: 130u8 },
+        6u64 => Rgb { r: 102u8, g: 217u8, b: 239u8 },
+        7u64 => Rgb { r: 130u8, g: 170u8, b: 255u8 },
+        8u64 => Rgb { r: 255u8, g: 140u8, b: 200u8 },
+        9u64 => Rgb { r: 255u8, g: 200u8, b: 120u8 },
+        10u64 => Rgb { r: 230u8, g: 230u8, b: 240u8 },
+        11u64 => Rgb { r: 130u8, g: 220u8, b: 200u8 },
+        12u64 => Rgb { r: 125u8, g: 207u8, b: 255u8 },
+        13u64 => Rgb { r: 130u8, g: 220u8, b: 200u8 },
+        14u64 => Rgb { r: 163u8, g: 230u8, b: 120u8 },
+        _ => Rgb { r: 139u8, g: 233u8, b: 253u8 },
+    }
+}
+
+fn light_keyword(i: u64) -> Rgb {
+    match i {
+        1u64 => Rgb { r: 163u8, g: 20u8, b: 107u8 },
+        2u64 => Rgb { r: 163u8, g: 20u8, b: 107u8 },
+        3u64 => Rgb { r: 145u8, g: 20u8, b: 130u8 },
+        4u64 => Rgb { r: 160u8, g: 70u8, b: 0u8 },
+        5u64 => Rgb { r: 138u8, g: 90u8, b: 0u8 },
+        6u64 => Rgb { r: 177u8, g: 30u8, b: 46u8 },
+        7u64 => Rgb { r: 20u8, g: 80u8, b: 160u8 },
+        8u64 => Rgb { r: 160u8, g: 20u8, b: 100u8 },
+        9u64 => Rgb { r: 160u8, g: 80u8, b: 0u8 },
+        11u64 => Rgb { r: 110u8, g: 30u8, b: 140u8 },
+        12u64 => Rgb { r: 20u8, g: 70u8, b: 150u8 },
+        13u64 => Rgb { r: 20u8, g: 70u8, b: 150u8 },
+        14u64 => Rgb { r: 45u8, g: 110u8, b: 20u8 },
+        _ => Rgb { r: 28u8, g: 27u8, b: 24u8 },
+    }
+}
+
+fn light_function(i: u64) -> Rgb {
+    match i {
+        1u64 => Rgb { r: 0u8, g: 100u8, b: 130u8 },
+        2u64 => Rgb { r: 80u8, g: 40u8, b: 160u8 },
+        3u64 => Rgb { r: 20u8, g: 90u8, b: 150u8 },
+        4u64 => Rgb { r: 20u8, g: 110u8, b: 70u8 },
+        5u64 => Rgb { r: 130u8, g: 80u8, b: 0u8 },
+        6u64 => Rgb { r: 0u8, g: 95u8, b: 130u8 },
+        7u64 => Rgb { r: 20u8, g: 70u8, b: 150u8 },
+        8u64 => Rgb { r: 140u8, g: 30u8, b: 110u8 },
+        9u64 => Rgb { r: 140u8, g: 80u8, b: 0u8 },
+        10u64 => Rgb { r: 28u8, g: 27u8, b: 24u8 },
+        11u64 => Rgb { r: 0u8, g: 110u8, b: 100u8 },
+        12u64 => Rgb { r: 20u8, g: 90u8, b: 150u8 },
+        13u64 => Rgb { r: 0u8, g: 110u8, b: 100u8 },
+        14u64 => Rgb { r: 50u8, g: 110u8, b: 20u8 },
+        _ => Rgb { r: 0u8, g: 100u8, b: 130u8 },
+    }
+}
+
+pub fn default_tones(mode: ui.tokens.Theme, lang: Language) -> ToneColors {
+    let i: u64 = Language.index(lang)
+    if mode is .Light {
+        ToneColors {
+            keyword: light_keyword(i),
+            string_lit: Rgb { r: 45u8, g: 110u8, b: 20u8 },
+            comment: Rgb { r: 107u8, g: 104u8, b: 96u8 },
+            number: Rgb { r: 130u8, g: 80u8, b: 0u8 },
+            function: light_function(i),
+            type_name: Rgb { r: 20u8, g: 90u8, b: 150u8 },
+        }
+    } else {
+        ToneColors {
+            keyword: dark_keyword(i),
+            string_lit: Rgb { r: 241u8, g: 250u8, b: 140u8 },
+            comment: Rgb { r: 98u8, g: 114u8, b: 164u8 },
+            number: Rgb { r: 189u8, g: 147u8, b: 249u8 },
+            function: dark_function(i),
+            type_name: Rgb { r: 139u8, g: 233u8, b: 253u8 },
+        }
+    }
+}
+
+fn all_default_tones(mode: ui.tokens.Theme) -> Vec<ToneColors> {
+    let tones: Vec<ToneColors> = Vec.with_capacity<ToneColors>(LANGUAGE_COUNT)
+    for i in 0..LANGUAGE_COUNT {
+        tones.push(default_tones(mode, Language.from_index(i)))
+    }
+    tones
+}
+
+fn builtin(name: str, mode: ui.tokens.Theme, interface: InterfaceColors) -> ThemeDef {
+    ThemeDef { name: name.clone(), mode, interface, tones: all_default_tones(mode) }
+}
+
+pub fn builtin_themes() -> Vec<ThemeDef> {
+    let themes: Vec<ThemeDef> = Vec.with_capacity<ThemeDef>(2u64)
+    themes.push(builtin(THEME_BLOOD_DARK, .Dark, dark_interface()))
+    themes.push(builtin(THEME_PAPER_LIGHT, .Light, light_interface()))
+    themes
+}
+
+pub fn find_theme_index(themes: Vec<ThemeDef>, name: str) -> Option<u64> {
+    for i in 0..themes.len() {
+        if themes[i].name == name {
+            return Option<u64>.Some { value: i }
+        }
+    }
+    Option<u64>.None
+}
+
+fn parse_color_value(key: str, value: toml.Value) -> Result<Rgb, str> {
+    match value {
+        toml.Value.Str { v } => {
+            match parse_hex_color(v) {
+                Option.Some { value: c } => Result.Ok { value: c },
+                Option.None => Result.Err { error: "colors.toml: `${key}` must be #RRGGBB" },
+            }
+        }
+        _ => Result.Err { error: "colors.toml: `${key}` must be a string" },
+    }
+}
+
+fn apply_interface(mut dst: InterfaceColors, key: str, value: toml.Value) -> Result<(), str> {
+    match key {
+        "background" => { let c = parse_color_value(key, value)?; dst.background = c },
+        "text" => { let c = parse_color_value(key, value)?; dst.text = c },
+        "quiet" => { let c = parse_color_value(key, value)?; dst.quiet = c },
+        "accent" => { let c = parse_color_value(key, value)?; dst.accent = c },
+        "selection" => { let c = parse_color_value(key, value)?; dst.selection = c },
+        "border" => { let c = parse_color_value(key, value)?; dst.border = c },
+        "border_focus" => { let c = parse_color_value(key, value)?; dst.border_focus = c },
+        "warning" => { let c = parse_color_value(key, value)?; dst.warning = c },
+        "error" => { let c = parse_color_value(key, value)?; dst.error = c },
+        "ok" => { let c = parse_color_value(key, value)?; dst.ok = c },
+        _ => return Result.Err { error: "colors.toml: unknown key `interface.${key}`" },
+    }
+    Result.Ok { value: () }
+}
+
+fn apply_tone(mut dst: ToneColors, key: str, value: toml.Value) -> Result<(), str> {
+    match key {
+        "keyword" => { let c = parse_color_value(key, value)?; dst.keyword = c },
+        "string" => { let c = parse_color_value(key, value)?; dst.string_lit = c },
+        "comment" => { let c = parse_color_value(key, value)?; dst.comment = c },
+        "number" => { let c = parse_color_value(key, value)?; dst.number = c },
+        "function" => { let c = parse_color_value(key, value)?; dst.function = c },
+        "type" => { let c = parse_color_value(key, value)?; dst.type_name = c },
+        _ => return Result.Err { error: "colors.toml: unknown key `language.${key}`" },
+    }
+    Result.Ok { value: () }
+}
+
+/// Parses `colors.toml` strictly: unknown keys, bad colors and a missing or
+/// non-table section are errors. Missing entries keep the Blood Dark defaults.
+/// A complete `Custom` theme is returned; the caller decides whether to add it.
+pub fn parse_colors(text: str) -> Result<ThemeDef, str> {
+    let parsed: toml.Value = try {
+        toml.parse_with(text, toml.Spec.V1_0)?
+    } catch {
+        error => return Result.Err { error: "colors.toml: line ${error.line}, column ${error.col}: ${error.msg}" },
+    }
+    let iface: InterfaceColors = dark_interface()
+    let tones: Vec<ToneColors> = all_default_tones(.Dark)
+    match parsed {
+        toml.Value.Table { entries } => {
+            for i in 0..entries.len() {
+                let key: str = entries[i].key
+                match key {
+                    "interface" => {
+                        match entries[i].value {
+                            toml.Value.Table { entries: fields } => {
+                                for j in 0..fields.len() {
+                                    let _ = apply_interface(mut iface, fields[j].key, fields[j].value)?
+                                }
+                            }
+                            _ => return Result.Err { error: "colors.toml: `interface` must be a table" },
+                        }
+                    }
+                    "language" => {
+                        match entries[i].value {
+                            toml.Value.Table { entries: langs } => {
+                                for j in 0..langs.len() {
+                                    let name: str = langs[j].key
+                                    let lang: Language = match language_from_name(name) {
+                                        Option.Some { value: l } => l,
+                                        Option.None => return Result.Err { error: "colors.toml: unknown language `${name}`" },
+                                    }
+                                    match langs[j].value {
+                                        toml.Value.Table { entries: fields } => {
+                                            let idx: u64 = Language.index(lang)
+                                            let current: ToneColors = tones[idx]
+                                            for k in 0..fields.len() {
+                                                let _ = apply_tone(mut current, fields[k].key, fields[k].value)?
+                                            }
+                                            let _ = tones.set(idx, current) ?? ()
+                                        }
+                                        _ => return Result.Err { error: "colors.toml: `language.${name}` must be a table" },
+                                    }
+                                }
+                            }
+                            _ => return Result.Err { error: "colors.toml: `language` must be a table" },
+                        }
+                    }
+                    _ => return Result.Err { error: "colors.toml: unknown key `${key}`" },
+                }
+            }
+        }
+        _ => return Result.Err { error: "colors.toml: expected a table at the top level" },
+    }
+    Result.Ok { value: ThemeDef { name: THEME_CUSTOM, mode: .Dark, interface: iface, tones } }
+}
+
+pub struct Settings {
+    pub theme: str,
+    pub depth: str,
+}
+
+pub fn default_settings() -> Settings {
+    Settings { theme: THEME_BLOOD_DARK, depth: "auto" }
+}
+
+pub fn parse_settings(text: str) -> Result<Settings, str> {
+    let parsed: toml.Value = try {
+        toml.parse_with(text, toml.Spec.V1_0)?
+    } catch {
+        error => return Result.Err { error: "settings.toml: line ${error.line}, column ${error.col}: ${error.msg}" },
+    }
+    let result: Settings = default_settings()
+    match parsed {
+        toml.Value.Table { entries } => {
+            for i in 0..entries.len() {
+                let key: str = entries[i].key
+                match key {
+                    "theme" => {
+                        match entries[i].value {
+                            toml.Value.Str { v } => {
+                                let name: str = std.text.trim(v)
+                                if name.len() == 0u64 {
+                                    return Result.Err { error: "settings.toml: `theme` must not be empty" }
+                                }
+                                result.theme = name
+                            }
+                            _ => return Result.Err { error: "settings.toml: `theme` must be a string" },
+                        }
+                    }
+                    "depth" => {
+                        match entries[i].value {
+                            toml.Value.Str { v } => {
+                                let d: str = std.text.ascii_lower_str(std.text.trim(v))
+                                if d != "auto" && d != "mono" && d != "c16" && d != "c256" && d != "truecolor" {
+                                    return Result.Err { error: "settings.toml: `depth` must be auto, mono, c16, c256 or truecolor" }
+                                }
+                                result.depth = d
+                            }
+                            _ => return Result.Err { error: "settings.toml: `depth` must be a string" },
+                        }
+                    }
+                    _ => return Result.Err { error: "settings.toml: unknown key `${key}`" },
+                }
+            }
+        }
+        _ => return Result.Err { error: "settings.toml: expected a table at the top level" },
+    }
+    Result.Ok { value: result }
+}
+
+/// Nearest classic ANSI-16 index by squared RGB distance.
+pub fn nearest_ansi16(c: Rgb) -> u8 {
+    let vr: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 192u8, 128u8, 255u8, 0u8, 255u8, 0u8, 255u8, 0u8, 255u8]
+    let vg: [u8; 16] = [0u8, 128u8, 0u8, 128u8, 0u8, 128u8, 0u8, 192u8, 128u8, 0u8, 255u8, 255u8, 0u8, 0u8, 255u8, 255u8]
+    let vb: [u8; 16] = [0u8, 0u8, 128u8, 128u8, 128u8, 128u8, 128u8, 192u8, 128u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8]
+    let best: u64 = 0u64
+    let best_d: u64 = std.u64.MAX
+    for i in 0..16u64 {
+        let dr: i64 = c.r.to_i64() - vr[i].to_i64()
+        let dg: i64 = c.g.to_i64() - vg[i].to_i64()
+        let db: i64 = c.b.to_i64() - vb[i].to_i64()
+        let dist: u64 = (dr * dr + dg * dg + db * db).to_u64()
+        if dist < best_d {
+            best_d = dist
+            best = i
+        }
+    }
+    best.to_u8()
+}
+
+pub fn resolve_color(c: Rgb, depth: std.sys.ColorDepth) -> ui.tokens.PackedColor {
+    match depth {
+        .Truecolor => ui.tokens.PackedColor.rgb(c.r, c.g, c.b),
+        .C256 => ui.tokens.PackedColor.indexed(terminal.rgb_to_ansi256_euclidean(c.r, c.g, c.b)),
+        .C16 => ui.tokens.PackedColor.ansi(nearest_ansi16(c)),
+        .Mono => ui.tokens.PackedColor.default(),
+    }
+}
+
+fn ink(c: Rgb, depth: std.sys.ColorDepth) -> tui.InkPen {
+    tui.InkPen { foreground: resolve_color(c, depth), attributes: 0u16 }
+}
+
+/// Resolves a theme definition for a color depth into `tui.Theme`.
+pub fn resolve_theme(def: ThemeDef, depth: std.sys.ColorDepth) -> tui.Theme {
+    let i: InterfaceColors = def.interface
+    tui.Theme {
+        sunken: resolve_color(i.background, depth),
+        base: resolve_color(i.background, depth),
+        raised: resolve_color(i.selection, depth),
+        overlay: resolve_color(i.background, depth),
+        selected: resolve_color(i.selection, depth),
+        text: ink(i.text, depth),
+        title: ink(i.accent, depth),
+        quiet: ink(i.quiet, depth),
+        faint: ink(i.quiet, depth),
+        accent: ink(i.accent, depth),
+        link: ink(i.accent, depth),
+        ok: ink(i.ok, depth),
+        warn: ink(i.warning, depth),
+        danger: ink(i.error, depth),
+        border: resolve_color(i.border, depth),
+        border_focus: resolve_color(i.border_focus, depth),
+        depth,
+        mode: def.mode,
+    }
+}
+
+pub fn tone_colors(def: ThemeDef, lang: Language) -> ToneColors {
+    let idx: u64 = Language.index(lang)
+    if idx < def.tones.len() {
+        def.tones[idx]
+    } else {
+        default_tones(def.mode, lang)
+    }
+}
+
+pub fn tone_color(def: ThemeDef, lang: Language, tone: syntax.Tone, depth: std.sys.ColorDepth) -> ui.tokens.PackedColor {
+    let t: ToneColors = tone_colors(def, lang)
+    let i: InterfaceColors = def.interface
+    match tone {
+        syntax.Tone.Keyword => resolve_color(t.keyword, depth),
+        syntax.Tone.StringLit => resolve_color(t.string_lit, depth),
+        syntax.Tone.Comment => resolve_color(t.comment, depth),
+        syntax.Tone.Number | syntax.Tone.Constant => resolve_color(t.number, depth),
+        syntax.Tone.Function => resolve_color(t.function, depth),
+        syntax.Tone.Type => resolve_color(t.type_name, depth),
+        syntax.Tone.Addition => resolve_color(i.ok, depth),
+        syntax.Tone.Deletion => resolve_color(i.error, depth),
+        syntax.Tone.Info => resolve_color(i.accent, depth),
+        syntax.Tone.Operator | syntax.Tone.Punctuation => resolve_color(i.quiet, depth),
+        syntax.Tone.Property | syntax.Tone.Parameter | syntax.Tone.Variable => resolve_color(i.text, depth),
+        _ => resolve_color(i.text, depth),
+    }
+}
+
+pub fn tone_style(def: ThemeDef, lang: Language, tone: syntax.Tone, depth: std.sys.ColorDepth) -> tui.Style {
+    let fg: ui.tokens.PackedColor = tone_color(def, lang, tone, depth)
+    match tone {
+        syntax.Tone.Keyword => tui.Style { foreground: fg, bold: true },
+        syntax.Tone.Comment => tui.Style { foreground: fg, italic: true, dim: true },
+        syntax.Tone.Type => tui.Style { foreground: fg, underline: false },
+        _ => tui.Style { foreground: fg },
+    }
+}
+
+pub fn parse_depth(name: str) -> Option<std.sys.ColorDepth> {
+    let d: str = std.text.ascii_lower_str(std.text.trim(name))
+    match d {
+        "mono" => Option<std.sys.ColorDepth>.Some { value: .Mono },
+        "c16" => Option<std.sys.ColorDepth>.Some { value: .C16 },
+        "c256" => Option<std.sys.ColorDepth>.Some { value: .C256 },
+        "truecolor" => Option<std.sys.ColorDepth>.Some { value: .Truecolor },
+        _ => Option<std.sys.ColorDepth>.None,
+    }
+}

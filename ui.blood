@@ -81,7 +81,95 @@ fn draw_basic(a: App, mut v: tui.View<Msg>) {
         }
         if a.height > 1u64 {
             v.spacer(.Fill, .Fill)
-            v.text("40x10+ recommended", .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1), dim: true })
+            let note: str = "[${a.language.label()}]  40x10+ recommended"
+            v.text(note, .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1), dim: true })
+        }
+    }
+}
+
+priv fn rich_segment(mut v: tui.View<Msg>, text: str, style: tui.Style) {
+    if text.len() == 0u64 {
+        return
+    }
+    let clean: str = terminal.sanitize(text)
+    v.span(clean, style)
+}
+
+priv fn draw_rich_line(
+    a: App,
+    def: ThemeDef,
+    row: u64,
+    line: str,
+    start: u64,
+    show_numbers: bool,
+    num_width: u64,
+    mut v: tui.View<Msg>,
+) {
+    let t = v.theme()
+    let is_cursor: bool = row == a.editor.cursor.row
+    let bg = if is_cursor { t.selected } else { t.base }
+    let cursor_col: u64 = if is_cursor { a.editor.cursor.col } else { std.u64.MAX }
+    let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
+    let cursor_style: tui.Style = tui.Style { foreground: t.accent.foreground, bold: true }
+    let spans: Vec<syntax.Span> = a.highlight.spans(row)
+    v.rich(.{ foreground: t.text.foreground, background: bg, width: .Fill, height: .fixed(1) }) { mut v =>
+        if show_numbers {
+            let prefix: str = line_number(row, num_width)
+            v.span(terminal.sanitize(prefix), tui.Style { foreground: t.quiet.foreground })
+        }
+        let pos: u64 = start
+        let emitted: bool = false
+        if cursor_col == start {
+            v.span("▏", cursor_style)
+            emitted = true
+        }
+        for i in 0..spans.len() {
+            let sp: syntax.Span = spans[i]
+            if sp.end <= start {
+                continue
+            }
+            if sp.start >= line.len() {
+                break
+            }
+            let s: u64 = if sp.start < start { start } else { sp.start }
+            let e: u64 = if sp.end > line.len() { line.len() } else { sp.end }
+            if s > pos {
+                let gap: str = line[pos..s]
+                rich_segment(mut v, gap, plain_style)
+                pos = s
+                if cursor_col == pos {
+                    v.span("▏", cursor_style)
+                    emitted = true
+                }
+            }
+            if e <= pos {
+                continue
+            }
+            let style: tui.Style = tone_style(def, a.language, sp.tone, a.depth)
+            if cursor_col > pos && cursor_col < e {
+                rich_segment(mut v, line[pos..cursor_col], style)
+                v.span("▏", cursor_style)
+                emitted = true
+                rich_segment(mut v, line[cursor_col..e], style)
+            } else {
+                rich_segment(mut v, line[pos..e], style)
+            }
+            pos = e
+            if cursor_col == pos {
+                v.span("▏", cursor_style)
+                emitted = true
+            }
+        }
+        if pos < line.len() {
+            rich_segment(mut v, line[pos..line.len()], plain_style)
+            pos = line.len()
+        }
+        if cursor_col == pos && !emitted {
+            v.span("▏", cursor_style)
+            emitted = true
+        }
+        if !emitted {
+            v.span("", plain_style)
         }
     }
 }
@@ -111,6 +199,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         v.row_keyed("header", width: .Fill, height: .fixed(1), padding: .xy(1, 0), gap: 1) { mut v =>
             let name: str = if a.path.len() > 0u64 { a.path } else { "[No Name]" }
             v.text_untrusted(name, .{ foreground: t.text.foreground, bold: true, height: .fixed(1) })
+            v.text("[${a.language.label()}]", .{ foreground: t.accent.foreground, height: .fixed(1) })
             if a.editor.is_dirty() {
                 v.text("● modified", .{ foreground: t.accent.foreground, height: .fixed(1) })
             }
@@ -125,6 +214,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
         }
         v.col_keyed("body", width: .Fill, height: .Fill, clip: true) { mut v =>
             let rows: u64 = App.text_rows(a)
+            let def: ThemeDef = App.active_theme_def(a)
             for i in 0..rows {
                 let row: u64 = a.scroll_top + i
                 if row >= total {
@@ -133,7 +223,9 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 let line: str = a.editor.line_str(row)
                 let start: u64 = byte_at_cell(line, a.scroll_left)
                 let shown_line: str = line[start..line.len()]
-                if row == a.editor.cursor.row {
+                if a.language.highlighted() && a.highlight.has_row(row) {
+                    draw_rich_line(a, def, row, line, start, show_numbers, num_width, mut v)
+                } else if row == a.editor.cursor.row {
                     let rel: u64 = if a.editor.cursor.col >= start { a.editor.cursor.col - start } else { 0u64 }
                     let marked: str = cursor_line(shown_line, rel)
                     let shown: str = if show_numbers {
@@ -179,6 +271,13 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "Esc", label: "Close" },
             ]
             tui.kit.key_hints(mut v, "footer", hints)
+        } else if a.mode is .Themes {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "↑↓", label: "Preview" },
+                tui.kit.KeyHint { key: "Enter", label: "Apply" },
+                tui.kit.KeyHint { key: "Esc", label: "Cancel" },
+            ]
+            tui.kit.key_hints(mut v, "footer", hints)
         } else if a.mode is .Find {
             prompt_footer(a, mut v, "Find: ", a.find_query)
         } else if a.mode is .SaveAs {
@@ -204,6 +303,72 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "Esc", label: "Cancel" },
             ]
             tui.kit.key_hints(mut v, "footer", hints)
+        }
+    }
+    if a.mode is .Themes {
+        let vw: u64 = a.width
+        let vh: u64 = a.height
+        let dlg_w: u16 = if vw > 72u64 { 68u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
+        let max_list: u64 = if vh > 18u64 { 6u64 } else if vh > 14u64 { 3u64 } else { 2u64 }
+        let def: ThemeDef = App.active_theme_def(a)
+        v.overlay("themes", tui.Overlay {
+            anchor: .Center,
+            width: .fixed(dlg_w),
+            height: .Hug,
+            background: t.overlay,
+            border: .Rounded,
+            border_color: t.border_focus,
+            padding: .xy(1, 1),
+            gap: 1,
+            backdrop: false,
+            trap_focus: false,
+        }) { mut v =>
+            v.text("Themes", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true })
+            let start: u64 = if a.theme_selection >= max_list { a.theme_selection - max_list + 1u64 } else { 0u64 }
+            for i in 0..max_list {
+                let idx: u64 = start + i
+                if idx >= a.themes.len() {
+                    break
+                }
+                let selected: bool = idx == a.theme_selection
+                let active: bool = idx == a.theme_index
+                let mark: str = if selected { "› " } else { "  " }
+                let suffix: str = if active { "  (active)" } else { "" }
+                let bg = if selected { t.selected } else { t.overlay }
+                v.row_keyed("theme-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
+                    let line: str = "${mark}${a.themes[idx].name}${suffix}"
+                    v.text_untrusted(line, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                }
+            }
+            v.text("Preview", .{ foreground: t.quiet.foreground, attributes: t.title.attributes })
+            let kw: tui.Style = tone_style(def, .C, syntax.Tone.Keyword, a.depth)
+            let str_style: tui.Style = tone_style(def, .C, syntax.Tone.StringLit, a.depth)
+            let com: tui.Style = tone_style(def, .C, syntax.Tone.Comment, a.depth)
+            let num: tui.Style = tone_style(def, .C, syntax.Tone.Number, a.depth)
+            let fn_style: tui.Style = tone_style(def, .C, syntax.Tone.Function, a.depth)
+            let ty: tui.Style = tone_style(def, .C, syntax.Tone.Type, a.depth)
+            let text_style: tui.Style = tui.Style { foreground: resolve_color(def.interface.text, a.depth) }
+            v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
+                v.span("# Title", kw)
+            }
+            v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
+                v.span("normal ", text_style)
+                v.span("text", text_style)
+            }
+            v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
+                v.span("// comment", com)
+            }
+            v.rich(.{ foreground: t.text.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
+                v.span("\"string\"", str_style)
+                v.span("  ", text_style)
+                v.span("123", num)
+                v.span("  ", text_style)
+                v.span("fn", kw)
+                v.span(" run", fn_style)
+                v.span("  ", text_style)
+                v.span("int", ty)
+            }
+            v.text("↑↓ Choose   Enter Apply   Esc Cancel", .{ foreground: t.accent.foreground, width: .Fill })
         }
     }
     if a.mode is .Palette {
@@ -368,9 +533,12 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
 
 /// Draws the whole screen from `a`. Repeatable: no state changes.
 pub fn draw(a: App, mut v: tui.View<Msg>) {
-    if App.is_basic(a) {
-        draw_basic(a, mut v)
-    } else {
-        draw_editor(a, mut v)
+    let theme: tui.Theme = App.active_tui_theme(a)
+    v.with_theme(theme) { mut v =>
+        if App.is_basic(a) {
+            draw_basic(a, mut v)
+        } else {
+            draw_editor(a, mut v)
+        }
     }
 }

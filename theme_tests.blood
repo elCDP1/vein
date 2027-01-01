@@ -1,0 +1,142 @@
+// Tests for theme palettes, strict TOML parsing and color depth resolution.
+namespace vein
+
+test "built-in themes have distinct names and modes" {
+    let ts: Vec<ThemeDef> = builtin_themes()
+    assert ts.len() == 2u64
+    assert ts[0].name == "Blood Dark"
+    assert ts[0].mode is ui.tokens.Theme.Dark
+    assert ts[1].name == "Paper Light"
+    assert ts[1].mode is ui.tokens.Theme.Light
+    assert find_theme_index(ts, "Paper Light") == Option<u64>.Some { value: 1u64 }
+    assert find_theme_index(ts, "missing") == Option<u64>.None
+    let dark_c: ToneColors = default_tones(.Dark, .C)
+    let dark_py: ToneColors = default_tones(.Dark, .Python)
+    assert dark_c.keyword != dark_py.keyword
+    let light_c: ToneColors = default_tones(.Light, .C)
+    assert dark_c.keyword != light_c.keyword
+}
+
+test "parse_hex_color accepts only #RRGGBB" {
+    let c: Rgb = parse_hex_color("#0aFF10") ?? Rgb.new(0u8, 0u8, 0u8)
+    assert c == Rgb.new(10u8, 255u8, 16u8)
+    assert parse_hex_color("#fff") == Option<Rgb>.None
+    assert parse_hex_color("0aFF10") == Option<Rgb>.None
+    assert parse_hex_color("#0aFF1g") == Option<Rgb>.None
+    assert parse_hex_color("") == Option<Rgb>.None
+}
+
+test "colors.toml parses interface and language overrides" {
+    let text: str = "[interface]\nbackground = \"#000000\"\ntext = \"#ffffff\"\n\n[language.C]\nkeyword = \"#ff0000\"\nfunction = \"#00ff00\"\n"
+    let res: Result<ThemeDef, str> = parse_colors(text)
+    let def: ThemeDef = match res {
+        Result.Ok { value } => value,
+        Result.Err { .. } => { assert false; builtin_themes()[0] },
+    }
+    assert def.name == "Custom"
+    assert def.interface.background == Rgb.new(0u8, 0u8, 0u8)
+    assert def.interface.text == Rgb.new(255u8, 255u8, 255u8)
+    assert def.interface.accent == builtin_themes()[0].interface.accent
+    let tones: ToneColors = tone_colors(def, .C)
+    assert tones.keyword == Rgb.new(255u8, 0u8, 0u8)
+    assert tones.function == Rgb.new(0u8, 255u8, 0u8)
+    assert tones.string_lit == default_tones(.Dark, .C).string_lit
+}
+
+test "colors.toml rejects unknown keys, bad colors and malformed input" {
+    let bads: [str; 8] = [
+        "[interface]\nunknown = \"#112233\"\n",
+        "[interface]\nbackground = \"112233\"\n",
+        "[interface]\nbackground = 12\n",
+        "[other]\nx = \"#112233\"\n",
+        "[language.Klingon]\nkeyword = \"#112233\"\n",
+        "[language.C]\ntones = \"#112233\"\n",
+        "[language.C\nkeyword = \"#112233\"\n",
+        "interface = \"nope\"\n",
+    ]
+    for i in 0..bads.len() {
+        let res: Result<ThemeDef, str> = parse_colors(bads[i])
+        let failed: bool = match res {
+            Result.Ok { .. } => false,
+            Result.Err { .. } => true,
+        }
+        assert failed
+    }
+}
+
+test "settings.toml parses defaults and rejects unknown keys and depths" {
+    let def: Settings = default_settings()
+    assert def.theme == "Blood Dark"
+    assert def.depth == "auto"
+    let res: Result<Settings, str> = parse_settings("theme = \"Paper Light\"\ndepth = \"c256\"\n")
+    match res {
+        Result.Ok { value } => {
+            assert value.theme == "Paper Light"
+            assert value.depth == "c256"
+        }
+        Result.Err { .. } => assert false,
+    }
+    let bads: [str; 5] = [
+        "theme = 1\n",
+        "depth = \"16\"\n",
+        "theme = \"\"\n",
+        "unknown = \"x\"\n",
+        "theme = \n",
+    ]
+    for i in 0..bads.len() {
+        let r: Result<Settings, str> = parse_settings(bads[i])
+        let failed: bool = match r {
+            Result.Ok { .. } => false,
+            Result.Err { .. } => true,
+        }
+        assert failed
+    }
+}
+
+test "color depth resolves RGB, 256, 16 and monochrome" {
+    let c: Rgb = Rgb.new(255u8, 77u8, 109u8)
+    assert resolve_color(c, .Truecolor) == ui.tokens.PackedColor.rgb(255u8, 77u8, 109u8)
+    assert resolve_color(c, .C256) == ui.tokens.PackedColor.indexed(terminal.rgb_to_ansi256_euclidean(255u8, 77u8, 109u8))
+    assert resolve_color(c, .C16) == ui.tokens.PackedColor.ansi(nearest_ansi16(c))
+    assert resolve_color(c, .Mono) == ui.tokens.PackedColor.default()
+    let def: ThemeDef = builtin_themes()[0]
+    let mono: tui.Theme = resolve_theme(def, .Mono)
+    assert mono.text.foreground == ui.tokens.PackedColor.default()
+    assert mono.base == ui.tokens.PackedColor.default()
+    let tc: tui.Theme = resolve_theme(def, .Truecolor)
+    assert tc.text.foreground == ui.tokens.PackedColor.rgb(230u8, 230u8, 240u8)
+    assert tc.depth is std.sys.ColorDepth.Truecolor
+    assert parse_depth("TRUEcolor") == Option<std.sys.ColorDepth>.Some { value: .Truecolor }
+    assert parse_depth("weird") == Option<std.sys.ColorDepth>.None
+}
+
+test "tone mapping gives distinct syntax colors" {
+    let def: ThemeDef = builtin_themes()[0]
+    let kw: ui.tokens.PackedColor = tone_color(def, .C, syntax.Tone.Keyword, .Truecolor)
+    let st: ui.tokens.PackedColor = tone_color(def, .C, syntax.Tone.StringLit, .Truecolor)
+    let cm: ui.tokens.PackedColor = tone_color(def, .C, syntax.Tone.Comment, .Truecolor)
+    let nm: ui.tokens.PackedColor = tone_color(def, .C, syntax.Tone.Number, .Truecolor)
+    let fn_col: ui.tokens.PackedColor = tone_color(def, .C, syntax.Tone.Function, .Truecolor)
+    let ty: ui.tokens.PackedColor = tone_color(def, .C, syntax.Tone.Type, .Truecolor)
+    assert kw != st
+    assert st != cm
+    assert cm != nm
+    assert kw != fn_col
+    assert nm != ty
+    assert tone_color(def, .Python, syntax.Tone.Keyword, .Truecolor) != kw
+}
+
+test "colors.toml parser handles random text safely" (seed: u64, mut t: std.Tape) {
+    let alphabet: [str; 10] = ["[", "]", "\"", "#", "a", "=", "\n", "1", " ", "\u{0}"]
+    let n: u64 = t.pick(60u64)
+    let text: str = std.text.with_capacity(80u64)
+    for _ in 0..n {
+        text.push(alphabet[t.pick(10u64)])
+    }
+    let res: Result<ThemeDef, str> = parse_colors(text)
+    let accepted: bool = match res {
+        Result.Ok { .. } => true,
+        Result.Err { .. } => true,
+    }
+    assert accepted
+}
