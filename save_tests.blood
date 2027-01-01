@@ -1,6 +1,14 @@
 // Tests for the Linux layer: safe saving, permissions, symlinks and text loading.
 namespace vein
 
+priv fn journal_text(dir: str, key: str) -> Option<str> needs { std.os.Libc, std.sys.Fs } {
+    let scan: RecoveryScan = scan_recoveries_in(dir, key, key)
+    if scan.entries.len() == 0u64 {
+        return Option<str>.None
+    }
+    Option<str>.Some { value: scan.entries[0].text.clone() }
+}
+
 test "save_text creates a new file and reads it back" {
     provide { std.sys.Host, std.os.Libc } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-save-new")?
@@ -126,22 +134,22 @@ test "journal writes private files, reads back and clears" {
         defer td.close_quiet()
         let dir: str = std.path.join(td.path(), "state")
         let path: str = "dir/file ñ.txt"
-        match write_journal_in(dir, path, "hello\nworld") {
+        match write_session_journal_in(dir, JournalSlot { key: path.clone(), session: "test" }, "hello\nworld") {
             Result.Ok { .. } => (),
             Result.Err { .. } => assert false,
         }
         let dst: std.sys.Stat = std.sys.Fs.lstat(dir)?
         assert (dst.mode & 511u16) == 448u16
-        let jf: str = std.path.join(dir, journal_file_name(path))
+        let jf: str = std.path.join(dir, journal_file_name_session(path, "test"))
         let fst: std.sys.Stat = std.sys.Fs.lstat(jf)?
         assert (fst.mode & 511u16) == 384u16
-        let got: Option<str> = read_journal_in(dir, path)
+        let got: Option<str> = journal_text(dir, path)
         assert got.is_some()
         let .Some(value) = got else { assert false }
         assert value == "hello\nworld"
-        assert read_journal_in(dir, "other.txt").is_none()
-        clear_journal_in(dir, path)
-        assert read_journal_in(dir, path).is_none()
+        assert journal_text(dir, "other.txt").is_none()
+        clear_session_journal_in(dir, path, "test")
+        assert journal_text(dir, path).is_none()
         assert !std.sys.Fs.exists(jf)?
     }
 }
@@ -152,7 +160,7 @@ test "journal reports failure when the state directory cannot be created" {
         defer td.close_quiet()
         let blocker: str = std.path.join(td.path(), "state-file")
         std.sys.write_text(blocker, "not a directory")?
-        match write_journal_in(blocker, "f.txt", "text") {
+        match write_session_journal_in(blocker, JournalSlot { key: "f.txt", session: "test" }, "text") {
             Result.Ok { .. } => assert false,
             Result.Err { error } => assert error.contains("cannot create journal directory"),
         }
@@ -164,10 +172,10 @@ test "journal reports failure when the journal file cannot be written" {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-writefail")?
         defer td.close_quiet()
         let dir: str = std.path.join(td.path(), "state")
-        let target: str = std.path.join(dir, journal_file_name("f.txt"))
+        let target: str = std.path.join(dir, journal_file_name_session("f.txt", "test"))
         std.os.mkdir_all(dir)?
         std.os.mkdir(target, 448u32)?
-        match write_journal_in(dir, "f.txt", "text") {
+        match write_session_journal_in(dir, JournalSlot { key: "f.txt", session: "test" }, "text") {
             Result.Ok { .. } => assert false,
             Result.Err { error } => assert error.contains("cannot write journal"),
         }
@@ -184,7 +192,7 @@ test "journal refuses a symlinked state directory" {
         let link: str = std.path.join(td.path(), "link")
         std.os.mkdir_all(real)?
         std.os.symlink("real", link)?
-        match write_journal_in(link, "f.txt", "text") {
+        match write_session_journal_in(link, JournalSlot { key: "f.txt", session: "test" }, "text") {
             Result.Ok { .. } => assert false,
             Result.Err { error } => assert error.contains("cannot open journal directory"),
         }
@@ -198,21 +206,21 @@ test "journal stays private after a recovery update" {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-recover")?
         defer td.close_quiet()
         let dir: str = std.path.join(td.path(), "state")
-        match write_journal_in(dir, "f.txt", "first") {
+        match write_session_journal_in(dir, JournalSlot { key: "f.txt", session: "test" }, "first") {
             Result.Ok { .. } => (),
             Result.Err { .. } => assert false,
         }
-        let got: Option<str> = read_journal_in(dir, "f.txt")
+        let got: Option<str> = journal_text(dir, "f.txt")
         assert got == Option<str>.Some { value: "first" }
-        match write_journal_in(dir, "f.txt", "restored and edited") {
+        match write_session_journal_in(dir, JournalSlot { key: "f.txt", session: "test" }, "restored and edited") {
             Result.Ok { .. } => (),
             Result.Err { .. } => assert false,
         }
-        let got2: Option<str> = read_journal_in(dir, "f.txt")
+        let got2: Option<str> = journal_text(dir, "f.txt")
         assert got2 == Option<str>.Some { value: "restored and edited" }
         let dst: std.sys.Stat = std.sys.Fs.lstat(dir)?
         assert (dst.mode & 511u16) == 448u16
-        let fst: std.sys.Stat = std.sys.Fs.lstat(std.path.join(dir, journal_file_name("f.txt")))?
+        let fst: std.sys.Stat = std.sys.Fs.lstat(std.path.join(dir, journal_file_name_session("f.txt", "test")))?
         assert (fst.mode & 511u16) == 384u16
     }
 }
@@ -258,16 +266,16 @@ test "journal read ignores symlinked file and symlinked directory" {
         std.os.mkdir_all(dir)?
         let encoded: str = journal_encode("f.txt", "secret text")
         std.sys.write_text(outside, encoded)?
-        std.os.symlink(outside, std.path.join(dir, journal_file_name("f.txt")))?
-        assert read_journal_in(dir, "f.txt").is_none()
+        std.os.symlink(outside, std.path.join(dir, journal_file_name_session("f.txt", "test")))?
+        assert journal_text(dir, "f.txt").is_none()
         let dir_link: str = std.path.join(td.path(), "state-link")
         std.os.symlink("state", dir_link)?
         let outside_dir: str = std.path.join(td.path(), "outside-dir")
         std.os.mkdir_all(outside_dir)?
-        std.sys.write_text(std.path.join(outside_dir, journal_file_name("f.txt")), encoded)?
+        std.sys.write_text(std.path.join(outside_dir, journal_file_name_session("f.txt", "test")), encoded)?
         let outside_link: str = std.path.join(td.path(), "outside-link")
         std.os.symlink("outside-dir", outside_link)?
-        assert read_journal_in(outside_link, "f.txt").is_none()
+        assert journal_text(outside_link, "f.txt").is_none()
     }
 }
 
@@ -280,12 +288,12 @@ test "journal tightens permissions and leaves no temporary files" {
         let dir_fd = std.os.open(dir, std.os.O_RDONLY, 0u32)?
         defer std.sys.Fs.close_quiet(move dir_fd)
         std.os.fchmod(dir_fd.borrow().raw_fd(), 511u32)?
-        let target: str = std.path.join(dir, journal_file_name("f.txt"))
+        let target: str = std.path.join(dir, journal_file_name_session("f.txt", "test"))
         std.sys.write_text(target, journal_encode("f.txt", "old"))?
         let file_fd = std.os.open(target, std.os.O_RDONLY, 0u32)?
         defer std.sys.Fs.close_quiet(move file_fd)
         std.os.fchmod(file_fd.borrow().raw_fd(), 420u32)?
-        match write_journal_in(dir, "f.txt", "new") {
+        match write_session_journal_in(dir, JournalSlot { key: "f.txt", session: "test" }, "new") {
             Result.Ok { .. } => (),
             Result.Err { .. } => assert false,
         }
@@ -303,10 +311,10 @@ test "journal write failure leaves no temporary file behind" {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-journal-tempfail")?
         defer td.close_quiet()
         let dir: str = std.path.join(td.path(), "state")
-        let target: str = std.path.join(dir, journal_file_name("f.txt"))
+        let target: str = std.path.join(dir, journal_file_name_session("f.txt", "test"))
         std.os.mkdir_all(dir)?
         std.os.mkdir(target, 448u32)?
-        match write_journal_in(dir, "f.txt", "text") {
+        match write_session_journal_in(dir, JournalSlot { key: "f.txt", session: "test" }, "text") {
             Result.Ok { .. } => assert false,
             Result.Err { .. } => (),
         }
@@ -322,10 +330,10 @@ test "clearing a journal does not follow a symlinked state directory" {
         let target_dir: str = std.path.join(td.path(), "protected")
         let link_dir: str = std.path.join(td.path(), "state-link")
         std.os.mkdir_all(target_dir)?
-        let victim: str = std.path.join(target_dir, journal_file_name("f.txt"))
+        let victim: str = std.path.join(target_dir, journal_file_name_session("f.txt", "test"))
         std.sys.write_text(victim, journal_encode("f.txt", "keep"))?
         std.os.symlink("protected", link_dir)?
-        clear_journal_in(link_dir, "f.txt")
+        clear_session_journal_in(link_dir, "f.txt", "test")
         assert std.sys.Fs.exists(victim)?
     }
 }
@@ -358,5 +366,140 @@ test "read_disk_state reports missing, existing and binary files" {
             Result.Ok { .. } => assert false,
             Result.Err { error } => assert error.contains("binary"),
         }
+    }
+}
+
+test "canonical journal key resolves relative, symbolic and missing paths" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-canon")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "dir")
+        std.os.mkdir_all(dir)?
+        let file: str = std.path.join(dir, "notes.txt")
+        std.sys.write_text(file, "x")?
+        let expected: str = std.path.resolve(file)?
+        match canonical_journal_key(file) {
+            Result.Ok { value: key } => assert key == expected,
+            Result.Err { .. } => assert false,
+        }
+        let cwd: str = std.sys.cwd()?
+        let rel: str = std.path.relative(cwd, file)
+        match canonical_journal_key(rel) {
+            Result.Ok { value: key } => assert key == expected,
+            Result.Err { .. } => assert false,
+        }
+        let link: str = std.path.join(td.path(), "link.txt")
+        std.os.symlink("dir/notes.txt", link)?
+        match canonical_journal_key(link) {
+            Result.Ok { value: key } => assert key == expected,
+            Result.Err { .. } => assert false,
+        }
+        let broken: str = std.path.join(td.path(), "broken.txt")
+        let missing: str = std.path.join(td.path(), "missing.txt")
+        std.os.symlink("missing.txt", broken)?
+        let a: str = match canonical_journal_key(broken) {
+            Result.Ok { value } => value,
+            Result.Err { .. } => "",
+        }
+        let b: str = match canonical_journal_key(missing) {
+            Result.Ok { value } => value,
+            Result.Err { .. } => "",
+        }
+        assert a.len() > 0u64
+        assert a == b
+        let dir2: str = std.path.join(td.path(), "dir2")
+        std.os.mkdir_all(dir2)?
+        let file2: str = std.path.join(dir2, "notes.txt")
+        std.sys.write_text(file2, "x")?
+        assert canonical_journal_key(file2) != canonical_journal_key(file)
+        match canonical_journal_key("") {
+            Result.Ok { value } => assert value == "",
+            Result.Err { .. } => assert false,
+        }
+    }
+}
+
+test "save_text refuses a read-only existing file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-readonly")?
+        defer td.close_quiet()
+        let path: str = std.path.join(td.path(), "ro.txt")
+        std.sys.write_text(path, "keep me")?
+        let fd = std.os.open(path, std.os.O_RDONLY, 0u32)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.os.fchmod(fd.borrow().raw_fd(), 292u32)?
+        match save_text(path, "new") {
+            Result.Ok { .. } => assert false,
+            Result.Err { error } => assert error.contains("permission denied"),
+        }
+        assert std.sys.Fs.read_text(path)? == "keep me"
+        let st: std.sys.Stat = std.sys.Fs.lstat(path)?
+        assert (st.mode & 511u16) == 292u16
+    }
+}
+
+test "session journals are separate, scan finds them and clearing keeps others" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-session")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        let key: str = "/tmp/example/notes.txt"
+        match write_session_journal_in(dir, JournalSlot { key: key.clone(), session: "100" }, "first") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        match write_session_journal_in(dir, JournalSlot { key: key.clone(), session: "101" }, "second") {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
+        let scan: RecoveryScan = scan_recoveries_in(dir, key, key)
+        assert scan.entries.len() == 2u64
+        assert !scan.legacy_unverifiable
+        clear_journal_file_in(dir, journal_file_name_session(key, "100"))
+        assert scan_recoveries_in(dir, key, key).entries.len() == 1u64
+        assert journal_text(dir, key) == Option<str>.Some { value: "second" }
+        let scan2: RecoveryScan = scan_recoveries_in(dir, key, key)
+        assert scan2.entries.len() == 1u64
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+        assert entries.len() == 1u64
+    }
+}
+
+test "legacy journals with relative identities are reported and kept" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-legacy")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        std.os.mkdir_all(dir)?
+        let key: str = "/tmp/example/notes.txt"
+        let relative: str = "notes.txt"
+        let legacy: str = std.path.join(dir, journal_file_name(relative))
+        std.sys.write_text(legacy, journal_encode(relative, "old text"))?
+        let scan: RecoveryScan = scan_recoveries_in(dir, key, relative)
+        assert scan.entries.len() == 0u64
+        assert scan.legacy_unverifiable
+        assert std.sys.Fs.exists(legacy)?
+        // An absolute canonical legacy entry is still offered.
+        let safe: str = std.path.join(dir, journal_file_name(key))
+        std.sys.write_text(safe, journal_encode(key, "safe text"))?
+        let scan2: RecoveryScan = scan_recoveries_in(dir, key, key)
+        assert scan2.entries.len() == 1u64
+        assert scan2.entries[0].text == "safe text"
+        assert !scan2.legacy_unverifiable
+    }
+}
+
+test "session id avoids an existing journal with the same process prefix" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-session-id")?
+        defer td.close_quiet()
+        let dir: str = std.path.join(td.path(), "state")
+        std.os.mkdir_all(dir)?
+        let pid: u32 = std.os.current_pid()
+        let taken: str = std.path.join(dir, "journal-abc-${pid}.txt")
+        std.sys.write_text(taken, "x")?
+        let session: str = session_for_dir(dir)
+        assert session != "${pid}"
+        assert session.starts_with("${pid}-")
     }
 }

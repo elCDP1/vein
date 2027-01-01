@@ -21,12 +21,30 @@ pub fn main() -> u8 {
     }
 }
 
-fn perform_save(mut app: App) -> bool needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
-    let saved: Result<(), str> = save_text(app.path, app.editor.text())
+fn journal_key_for(path: str) -> str needs { std.sys.Fs } {
+    if path.len() == 0u64 {
+        return ""
+    }
+    match canonical_journal_key(path) {
+        Result.Ok { value: key } => key,
+        Result.Err { .. } => path.clone(),
+    }
+}
+
+fn perform_save(mut app: App, session: str) -> bool needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let target: str = App.save_target(app)
+    let old_key: str = journal_key_for(app.path)
+    let target_key: str = journal_key_for(target)
+    let saved: Result<(), str> = save_text(target, app.editor.text())
     match saved {
         Result.Ok { .. } => {
             App.finish_save(mut app, true, "")
-            clear_journal(app.path)
+            if old_key.len() > 0u64 && old_key != target_key {
+                clear_session_journal(old_key, session)
+            }
+            if target_key.len() > 0u64 {
+                clear_session_journal(target_key, session)
+            }
         },
         Result.Err { error } => App.finish_save(mut app, false, error),
     }
@@ -52,10 +70,25 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
     let rows: u64 = if ws.ws_row > 0u16 { ws.ws_row.to_u64() } else { 24u64 }
     let app: App = App.new(path, content, cols, rows)
     App.set_disk_state(mut app, existed, content)
-    let recovered: Option<str> = read_journal(path)
-    if recovered is Option.Some { value: saved_text } {
-        if saved_text != app.editor.text() {
-            App.offer_recovery(mut app, saved_text)
+    let session: str = journal_session()
+    let journal_key: str = journal_key_for(path)
+    let recovery_file: str = ""
+    if path.len() > 0u64 {
+        let scan: RecoveryScan = scan_recoveries(journal_key, path)
+        let offered: bool = false
+        if scan.entries.len() > 0u64 {
+            let entry: RecoveryEntry = scan.entries[0]
+            if entry.text != app.editor.text() {
+                App.offer_recovery(mut app, entry.text)
+                recovery_file = entry.file.clone()
+                offered = true
+            }
+        }
+        if scan.legacy_unverifiable {
+            App.show_message(mut app, "Legacy recovery entry not restored; content kept", true)
+        }
+        if offered && scan.entries.len() > 1u64 {
+            App.show_message(mut app, "Multiple recovery entries found; other entries kept", false)
         }
     }
     let rt: tui.Runtime<Msg> = tui.Runtime.new<Msg>(
@@ -70,6 +103,8 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
     let buf: [u8; 256] = [0u8; 256]
     let events: Vec<terminal.Event> = Vec.with_capacity<terminal.Event>(32u64)
     let journal_path: str = path.clone()
+    let journal_key: str = journal_key
+    let recovery_file: str = recovery_file
     let last_mode: Mode = app.mode
     let warn_shown: bool = Warnings.has_any(app.warnings)
     while host.is_tty() {
@@ -101,48 +136,58 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             match eff {
                 Effect.None => (),
                 Effect.Redraw => { dirty = true },
-                Effect.ClearJournal => { clear_journal(app.path); dirty = true },
+                Effect.ClearJournal => { clear_session_journal(journal_key, session); dirty = true },
                 Effect.Quit => {
                     quit_ok = true
                     break false
                 },
                 Effect.Save => {
-                    let do_save: bool = if app.path.len() == 0u64 {
-                        true
-                    } else {
-                        match read_disk_state(app.path) {
-                            Result.Ok { value: state } => {
-                                let changed: bool = state.exists != app.disk_exists || state.text != app.disk_text
-                                if changed {
-                                    App.show_external_change(mut app, state.exists, state.text)
-                                    false
-                                } else {
-                                    true
-                                }
-                            },
-                            Result.Err { error } => {
-                                App.finish_save(mut app, false, error)
-                                false
-                            },
+                    if App.has_pending_path(app) {
+                        let target: str = App.save_target(app)
+                        match read_disk_state(target) {
+                            Result.Ok { value: state } => App.show_save_as_review(mut app, state.exists, state.text),
+                            Result.Err { error } => App.finish_save(mut app, false, error),
                         }
-                    }
-                    if do_save {
-                        if app.editor.is_dirty() {
-                            App.show_save_review(mut app)
+                        dirty = true
+                    } else {
+                        let do_save: bool = if app.path.len() == 0u64 {
+                            true
                         } else {
-                            if perform_save(mut app) {
-                                quit_ok = true
-                                break false
+                            match read_disk_state(app.path) {
+                                Result.Ok { value: state } => {
+                                    let changed: bool = state.exists != app.disk_exists || state.text != app.disk_text
+                                    if changed {
+                                        App.show_external_change(mut app, state.exists, state.text)
+                                        false
+                                    } else {
+                                        true
+                                    }
+                                },
+                                Result.Err { error } => {
+                                    App.finish_save(mut app, false, error)
+                                    false
+                                },
                             }
                         }
+                        if do_save {
+                            if app.editor.is_dirty() {
+                                App.show_save_review(mut app)
+                            } else {
+                                if perform_save(mut app, session) {
+                                    quit_ok = true
+                                    break false
+                                }
+                            }
+                        }
+                        dirty = true
                     }
-                    dirty = true
                 },
                 Effect.SaveNow => {
-                    match read_disk_state(app.path) {
+                    let target: str = App.save_target(app)
+                    match read_disk_state(target) {
                         Result.Ok { value: state } => {
                             if App.confirm_save_target(mut app, state.exists, state.text) {
-                                if perform_save(mut app) {
+                                if perform_save(mut app, session) {
                                     quit_ok = true
                                     break false
                                 }
@@ -159,6 +204,10 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         }
         let rw: u16 = if app.width > 65535u64 { 65535u16 } else { app.width.to_u16() }
         let rh: u16 = if app.height > 65535u64 { 65535u16 } else { app.height.to_u16() }
+        if last_mode is Mode.Recover && !(app.mode is Mode.Recover) && recovery_file.len() > 0u64 {
+            clear_recovery_file(recovery_file)
+            recovery_file = ""
+        }
         if app.mode != last_mode {
             last_mode = app.mode
             rt.resize(rw, rh)
@@ -171,12 +220,15 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             dirty = true
         }
         if app.path != journal_path {
-            clear_journal(journal_path)
+            clear_session_journal(journal_key, session)
             journal_path = app.path.clone()
+            journal_key = journal_key_for(app.path)
         }
         if events.len() > 0u64 && !(app.mode is Mode.Recover) {
-            if app.editor.is_dirty() {
-                match write_journal(app.path, app.editor.text()) {
+            if journal_key.len() == 0u64 {
+                ()
+            } else if app.editor.is_dirty() {
+                match write_session_journal(journal_key, app.editor.text(), session) {
                     Result.Ok { .. } => {
                         if App.report_journal(mut app, true, "") {
                             dirty = true
@@ -189,7 +241,7 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                     },
                 }
             } else {
-                clear_journal(app.path)
+                clear_session_journal(journal_key, session)
                 if App.report_journal(mut app, true, "") {
                     dirty = true
                 }
@@ -197,7 +249,7 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         }
     }
     if quit_ok || App.should_quit(app) {
-        clear_journal(app.path)
+        clear_session_journal(journal_key, session)
     }
     let close_code: i32 = terminal.Host.close(move host)
     if close_code != 0 {

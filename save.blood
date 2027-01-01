@@ -35,6 +35,10 @@ pub fn save_text(path: str, text: str) -> Result<(), str> needs { std.os.Libc, s
         Result.Ok { value } => value,
         Result.Err { error } => return Result.Err { error },
     }
+    match check_writable_target(path, target) {
+        Result.Ok { .. } => (),
+        Result.Err { error } => return Result.Err { error },
+    }
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len)
     bytes.push_str(text)
     try {
@@ -43,6 +47,50 @@ pub fn save_text(path: str, text: str) -> Result<(), str> needs { std.os.Libc, s
     } catch {
         std.os.Errno { code } => Result.Err { error: "${std.os.Errno.name(std.os.Errno { code })}: $path" },
     }
+}
+
+/// Rejects writing an existing target without write permission. The mode
+/// check protects files such as `0444` even when the process could replace the
+/// directory entry; the effective-access probe covers the caller's identity.
+/// Directory permissions are checked by the atomic replacement itself.
+priv fn check_writable_target(path: str, target: str) -> Result<(), str> needs { std.os.Libc, std.sys.Fs } {
+    let exists: bool = try {
+        std.sys.Fs.exists(target)?
+    } catch {
+        std.sys.IoError { .. } => return Result.Err { error: "cannot check $path: permission denied" },
+    }
+    if !exists {
+        return Result.Ok { value: () }
+    }
+    let st: std.sys.Stat = try {
+        std.sys.Fs.lstat(target)?
+    } catch {
+        std.sys.IoError { kind, .. } => return Result.Err { error: "cannot check $path: ${kind}" },
+    }
+    if st.kind is std.sys.FileKind.File && (st.mode & 438u16) == 0u16 {
+        return Result.Err { error: "cannot write $path: permission denied (read-only file)" }
+    }
+    let parent: str = try {
+        std.path.parent(target)?
+    } catch {
+        std.NotFound { .. } => return Result.Ok { value: () },
+    }
+    let name: str = try {
+        std.path.file_name(target)?
+    } catch {
+        std.NotFound { .. } => return Result.Ok { value: () },
+    }
+    let dir_fd: std.os.DirFd = try {
+        std.os.DirFd.open_dir(parent)?
+    } catch {
+        std.os.Errno { .. } => return Result.Ok { value: () },
+    }
+    defer std.os.DirFd.close_quiet(move dir_fd)
+    let name_raw: [u8] = name
+    if !dir_fd.access_bytes(name_raw, 2i32) {
+        return Result.Err { error: "cannot write $path: permission denied" }
+    }
+    Result.Ok { value: () }
 }
 
 fn has_nul(s: str) -> bool {
@@ -98,10 +146,258 @@ priv fn unlink_quiet_at(dir_fd: std.os.DirFd, rel: [u8]) needs { std.os.Libc } {
     let _ = ok
 }
 
-/// Writes a journal entry atomically with mode 0600 inside a 0700 directory.
-/// The directory is opened without following symlinks, and the temporary file,
-/// rename and cleanup all use that directory descriptor.
-pub fn write_journal_in(dir: str, path: str, text: str) -> Result<(), str> needs { std.sys.Fs, std.os.Libc } {
+/// Canonical absolute identity for a file path. Relative paths are anchored to
+/// the working directory, `.` and `..` are folded, and symbolic links (including
+/// a dangling final link) are resolved. The Linux layer uses this as the journal
+/// key so equivalent paths share one identity and different directories never
+/// collide.
+pub fn canonical_journal_key(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    if path.len() == 0u64 {
+        return Result.Ok { value: "" }
+    }
+    let resolved: str = try {
+        std.path.resolve(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => return Result.Err { error: "cannot resolve $path: ${kind}" },
+    }
+    Result.Ok { value: resolved }
+}
+
+/// Reads one journal file through an already-open no-follow directory
+/// descriptor. Symlinks, non-regular files, invalid UTF-8 and entries for a
+/// different key are ignored.
+priv fn read_named_journal(dir_fd: std.os.DirFd, file_name: str, expected_key: str) -> Option<str> needs { std.os.Libc, std.sys.Fs } {
+    let raw: [u8] = file_name
+    let fd: std.os.Fd = try {
+        dir_fd.open_at_bytes(raw, std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0u32)?
+    } catch {
+        std.os.Errno { .. } => return Option<str>.None,
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st: std.sys.Stat = try {
+        std.sys.stat_meta(fd.borrow().fstat()?)
+    } catch {
+        std.os.Errno { .. } => return Option<str>.None,
+    }
+    if !(st.kind is std.sys.FileKind.File) {
+        return Option<str>.None
+    }
+    let limit: u64 = 16u64 * 1024u64 * 1024u64
+    if st.len > limit {
+        return Option<str>.None
+    }
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: [u8; 4096] = [0u8; 4096]
+    let done: bool = false
+    while !done {
+        let n: u64 = try {
+            fd.read(mut chunk)?
+        } catch {
+            std.os.Errno { .. } => return Option<str>.None,
+        }
+        if n == 0u64 {
+            done = true
+        } else {
+            data.push_bytes(chunk[0..n])
+            if data.len() > limit {
+                return Option<str>.None
+            }
+        }
+    }
+    let raw_text: str = try {
+        data.into_str()?
+    } catch {
+        std.Malformed { .. } => return Option<str>.None,
+    }
+    match journal_decode(raw_text) {
+        Result.Ok { value: entry } => {
+            if entry.path == expected_key {
+                Option<str>.Some { value: entry.text }
+            } else {
+                Option<str>.None
+            }
+        },
+        Result.Err { .. } => Option<str>.None,
+    }
+}
+
+/// Result of looking for a legacy single-entry journal file.
+pub enum LegacyJournal {
+    Missing,
+    Safe { text: str },
+    Unverifiable,
+}
+
+priv fn read_legacy_at(dir_fd: std.os.DirFd, path_key: str, canonical_key: str) -> LegacyJournal needs { std.os.Libc, std.sys.Fs } {
+    let file: str = journal_file_name(path_key)
+    let raw: [u8] = file
+    let fd: std.os.Fd = try {
+        dir_fd.open_at_bytes(raw, std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0u32)?
+    } catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT {
+                return LegacyJournal.Missing
+            }
+            return LegacyJournal.Unverifiable
+        },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st: std.sys.Stat = try {
+        std.sys.stat_meta(fd.borrow().fstat()?)
+    } catch {
+        std.os.Errno { .. } => return LegacyJournal.Unverifiable,
+    }
+    if !(st.kind is std.sys.FileKind.File) {
+        return LegacyJournal.Unverifiable
+    }
+    let limit: u64 = 16u64 * 1024u64 * 1024u64
+    if st.len > limit {
+        return LegacyJournal.Unverifiable
+    }
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: [u8; 4096] = [0u8; 4096]
+    let done: bool = false
+    while !done {
+        let n: u64 = try {
+            fd.read(mut chunk)?
+        } catch {
+            std.os.Errno { .. } => return LegacyJournal.Unverifiable,
+        }
+        if n == 0u64 {
+            done = true
+        } else {
+            data.push_bytes(chunk[0..n])
+            if data.len() > limit {
+                return LegacyJournal.Unverifiable
+            }
+        }
+    }
+    let raw_text: str = try {
+        data.into_str()?
+    } catch {
+        std.Malformed { .. } => return LegacyJournal.Unverifiable,
+    }
+    match journal_decode(raw_text) {
+        Result.Ok { value: entry } => {
+            if canonical_key.len() > 0u64 && canonical_key.starts_with("/") && entry.path == canonical_key {
+                LegacyJournal.Safe { text: entry.text }
+            } else {
+                LegacyJournal.Unverifiable
+            }
+        },
+        Result.Err { .. } => LegacyJournal.Unverifiable,
+    }
+}
+
+pub struct RecoveryEntry {
+    pub text: str,
+    pub file: str,
+}
+
+pub struct RecoveryScan {
+    pub entries: Vec<RecoveryEntry>,
+    pub legacy_unverifiable: bool,
+}
+
+/// Finds per-session recovery entries for a canonical key and checks legacy
+/// single-entry journals. Legacy entries whose stored path is not the canonical
+/// absolute path are reported as unverifiable and kept on disk.
+pub fn scan_recoveries_in(dir: str, canonical_key: str, raw_path: str) -> RecoveryScan needs { std.sys.Fs, std.os.Libc } {
+    let entries: Vec<RecoveryEntry> = Vec.new<RecoveryEntry>()
+    let legacy_unverifiable: bool = false
+    if dir.len() == 0u64 || canonical_key.len() == 0u64 {
+        return RecoveryScan { entries, legacy_unverifiable }
+    }
+    let dir_fd: std.os.DirFd = try {
+        std.os.DirFd.open_dir_nofollow(dir)?
+    } catch {
+        std.os.Errno { .. } => return RecoveryScan { entries, legacy_unverifiable },
+    }
+    defer std.os.DirFd.close_quiet(move dir_fd)
+    let prefix: str = "journal-${journal_key(canonical_key)}-"
+    let listed: Vec<std.sys.DirEntry> = try {
+        dir_fd.list_dir()?
+    } catch {
+        std.os.Errno { .. } => Vec.new<std.sys.DirEntry>(),
+    }
+    for i in 0..listed.len() {
+        let name: str = listed[i].name.clone()
+        if name.starts_with(prefix) && name.ends_with(".txt") {
+            let session_len: u64 = name.len() - prefix.len() - 4u64
+            if session_len > 0u64 {
+                match read_named_journal(dir_fd, name, canonical_key) {
+                    Option.Some { value: text } => entries.push(RecoveryEntry { text, file: name.clone() }),
+                    Option.None => (),
+                }
+            }
+        }
+    }
+    match read_legacy_at(dir_fd, canonical_key, canonical_key) {
+        LegacyJournal.Safe { text } => entries.push(RecoveryEntry { text, file: journal_file_name(canonical_key) }),
+        LegacyJournal.Unverifiable => legacy_unverifiable = true,
+        LegacyJournal.Missing => (),
+    }
+    if raw_path.len() > 0u64 && raw_path != canonical_key {
+        match read_legacy_at(dir_fd, raw_path, canonical_key) {
+            LegacyJournal.Safe { text } => entries.push(RecoveryEntry { text, file: journal_file_name(raw_path) }),
+            LegacyJournal.Unverifiable => legacy_unverifiable = true,
+            LegacyJournal.Missing => (),
+        }
+    }
+    RecoveryScan { entries, legacy_unverifiable }
+}
+
+pub fn scan_recoveries(canonical_key: str, raw_path: str) -> RecoveryScan needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let dir: str = journal_state_dir()
+    scan_recoveries_in(dir, canonical_key, raw_path)
+}
+
+/// Picks a per-process session id that does not collide with existing journals.
+pub fn session_for_dir(dir: str) -> str needs { std.os.Libc } {
+    let pid: u32 = std.os.current_pid()
+    let base: str = "${pid}"
+    if dir.len() == 0u64 {
+        return base
+    }
+    let dir_fd: std.os.DirFd = try {
+        std.os.DirFd.open_dir_nofollow(dir)?
+    } catch {
+        std.os.Errno { .. } => return base,
+    }
+    defer std.os.DirFd.close_quiet(move dir_fd)
+    let listed: Vec<std.sys.DirEntry> = try {
+        dir_fd.list_dir()?
+    } catch {
+        std.os.Errno { .. } => return base,
+    }
+    for attempt in 0..1000u64 {
+        let candidate: str = if attempt == 0u64 { base.clone() } else { "${pid}-${attempt}" }
+        let suffix: str = "-${candidate}.txt"
+        let collision: bool = for i in 0..listed.len() {
+            if listed[i].name.ends_with(suffix) { break true }
+        } else { false }
+        if !collision {
+            return candidate
+        }
+    }
+    base
+}
+
+pub fn journal_session() -> str needs { std.sys.Env, std.os.Libc } {
+    session_for_dir(journal_state_dir())
+}
+
+pub struct JournalSlot {
+    pub key: str,
+    pub session: str,
+}
+
+/// Writes one session's journal entry atomically with mode 0600 inside a 0700
+/// directory, using no-follow descriptors for the directory, temporary file,
+/// rename and cleanup.
+pub fn write_session_journal_in(dir: str, slot: JournalSlot, text: str) -> Result<(), str> needs { std.sys.Fs, std.os.Libc } {
+    let key: str = slot.key.clone()
+    let session: str = slot.session.clone()
     try {
         std.os.mkdir_all(dir)?
     } catch {
@@ -118,13 +414,13 @@ pub fn write_journal_in(dir: str, path: str, text: str) -> Result<(), str> needs
     } catch {
         std.os.Errno { code } => return Result.Err { error: "cannot protect journal directory: ${std.os.Errno.name(std.os.Errno { code })}" },
     }
-    let data: str = journal_encode(path, text)
+    let data: str = journal_encode(key, text)
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len)
     bytes.push_str(data)
     let pid: u32 = std.os.current_pid()
-    let tmp_name: str = ".journal-${pid}.tmp"
+    let tmp_name: str = ".journal-${pid}-${session}.tmp"
     let tmp_raw: [u8] = tmp_name
-    let final_name: str = journal_file_name(path)
+    let final_name: str = journal_file_name_session(key, session)
     let final_raw: [u8] = final_name
     let tmp_fd: std.os.Fd = try {
         dir_fd.open_at_bytes(tmp_raw, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.o_nofollow() | std.os.O_CLOEXEC, 384u32)?
@@ -158,98 +454,43 @@ pub fn write_journal_in(dir: str, path: str, text: str) -> Result<(), str> needs
     Result.Ok { value: () }
 }
 
-/// Reads a journal entry through a no-follow directory descriptor and a
-/// no-follow file descriptor. Symlinks, non-regular files and invalid UTF-8
-/// are ignored.
-pub fn read_journal_in(dir: str, path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
-    let dir_fd: std.os.DirFd = try {
-        std.os.DirFd.open_dir_nofollow(dir)?
-    } catch {
-        std.os.Errno { .. } => return Option<str>.None,
-    }
-    defer std.os.DirFd.close_quiet(move dir_fd)
-    let final_name: str = journal_file_name(path)
-    let final_raw: [u8] = final_name
-    let fd: std.os.Fd = try {
-        dir_fd.open_at_bytes(final_raw, std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK, 0u32)?
-    } catch {
-        std.os.Errno { .. } => return Option<str>.None,
-    }
-    defer std.sys.Fs.close_quiet(move fd)
-    let st: std.sys.Stat = try {
-        std.sys.stat_meta(fd.borrow().fstat()?)
-    } catch {
-        std.os.Errno { .. } => return Option<str>.None,
-    }
-    if !(st.kind is std.sys.FileKind.File) {
-        return Option<str>.None
-    }
-    let data: std.bytes.Bytes = std.bytes.Bytes.new()
-    let chunk: [u8; 4096] = [0u8; 4096]
-    let done: bool = false
-    while !done {
-        let n: u64 = try {
-            fd.read(mut chunk)?
-        } catch {
-            std.os.Errno { .. } => return Option<str>.None,
-        }
-        if n == 0u64 {
-            done = true
-        } else {
-            data.push_bytes(chunk[0..n])
-        }
-    }
-    let raw: str = try {
-        data.into_str()?
-    } catch {
-        std.Malformed { .. } => return Option<str>.None,
-    }
-    match journal_decode(raw) {
-        Result.Ok { value: entry } => {
-            if entry.path == path {
-                Option<str>.Some { value: entry.text }
-            } else {
-                Option<str>.None
-            }
-        },
-        Result.Err { .. } => Option<str>.None,
-    }
-}
-
-pub fn clear_journal_in(dir: str, path: str) needs { std.os.Libc } {
+pub fn clear_journal_file_in(dir: str, file_name: str) needs { std.os.Libc } {
     let dir_fd: std.os.DirFd = try {
         std.os.DirFd.open_dir_nofollow(dir)?
     } catch {
         std.os.Errno { .. } => return,
     }
     defer std.os.DirFd.close_quiet(move dir_fd)
-    let final_name: str = journal_file_name(path)
-    let final_raw: [u8] = final_name
-    unlink_quiet_at(dir_fd, final_raw)
+    let raw: [u8] = file_name
+    unlink_quiet_at(dir_fd, raw)
 }
 
-pub fn write_journal(path: str, text: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+pub fn write_session_journal(key: str, text: str, session: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     let dir: str = journal_state_dir()
-    if dir.len() == 0u64 {
+    if dir.len() == 0u64 || key.len() == 0u64 {
         return Result.Err { error: "no state directory" }
     }
-    write_journal_in(dir, path, text)
+    write_session_journal_in(dir, JournalSlot { key: key.clone(), session: session.clone() }, text)
 }
 
-pub fn read_journal(path: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+pub fn clear_session_journal_in(dir: str, key: str, session: str) needs { std.os.Libc } {
+    clear_journal_file_in(dir, journal_file_name_session(key, session))
+}
+
+pub fn clear_session_journal(key: str, session: str) needs { std.sys.Env, std.os.Libc } {
     let dir: str = journal_state_dir()
-    if dir.len() == 0u64 {
-        return Option<str>.None
+    if dir.len() == 0u64 || key.len() == 0u64 {
+        return
     }
-    read_journal_in(dir, path)
+    clear_session_journal_in(dir, key, session)
 }
 
-pub fn clear_journal(path: str) needs { std.sys.Env, std.os.Libc } {
+pub fn clear_recovery_file(file_name: str) needs { std.sys.Env, std.os.Libc } {
     let dir: str = journal_state_dir()
     if dir.len() == 0u64 {
         return
     }
-    clear_journal_in(dir, path)
+    clear_journal_file_in(dir, file_name)
 }
 
 pub struct DiskState {

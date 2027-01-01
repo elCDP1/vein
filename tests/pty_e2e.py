@@ -1,6 +1,6 @@
 import os, pty, select, fcntl, termios, struct, time, sys, signal, re, shutil, tempfile, unicodedata, codecs, subprocess, glob
 
-BIN = sys.argv[1]
+BIN = os.path.abspath(sys.argv[1])
 TMP = tempfile.mkdtemp(prefix='vein-e2e-')
 
 class Screen:
@@ -1027,6 +1027,161 @@ check('journal: save clears journal and file is correct', open(p, 'rb').read() =
 sc = s.send(b'\x11', 0.3)
 code = s.finish()
 check('journal: failure flow exits 0', code == 0 and restored(s.raw()), code)
+
+# 31. Integrity fixes: save as pending, read-only files, canonical journals and sessions
+p1 = os.path.join(TMP, 'pend-one.txt')
+p2 = os.path.join(TMP, 'pend-two.txt')
+open(p1, 'wb').write(b'one\n')
+open(p2, 'wb').write(b'two\n')
+s = Session([p1])
+s.drain(0.7)
+s.send('X', 0.3)
+s.send(b'\x1bs', 0.4)
+s.send(b'\x7f' * len(p1), 0.4)
+s.send(p2, 0.3)
+sc = s.send(b'\r', 0.5)
+check('pend: save as to existing file reviews the target', 'Review changes' in sc.text() and '- two' in sc.text() and '+ Xone' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send(b'\x1b', 0.4)
+check('pend: escape cancels without changing path', 'pend-one.txt' in sc.row(0) and 'Review changes' not in sc.text(), repr(sc.row(0)))
+sc = s.send(b'\x13', 0.4)
+check('pend: Ctrl+S after cancel reviews the original path', 'Review changes' in sc.text() and '- one' in sc.text() and '+ Xone' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send('Y', 0.5)
+check('pend: original saved, pending target untouched', open(p1, 'rb').read() == b'Xone\n' and open(p2, 'rb').read() == b'two\n', (open(p1, 'rb').read(), open(p2, 'rb').read()))
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('pend: flow exits 0 and restores terminal', code == 0 and restored(s.raw()), code)
+
+ro = os.path.join(TMP, 'readonly.txt')
+open(ro, 'wb').write(b'keep\n')
+os.chmod(ro, 0o444)
+ro_new = os.path.join(TMP, 'readonly-copy.txt')
+s = Session([ro])
+s.drain(0.7)
+s.send('X', 0.3)
+s.send(b'\x13', 0.4)
+sc = s.send('Y', 0.5)
+check('readonly: save is blocked with a clear message', 'Save failed' in sc.row(23) and 'cannot write' in sc.row(23) and 'permission' in sc.row(23), repr(sc.row(23)))
+check('readonly: buffer stays modified and file unchanged', 'modified' in sc.row(0) and open(ro, 'rb').read() == b'keep\n', (repr(sc.row(0)), open(ro, 'rb').read()))
+s.send(b'\x1bs', 0.4)
+s.send(b'\x7f' * len(ro), 0.4)
+s.send(ro_new, 0.3)
+s.send(b'\r', 0.5)
+sc = s.send('Y', 0.5)
+check('readonly: save as to another path still works', os.path.exists(ro_new) and open(ro_new, 'rb').read() == b'Xkeep\n' and open(ro, 'rb').read() == b'keep\n', (open(ro_new, 'rb').read() if os.path.exists(ro_new) else 'missing', repr(sc.row(23))))
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('readonly: flow exits 0', code == 0, code)
+os.chmod(ro, 0o644)
+
+def kill_hard(sess):
+    try:
+        os.kill(sess.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        os.waitpid(sess.pid, 0)
+    except ChildProcessError:
+        pass
+    try:
+        os.close(sess.fd)
+    except OSError:
+        pass
+
+dir_a = os.path.join(TMP, 'canon-a')
+dir_b = os.path.join(TMP, 'canon-b')
+os.makedirs(dir_a)
+os.makedirs(dir_b)
+open(os.path.join(dir_a, 'notes.txt'), 'wb').write(b'base\n')
+open(os.path.join(dir_b, 'notes.txt'), 'wb').write(b'other\n')
+state = os.path.join(TMP, 'state-canon')
+envc = {'VEIN_STATE_DIR': state}
+s = Session(['notes.txt'], cwd=dir_a, env=envc)
+s.drain(0.7)
+s.send('A', 0.4)
+kill_hard(s)
+jfiles = glob.glob(os.path.join(state, 'journal-*.txt'))
+check('canon: relative open writes a session journal', len(jfiles) == 1, jfiles)
+s = Session(['notes.txt'], cwd=dir_b, env=envc)
+s.drain(0.7)
+check('canon: same name in another directory gets no recovery', 'Unsaved changes found' not in s.scr().text(), repr(s.scr().text()[-400:]))
+s.send(b'\x11', 0.4)
+code = s.finish()
+check('canon: other directory exits cleanly and keeps the journal', code == 0 and len(glob.glob(os.path.join(state, 'journal-*.txt'))) == 1, (code, glob.glob(os.path.join(state, 'journal-*.txt'))))
+abs_a = os.path.join(dir_a, 'notes.txt')
+s = Session([abs_a], env=envc)
+s.drain(0.7)
+sc = s.send('R', 0.5)
+check('canon: absolute path restores the relative path journal', 'Abase' in sc.text() and 'modified' in sc.row(0), (repr(sc.row(0)), repr(sc.row(1))))
+s.send(b'\x13', 0.4)
+s.send('Y', 0.5)
+check('canon: restored save writes the right file and clears its journal', open(abs_a, 'rb').read() == b'Abase\n' and open(os.path.join(dir_b, 'notes.txt'), 'rb').read() == b'other\n' and len(glob.glob(os.path.join(state, 'journal-*.txt'))) == 0, (open(abs_a, 'rb').read(), open(os.path.join(dir_b, 'notes.txt'), 'rb').read(), glob.glob(os.path.join(state, 'journal-*.txt'))))
+s.send(b'\x11', 0.3)
+code = s.finish()
+check('canon: restored flow exits 0', code == 0, code)
+
+legacy_key = os.path.join(dir_a, 'legacy.txt')
+open(legacy_key, 'wb').write(b'legacy\n')
+# Create a legacy entry by running an instance and moving its journal to the legacy
+# single-entry name is not possible without the hash; keep the legacy format test in
+# unit tests. Here check that a session journal is not cleared when another session
+# writes or closes.
+s = Session([legacy_key], env=envc)
+s.drain(0.7)
+s.send('L', 0.4)
+kill_hard(s)
+# Second instance on the same file sees the recovery; a third session id is used by its own journal.
+s = Session([legacy_key], env=envc)
+s.drain(0.7)
+check('sessions: recovery offered after a crash', 'Unsaved changes found' in s.scr().text(), repr(s.scr().text()[-400:]))
+sc = s.send('R', 0.5)
+check('sessions: restore keeps the recovered text', 'Llegacy' in sc.text(), repr(sc.text()[-300:]))
+s.send(b'\x11', 0.4)
+sc = s.send('N', 0.5)
+code = s.finish()
+check('sessions: restored-but-unsaved discard exits 0', code == 0, code)
+
+# Two live sessions on one file keep separate journals and clear only their own.
+multi = os.path.join(TMP, 'multi.txt')
+open(multi, 'wb').write(b'multi\n')
+state_m = os.path.join(TMP, 'state-multi')
+envm = {'VEIN_STATE_DIR': state_m}
+sa = Session([multi], env=envm)
+sa.drain(0.7)
+sb = Session([multi], env=envm)
+sb.drain(0.7)
+sa.send('A', 0.4)
+sb.send('B', 0.4)
+jfiles = sorted(glob.glob(os.path.join(state_m, 'journal-*.txt')))
+check('sessions: two live sessions keep two journals', len(jfiles) == 2, jfiles)
+sa.send(b'\x11', 0.4)
+sa.send('N', 0.5)
+code_a = sa.finish()
+jleft = glob.glob(os.path.join(state_m, 'journal-*.txt'))
+check('sessions: quitting one session keeps the other journal', code_a == 0 and len(jleft) == 1, (code_a, jleft))
+sb.send(b'\x11', 0.4)
+sb.send('N', 0.5)
+code_b = sb.finish()
+check('sessions: last session clears its journal', code_b == 0 and len(glob.glob(os.path.join(state_m, 'journal-*.txt'))) == 0, (code_b, glob.glob(os.path.join(state_m, 'journal-*.txt'))))
+
+# Two crashed sessions leave two recoveries; the next open keeps the unoffered one.
+sa = Session([multi], env=envm)
+sa.drain(0.7)
+sb = Session([multi], env=envm)
+sb.drain(0.7)
+sa.send('C', 0.4)
+sb.send('D', 0.4)
+kill_hard(sa)
+kill_hard(sb)
+jfiles = glob.glob(os.path.join(state_m, 'journal-*.txt'))
+check('multiple: two crashed sessions leave two journals', len(jfiles) == 2, jfiles)
+sc_sess = Session([multi], env=envm)
+sc_sess.drain(0.7)
+sc = sc_sess.send('D', 0.5)
+left = glob.glob(os.path.join(state_m, 'journal-*.txt'))
+check('multiple: discarding one recovery keeps the other journal', len(left) == 1, left)
+sc_sess.send(b'\x11', 0.4)
+code = sc_sess.finish()
+check('multiple: flow exits 0', code == 0, code)
 
 # Summary
 failed = [r for r in results if not r[1]]
