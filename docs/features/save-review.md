@@ -13,9 +13,18 @@ the buffer. The user confirms the save or cancels it.
 
 ## Scope
 
-Included: a review dialog with diff and added/removed counts, `Y` or `Enter`
-to save, `N` or `Esc` to cancel, and integration with the save flow including
-quit-with-save. Not included: per-hunk selection, side-by-side view, or editing
+Included: a review dialog with a minimal Myers diff, hunks and three lines of
+context, scrolling (arrows, Page Up/Down, Home/End), hunk jump (`Tab`/`Shift+Tab`),
+`hunk X/Y` counter, old/new line numbers, colors plus `-`/`+`, intra-line
+highlights, CRLF/LF, final-newline and trailing-space indicators, added/removed
+counts, `Y` or `Enter` to save, `N` or `Esc` to cancel, and integration with the
+save flow including quit-with-save. The same viewer is used for external-change
+dialogs. Time/memory limits (`DIFF_MAX_EDITS = 2048`,
+`DIFF_MAX_TRACE_CELLS = 4,000,000`, `DIFF_MAX_LINES = 100,000`) show a clear
+message instead of a partial or fake diff. The implementation is pure Blood in
+`diff.blood`; `pkg/diff` was evaluated and rejected because it requires FFI
+callbacks (`allow_ffi` plus `blood_diff_*` callbacks), incompatible with the
+pure core. Not included: per-hunk selection, side-by-side view, or editing
 inside the diff.
 
 ## Acceptance criteria
@@ -29,4 +38,7 @@ inside the diff.
 - Saving a clean buffer does not show the review dialog.
 - If the disk changed externally, the external-change dialog appears before
   the review dialog.
-- Unit, seeded fuzz and pty tests cover the behavior.
+- Unit, seeded fuzz and pty tests cover the behavior, including the 200-line
+  reproduction (`!` line 1, `?` line 190), a 20k-line insertion, exact
+  reconstruction under fuzz, limits, EOL/final newline/trailing spaces,
+  scrolling and hunk jump.
