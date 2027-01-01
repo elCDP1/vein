@@ -1,4 +1,4 @@
- /tmp/vein-capture-yhi8wb1l/sample.py [Python]                                       LF Ln 1, Col 1
+ /tmp/vein-capture-00000000/sample.py [Python]                                       LF Ln 1, Col 1
 1 # Vein ╭────────────────────────────────────────────────────────────────────────────────╮
 2 def gre│                                                                                │
 3     ret│ Shortcuts                                                                      │
@@ -27,4 +27,4 @@
          │ ↑↓ Scroll  PgUp/PgDn Page  Home/End  Esc Close  1–22 of 32                     │
          │                                                                                │
          ╰────────────────────────────────────────────────────────────────────────────────╯
- Y Save and quit  N Discard  Esc Cancel
+ ↑↓ Scroll  PgUp/PgDn Page  Home/End Ends  Esc Close

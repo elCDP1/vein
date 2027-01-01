@@ -11,31 +11,31 @@ the goal is to fit them into a small, discoverable editor.
 
 ## Ideas proposed
 
-| # | Idea | Utility | Difficulty | Version |
+| # | Idea | Utility | Difficulty | Version / status |
 |---|---|---|---|---|
-| 1 | Command palette with fuzzy search (main feature) | High | Medium | v0.2 |
-| 2 | Settings and themes panel with live preview | High | Medium | v0.3 |
-| 3 | Themes that follow Hyprland desktop colors | Medium | Medium (Linux layer) | v0.4 |
-| 4 | Review changes before saving (diff against disk) | High | Medium | v0.2 |
-| 5 | Undo history as a navigable timeline | Medium | High | v0.5 |
-| 6 | Footer with help for the current state | High | Low | v0.1 base; v0.2 contextual |
-| 7 | Start screen with recent files | Medium | Low | v0.2 |
-| 8 | Distraction-free mode | Medium | Low | v0.2 |
-| 9 | Syntax highlighting with per-language palettes | High | Medium | v0.3 |
-| 10 | Integrated terminal panel | High | Medium (part in Linux) | v0.4 |
-| 11 | Quick open file (fuzzy file search) | High | Medium | v0.2 |
-| 12 | Find and replace with live highlight | High | Medium | v0.2 |
-| 13 | External change warning and reload | High | Low | v0.2 |
-| 14 | Keyboard and mouse selection | High | Medium | v0.3 |
-| 15 | Tabs and recent files in the bar | High | Medium | v0.3 |
-| 16 | Soft wrap and toggleable line numbers | Medium | Low | v0.3 |
-| 17 | Line ending detection (LF/CRLF) and encoding | Medium | Low | v0.2 |
-| 18 | Crash recovery | Medium | Medium | v0.2 |
-| 19 | Theme gallery with preview | Medium | Low | v0.3 |
-| 20 | Auto indent and bracket closing | Medium | Low | v0.4 |
-| 21 | Navigable built-in help | Medium | Low | v0.2 |
-| 22 | Light and dark themes with terminal detection | Medium | Low | v0.3 |
-| 23 | Dangerous character warnings (invisible, bidi, mixed line endings) | High | Medium | v0.2 |
+| 1 | Command palette with fuzzy search (main feature) | High | Medium | v0.2 implemented |
+| 2 | Settings and themes panel with live preview | High | Medium | v0.3 implemented |
+| 3 | Themes that follow Hyprland desktop colors | Medium | Medium (Linux layer) | planned |
+| 4 | Review changes before saving (diff against disk) | High | Medium | v0.2 implemented; v0.5 diff viewer |
+| 5 | Undo history as a navigable timeline | Medium | High | planned |
+| 6 | Footer with help for the current state | High | Low | v0.1 base; v0.2 contextual implemented |
+| 7 | Start screen with recent files | Medium | Low | planned |
+| 8 | Distraction-free mode | Medium | Low | planned |
+| 9 | Syntax highlighting with per-language palettes | High | Medium | v0.3 implemented |
+| 10 | Integrated terminal panel | High | Medium (part in Linux) | v0.5 implemented |
+| 11 | Quick open file (fuzzy file search) | High | Medium | planned |
+| 12 | Find and replace with live highlight | High | Medium | v0.2 find; v0.4 replace; v0.5 case/help |
+| 13 | External change warning and reload | High | Low | v0.2 implemented; v0.5 diff viewer |
+| 14 | Keyboard and mouse selection | High | Medium | v0.4 implemented |
+| 15 | Tabs and recent files in the bar | High | Medium | planned |
+| 16 | Soft wrap and toggleable line numbers | Medium | Low | v0.5 wrap implemented; toggleable numbers planned |
+| 17 | Line ending detection (LF/CRLF) and encoding | Medium | Low | v0.1/v0.2 implemented |
+| 18 | Crash recovery | Medium | Medium | v0.2 implemented; v0.4 deferred journal |
+| 19 | Theme gallery with preview | Medium | Low | v0.3 implemented |
+| 20 | Auto indent and bracket closing | Medium | Low | v0.4 auto-indent; bracket closing planned |
+| 21 | Navigable built-in help | Medium | Low | v0.5 scrollable F1 help implemented |
+| 22 | Light and dark themes with terminal detection | Medium | Low | v0.3 implemented |
+| 23 | Dangerous character warnings (invisible, bidi, mixed line endings) | High | Medium | v0.2 implemented |
 | 24 | Validation of TOML, JSON and YAML on save | Medium | Medium | Later |
 | 25 | Secret warnings | Medium | Medium | Later |
 | 26 | Named checkpoints | Medium | Medium | Later |
@@ -59,20 +59,20 @@ the goal is to fit them into a small, discoverable editor.
   to the C lexer. Missing: Java, Rattle (`.rt`) and Markdown; their lexers
   must be written or adapted. See `docs/ARQUITECTURA.md`.
 
-### 10. Integrated terminal panel (v0.4)
+### 10. Integrated terminal panel (v0.5, implemented on Linux)
 
 - Opens and closes with a key and from the palette, without typing commands or
   changing modes.
-- Proposed key: **`Ctrl+T`**. It does not conflict with Vein's base shortcuts
+- Key: **`Ctrl+T`**. It does not conflict with Vein's base shortcuts
   (`Ctrl+S`, `Ctrl+Q`, `Ctrl+Z`, `Ctrl+Y`, `Ctrl+F`, `Ctrl+P`).
 - **While the panel is focused, keys go to the shell**, except the panel
   toggle. `Esc` goes to the shell; `Ctrl+T` closes the panel.
 - **Uses `$SHELL`** in the directory of the open file when possible; falls
-  back to `/bin/sh` with a one-line warning.
+  back to `/bin/sh`.
 - **Verified packages:** `pkg/pty` (Linux uses `pty.c`) and `pkg/vt` (pure
   Blood VT emulator).
-- **Split:** panel interface and logic go in `main`; Linux spawn, signals and
-  real size go in `linux`.
+- **Split:** panel interface and logic go in `main`; Linux spawn, signals,
+  real size and `pkg/vt` output filtering go in `linux` (`terminal_panel.blood`).
 
 ### 18. Crash recovery (v0.2)
 
@@ -100,9 +100,13 @@ the goal is to fit them into a small, discoverable editor.
 - **Own plugin system:** too much complexity and dependencies; core first.
 - **LSP and smart autocomplete:** useful, but far from v0.1 and expensive.
 
-## Deferred beyond v0.4
+## Deferred beyond v0.5
 
-- Integrated terminal panel (v0.5).
-- Multi-cursor editing, folding and plugin lexers remain ideas only.
+- Hyprland desktop theme import, bracket closing, validation on save, secret
+  warnings, named checkpoints and root-required saves remain planned.
+- Multi-cursor editing, folding, tabs, quick open and plugin lexers remain
+  ideas only.
 - Real terminal OSC 52 clipboard interoperability needs manual verification on
   each terminal emulator; automated PTY tests inject protocol replies.
+- The integrated terminal renders complex full-screen programs as plain text;
+  Kitty graphics and hyperlinks are not supported.
