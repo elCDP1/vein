@@ -1,0 +1,30 @@
+ /tmp/vein-capture-00000000/recover.txt [Text]                                       LF Ln 1, Col 1
+1 base
+
+
+
+
+
+
+
+
+
+                          ╭──────────────────────────────────────────────╮
+                          │                                              │
+                          │ Unsaved changes found                        │
+                          │ › Recovery (session 000000)                  │
+                          │ Xbase                                        │
+                          │ ↑↓ Select   R Restore   D Discard   Esc Keep │
+                          │                                              │
+                          ╰──────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+ ↑↓ Select  R Restore  D Discard  Esc Keep

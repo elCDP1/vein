@@ -3,7 +3,85 @@
 All notable changes to Vein are recorded here. The format follows Keep a
 Changelog and the project uses semantic versions.
 
-## [Unreleased] (v0.2 and v0.3)
+## [0.5.0-alpha] - 2027-01-01
+
+First alpha prepared; no tag or release has been published for this version.
+
+### Added
+
+- Save-review and external-change diff viewer: minimal Myers diff with hunks
+  and three lines of context, scroll (arrows/page/Home/End), hunk jump
+  (`Tab`/`Shift+Tab`), hunk counter, old/new line numbers, colors plus `-`/`+`,
+  intra-line highlights, CRLF/LF, final-newline and trailing-space indicators,
+  and clear limits (`DIFF_MAX_EDITS`, `DIFF_MAX_TRACE_CELLS`,
+  `DIFF_MAX_LINES`) that show a message instead of a fake diff. Pure Blood
+  implementation in `diff.blood`; `pkg/diff` was rejected because it requires
+  FFI callbacks.
+- Usability: scrollable `F1` help generated from the palette command table;
+  find match highlights with `pos/total` counter and `Alt+C` case toggle;
+  `Alt+Up/Down` move line, `Ctrl+D` duplicate line, `Ctrl+/` language-aware
+  comment toggle; `Alt+Z` visual wrap and `wrap` setting;
+  `review_before_save` setting (default true); compact dialogs; legacy `0x08`
+  Ctrl+Backspace maps to Backspace.
+- Linux integrated terminal panel (`Ctrl+T` or palette `Terminal`): `$SHELL`
+  (fallback `/bin/sh`), all keys except `Ctrl+T` forwarded to the shell,
+  `Ctrl+C` to the shell, PTY resize and scrollback, clean close/reap without
+  zombies, confirmation when closing/quitting with a running process, shell
+  output parsed by pure `pkg/vt` and sanitized (OSC 52, title and malformed
+  sequences never reach the real terminal), and warning when a terminal
+  command changes the open file on disk.
+- CLI flags `vein --version` (`vein 0.5.0-alpha`) and `vein --help`.
+- Linux x86_64 release workflow (runs on version tags) with SHA-256 checksum,
+  release notes and known limitations; glibc/CPU requirements documented.
+- Tests: `diff_tests.blood` (two hunks, 20k insertion, reconstruction fuzz,
+  limits, final newline/EOL/trailing spaces), `usability_tests.blood`,
+  `terminal_tests.blood` and PTY coverage for diff scroll/hunks, help, find,
+  line actions, wrap, settings, terminal panel, escape filtering, resize,
+  Ctrl+C, confirmation and reaping.
+- Benchmark v0.5 report and raw results against the v0.4 baseline.
+
+### Changed
+
+- `Effect.Save` honors `review_before_save`; `wrap` is applied from settings.
+- Theme save preserves `review_before_save` and `wrap`.
+- `docs/THREAT_MODEL.md` documents the v0.5 integrated-terminal boundary.
+
+## [Unreleased] (v0.2, v0.3 and v0.4)
+
+### Added (v0.4 editing and performance)
+
+- Selection with `Shift+arrow`, `Shift+Home/End`, `Ctrl+A`; exclusive ranges
+  with undo/redo restoring text, cursor, anchor and modified state.
+- Copy, cut and paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`) with an internal
+  clipboard, OSC 52 write on copy, and OSC 52 read only after paste with a
+  150 ms timeout, size limits, strict base64/UTF-8 validation and internal
+  fallback.
+- Word movement and deletion (`Ctrl+left/right`, `Ctrl+Backspace/Delete`),
+  `Ctrl+Home/End`, `Ctrl+L` "Go to line", auto-indent on Enter, selection
+  indent/unindent (`Tab`/`Shift+Tab`), and one-transaction undo for each.
+- Replace from the palette with query, replacement, match count, confirmation,
+  cancellation and one undo entry.
+- Linux mouse support: click, drag selection, wheel scroll; `mouse` setting in
+  `settings.toml` (default true) and palette toggle.
+- Deferred session journal: debounce 250 ms of inactivity, maximum delay 1 s,
+  flush on save, normal exit and watched `SIGINT`/`SIGTERM`/`SIGHUP` from the
+  event loop without file I/O in handlers. Hard-kill loss inside the debounce
+  window is documented.
+- Reproducible benchmark script `tests/benchmark.py` and baseline report
+  `docs/reports/benchmark-v0.4-baseline.md`.
+- Seeded edit fuzzing in `fuzz_edit_tests.blood` against reference undo/redo
+  snapshots and invariants.
+
+### Changed (v0.4)
+
+- `HighlightCache` is incremental across line insertion/deletion: preserves the
+  valid prefix, shifts cached rows and reuses rows only when text and incoming
+  lexer state match. Theme changes and `draw` do not lex.
+- Save-review and external-change diffs are cached on `App` and computed
+  outside `draw`.
+- `Ctrl+Q` is the only quit shortcut; `Ctrl+C` never quits.
+- `Ctrl+Backspace` and `Ctrl+Delete` map to word deletion when the terminal
+  sends the corresponding key events.
 
 ### Added (v0.3)
 
@@ -21,8 +99,10 @@ Changelog and the project uses semantic versions.
   to cancel; palette commands "Themes" and "Reload colors" (`Ctrl+R`).
 - Lazy line lexing with per-line checkpoints outside `draw` and incremental
   invalidation from the changed row.
+- Session advisory locking, multiple recovery selector and safe journal
+  transfer; recovery is disabled when canonicalization fails.
 
-### Fixed
+### Fixed (v0.3 and safety)
 
 - Save As target stays pending until the save succeeds; cancelling keeps the
   original path.
@@ -38,12 +118,21 @@ Changelog and the project uses semantic versions.
   and reports discrepancies without overwriting or deleting foreign
   directories.
 
-### Changed
+### Added (v0.2)
 
-- Branch workflow: permanent branches `main`, `linux` (and future `windows`)
-  are never edited directly; all work uses temporary branches merged back.
-- Threat model rewritten with `implemented`/`planned`/`assumption`/
-  `limitation` status for every control.
+- Command palette (`Ctrl+P`) with fuzzy search over editor actions and
+  shortcut hints.
+- Crash recovery journal for unsaved changes with private permissions and a
+  recovery dialog (`R` restore, `D` discard).
+- External change warning with a line diff and reload (`R`), keep mine (`K`)
+  and cancel (`Esc`).
+- Save review dialog showing the diff against disk with removed and added
+  counts; `Y`/`Enter` save, `N`/`Esc` cancel.
+- Dangerous character warnings for invisible characters, bidirectional
+  controls and mixed line endings.
+- Save as (`Alt+S`) and saving unnamed buffers through a path prompt.
+- Find text (`Ctrl+F`) with next (`Enter`) and previous (`Shift+Enter`).
+- Horizontal scrolling to keep the cursor visible on long lines.
 
 ### Fixed (v0.2)
 
@@ -63,28 +152,23 @@ Changelog and the project uses semantic versions.
 - CI uses `actions/checkout` pinned to v7.0.1 and runs the 300-case fuzz level.
 - The skill installer verifies the pinned archive checksum.
 
-### Added
-
-- Command palette (`Ctrl+P`) with fuzzy search over editor actions and
-  shortcut hints.
-- Crash recovery journal for unsaved changes with private permissions and a
-  recovery dialog (`R` restore, `D` discard).
-- External change warning with a line diff and reload (`R`), keep mine (`K`)
-  and cancel (`Esc`).
-- Save review dialog showing the diff against disk with removed and added
-  counts; `Y`/`Enter` save, `N`/`Esc` cancel.
-- Dangerous character warnings for invisible characters, bidirectional
-  controls and mixed line endings.
-- Save as (`Alt+S`) and saving unnamed buffers through a path prompt.
-- Find text (`Ctrl+F`) with next (`Enter`) and previous (`Shift+Enter`).
-- Horizontal scrolling to keep the cursor visible on long lines.
-
-### Changed
+### Changed (v0.2)
 
 - The unsaved-changes dialog uses `Y` and `N` keys.
 - Footer hints show find and save-as actions.
 - Saving a dirty buffer asks for confirmation in the save review dialog.
 - Saving a file with mixed line endings normalizes them to the detected style.
+- Branch workflow: permanent branches `main`, `linux` (and future `windows`)
+  are never edited directly; all work uses temporary branches merged back.
+- Threat model rewritten with `implemented`/`planned`/`assumption`/
+  `limitation` status for every control.
+
+### Tests (v0.4)
+
+- New `editor_v04_tests.blood`, incremental highlight tests, journal deadline
+  tests, cached diff tests, seeded edit fuzz tests in `fuzz_edit_tests.blood`,
+  and PTY coverage for selection, clipboard/OSC 52, mouse, replace, auto-indent,
+  deferred journal and signal flush.
 
 ## [0.1.0] - 2026-12-31
 
@@ -99,44 +183,3 @@ Package version only; no tag or release has been published for this version.
 - UTF-8 editing, CRLF preservation, missing final newline preservation, basic
   mode for small terminals, and terminal restoration on exit.
 - Unit tests, seeded fuzz tests, a pseudoterminal end-to-end test, and CI.
-
-## [Unreleased] (v0.4 editing and performance)
-
-### Added
-
-- Selection with `Shift+arrow`, `Shift+Home/End`, `Ctrl+A`; exclusive ranges
-  with undo/redo restoring text, cursor, anchor and modified state.
-- Copy, cut and paste (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`) with an internal clipboard,
-  OSC 52 write on copy, and OSC 52 read only after paste with a 150 ms timeout,
-  size limits, strict base64/UTF-8 validation and internal fallback.
-- Word movement and deletion (`Ctrl+left/right`, `Ctrl+Backspace/Delete`),
-  `Ctrl+Home/End`, `Ctrl+L` "Go to line", auto-indent on Enter, selection
-  indent/unindent (`Tab`/`Shift+Tab`), and one-transaction undo for each.
-- Replace from the palette with query, replacement, match count, confirmation,
-  cancellation and one undo entry.
-- Linux mouse support: click, drag selection, wheel scroll; `mouse` setting in
-  `settings.toml` (default true) and palette toggle.
-- Deferred session journal: debounce 250 ms of inactivity, maximum delay 1 s,
-  flush on save, normal exit and watched `SIGINT`/`SIGTERM`/`SIGHUP` from the
-  event loop without file I/O in handlers. Hard-kill loss inside the debounce
-  window is documented.
-- Reproducible benchmark script `tests/benchmark.py` and baseline report
-  `docs/reports/benchmark-v0.4-baseline.md`.
-
-### Changed
-
-- `HighlightCache` is incremental across line insertion/deletion: preserves the
-  valid prefix, shifts cached rows and reuses rows only when text and incoming
-  lexer state match. Theme changes and `draw` do not lex.
-- Save-review and external-change diffs are cached on `App` and computed outside
-  `draw`.
-- `Ctrl+Q` is the only quit shortcut; `Ctrl+C` never quits.
-- `Ctrl+Backspace` and `Ctrl+Delete` map to word deletion when the terminal
-  sends the corresponding key events.
-
-### Tests
-
-- New `editor_v04_tests.blood`, incremental highlight tests, journal deadline
-  tests, cached diff tests, seeded edit fuzz tests in `fuzz_edit_tests.blood`,
-  and PTY coverage for selection, clipboard/OSC 52, mouse, replace, auto-indent,
-  deferred journal and signal flush.

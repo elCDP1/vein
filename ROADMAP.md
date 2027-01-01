@@ -65,20 +65,17 @@ Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.
   plain text with their language label. Hard links and unnamed-buffer
   recovery are documented limitations.
 
-## v0.4 - integrated terminal and desktop themes (planned)
-
-- Integrated terminal panel (`Ctrl+T`) using `$SHELL`, in the Linux layer.
-- Themes that follow Hyprland desktop colors (Linux branch).
-- Indentation and bracket closing.
-
 ## Later (planned, not started)
 
+- Themes that follow Hyprland desktop colors (Linux branch). Integrated
+  terminal moved to v0.5 and is implemented there.
+- Bracket closing (auto-indent was implemented in v0.4).
 - Validation of TOML, JSON and YAML on save.
 - Secret warnings.
 - Named checkpoints.
 - Saving files that require root.
 - Undo history as a navigable timeline.
-- Mouse selection and system clipboard, tabs, custom key bindings.
+- Tabs, quick open and custom key bindings.
 - Linux packaging.
 - Windows support (possible future target; not worked on now).
 
@@ -98,7 +95,22 @@ Proposal with scope and acceptance criteria: `docs/proposals/v0.3-syntax-themes.
   and signal flush, cached review/external diffs, reproducible benchmark.
 - Seeded edit fuzzing against undo/redo snapshot models and invariants.
 
-## v0.5 - integrated terminal (planned)
+## v0.5 - diff, usability and integrated terminal (implemented, 0.5.0-alpha)
 
-- Integrated terminal panel is not part of this release and remains planned for
-  v0.5. No terminal code is included in v0.4.
+- Correct diff viewer for save review and external changes: minimal Myers diff,
+  hunks/context, scroll, hunk jump, line numbers, colors and intra-line
+  highlighting, EOL/final newline/trailing spaces, limits with a clear message,
+  exact reconstruction tests and fuzz.
+- Usability: scrollable help generated from the command table, find
+  highlights/counter/case, line move/duplicate/comment, visual wrap,
+  `review_before_save` and `wrap` settings, compact dialogs, legacy `0x08`
+  Backspace.
+- Linux integrated terminal panel (`Ctrl+T`/palette): `$SHELL`, all keys except
+  `Ctrl+T` to shell, resize, scrollback, clean close/reap, running-process
+  confirmation, Ctrl+C to shell, untrusted output filtered (OSC 52, title,
+  malformed escapes), disk-change warning, threat model updated.
+- CLI `--version`/`--help`, version `0.5.0-alpha`, Linux x86_64 release workflow
+  (runs on version tags) with SHA-256 and known limitations.
+
+Out of 0.5.0-alpha: Hyprland theme import, bracket closing, Windows layer,
+per-hunk save selection, side-by-side diff. No tag or release is published yet.

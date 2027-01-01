@@ -199,32 +199,39 @@ depth = "auto"
   the previous active theme and closes the panel.
 - On narrow terminals the list and the sample strip stay in one column.
 - Hyprland theme import, "Automatic" desktop theme and the terminal background
-  follow option are v0.4 planned work, not part of v0.3.
+  follow option are planned work, not part of v0.3 or v0.4.
 
-## Terminal panel (v0.4)
+## Terminal panel (v0.5, implemented on Linux)
 
 ```
   archivo.txt  [Blood]  ● modified                                 12:5
-┌────────────────────────────────────┬─────────────────────────────────┐
-│  1  pub fn main() -> u8 {          │  ~/projects/vein $ ls           │
-│  2      let x = 1                  │  docs  README.md  main.blood    │
-│  3      return 0                   │  ~/projects/vein $ █            │
-│  4  }                              │                                 │
-│                                    │                                 │
-└────────────────────────────────────┴─────────────────────────────────┘
- Ctrl+T Leave panel   Ctrl+S Save file   Ctrl+P Commands
+│  1  pub fn main() -> u8 {                                             │
+│  2      let x = 1                                                     │
+│  3      return 0                                                      │
+│  4  }                                                                 │
+  Terminal • [/bin/sh] running
+$ ls
+ docs  README.md  main.blood
+$ █
+ Ctrl+T Leave panel
 ```
 
-- Opens and closes with `Ctrl+T` or from the palette ("Open terminal" /
-  "Close terminal"). No commands to type or mode to change.
-- While the panel is focused, **all keys go to the shell**, except the leave
-  key (`Ctrl+T`). `Esc` goes to the shell.
-- Uses `$SHELL`; if it does not exist, `/bin/sh` with a one-line warning.
-- The footer changes to the panel keys (leave panel, save file, palette) so
-  leaving is visible without memorizing anything.
-- On narrow terminals (below 80 columns), the panel appears below the editor
-  instead of on the right, with the same leave key.
-- The panel does not close on `Esc`; only `Ctrl+T` or the palette command.
+- Opens with `Ctrl+T` or from the palette (`Terminal`). The panel is always at
+  the bottom of the window and takes a fixed share of the height.
+- While the panel is focused, **all keys go to the shell**, except `Ctrl+T`.
+  `Esc`, arrows, `Ctrl+C`, `Ctrl+Z` and paste go to the shell; mouse wheel over
+  the panel scrolls local scrollback.
+- Uses `$SHELL`; if spawning fails, a footer error reports that the terminal
+  did not start.
+- Closing a running terminal (or quitting with one running) shows a compact
+  confirmation: `Y` closes/quits anyway, `Esc` cancels. An exited panel closes
+  without confirmation.
+- Shell output is untrusted: only plain text rows and plain-text title are
+  drawn; OSC 52, title escapes and malformed sequences never reach the real
+  terminal. The header shows `running`/`exited` and a plain-text title.
+- A footer warning reports when a terminal command changes the open file on
+  disk.
+- The panel does not close on `Esc`; only `Ctrl+T` or closing confirmation.
 
 ## Color rules
 
@@ -238,8 +245,8 @@ depth = "auto"
 - File text never uses the accent color for its whole background.
 - Colors come from theme tokens (`ui.tokens` / `tui.Theme`) or the color TOML;
   never loose values in code.
-- Respect the terminal background when the theme is "Automatic" (v0.4
-  planned; not implemented in v0.3).
+- Respect the terminal background when the theme is "Automatic" (planned;
+  not implemented).
 - In syntax highlighting, each language has its own default palette; color is
   not the only language signal (the name is always visible).
 
@@ -247,11 +254,12 @@ depth = "auto"
 
 - Common editor base: `Ctrl+S` save, `Alt+S` save as, `Ctrl+Q` quit,
   `Ctrl+Z` undo, `Ctrl+Y` redo, `Ctrl+F` find, `Ctrl+P` palette (v0.2),
-  `Ctrl+G` theme panel, `Ctrl+R` reload colors (v0.3), `Ctrl+T` terminal
-  panel (v0.4), arrows / `Home` / `End` / `Page Up` / `Page Down`.
-- `Ctrl+T` is proposed because it does not conflict with Vein's base shortcuts
-  or the terminal flow control (`Ctrl+S`/`Ctrl+Q`). If tabs need it later, it
-  changes and always stays in the palette.
+  `Ctrl+G` theme panel, `Ctrl+R` reload colors (v0.3), `Ctrl+C`/`Ctrl+X`/
+  `Ctrl+V` copy/cut/paste and selection keys (v0.4), `F1` help and `Ctrl+T`
+  terminal panel (v0.5), arrows / `Home` / `End` / `Page Up` / `Page Down`.
+- `Ctrl+T` is used because it does not conflict with Vein's base shortcuts or
+  the terminal flow control (`Ctrl+S`/`Ctrl+Q`). If tabs need it later, it
+  changes and always stays in the palette. `Ctrl+C` never quits.
 - `Esc` closes the top layer (prompt, dialog, palette, selector) and never
   closes the editor with unsaved changes. Inside the terminal panel, `Esc`
   goes to the shell.
@@ -291,5 +299,22 @@ depth = "auto"
 - Header shows language, modified marker, EOL and visual `Ln`/`Col`; footers
   show mode-specific hints. Review and external-change dialogs show cached line
   diffs.
-- Palette has 17 entries; when they do not fit, two rows are reserved for
-  scroll indicators.
+- Palette has 24 entries (including Help, line actions, wrap, move line and
+  Terminal); when they do not fit, two rows are reserved for scroll indicators.
+
+## v0.5 interface additions
+
+- `F1` opens scrollable help generated from the palette command table plus
+  navigation notes (`↑↓`, Page Up/Down, Home/End, Esc).
+- Find (`Ctrl+F`) highlights matches, shows `pos/total Aa|aa` in the prompt and
+  toggles case with `Alt+C`.
+- `Alt+Up/Down` moves the current line/selection, `Ctrl+D` duplicates it,
+  `Ctrl+/` toggles the language comment prefix. `Alt+Z` toggles visual wrap.
+- Save review and external-change dialogs use the shared diff viewer: line
+  numbers, `-`/`+` signs, colors, intra-line highlight, `hunk X/Y`, `↑↓`/
+  Page/Home/End scroll, `Tab`/`Shift+Tab` hunk jump. Warnings report CRLF/LF,
+  final newline and trailing spaces. Limits show `Cannot show accurate diff:`
+  instead of a partial diff.
+- Dialogs have no extra blank lines (`gap: 0`); overlays stay compact.
+- Settings: `review_before_save = true` (default) and `wrap = false` besides
+  `theme`, `depth` and `mouse`; strict TOML validation remains.

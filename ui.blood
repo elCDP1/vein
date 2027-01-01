@@ -792,6 +792,14 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 ]
                 footer_hints(a, mut v, hints)
             }
+        } else if a.mode is .Help {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "↑↓", label: "Scroll" },
+                tui.kit.KeyHint { key: "PgUp/PgDn", label: "Page" },
+                tui.kit.KeyHint { key: "Home/End", label: "Ends" },
+                tui.kit.KeyHint { key: "Esc", label: "Close" },
+            ]
+            footer_hints(a, mut v, hints)
         } else if a.mode is .SaveReview {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Y", label: "Save" },

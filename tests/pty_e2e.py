@@ -198,6 +198,7 @@ class Session:
             os.environ['TERM'] = 'xterm-256color'
             os.environ['COLORTERM'] = 'truecolor'
             os.environ['LANG'] = 'C.UTF-8'
+            os.environ.pop('NO_COLOR', None)
             if env:
                 for k, v in env.items():
                     os.environ[k] = v
@@ -1983,6 +1984,16 @@ sc = s.send(b'y', 0.8)
 s.send(b'\x11', 0.4)
 s.send(b'N', 0.4)
 code = s.finish()
+
+# CLI flags
+ver_out = subprocess.check_output([BIN, '--version'], text=True).strip()
+check('cli: --version prints 0.5.0-alpha', ver_out == 'vein 0.5.0-alpha', ver_out)
+ver_short = subprocess.check_output([BIN, '-V'], text=True).strip()
+check('cli: -V prints the same version', ver_short == ver_out, ver_short)
+help_out = subprocess.check_output([BIN, '--help'], text=True)
+check('cli: --help shows usage and options', 'Usage: vein [FILE]' in help_out and '--version' in help_out and '--help' in help_out and 'Ctrl+T' in help_out, help_out)
+help_short = subprocess.check_output([BIN, '-h'], text=True)
+check('cli: -h matches --help', help_short == help_out, help_short)
 
 # Summary
 failed = [r for r in results if not r[1]]

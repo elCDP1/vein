@@ -1,0 +1,30 @@
+ /tmp/vein-capture-00000000/sample.py [Python]                                       LF Ln 1, Col 1
+1 # Vein sample
+2 def greet(name):
+3     return f"hello {name}"
+4
+5 alpha = 1
+6 beta = 2
+7 alpha = alpha + beta
+8 print(greet("w╭──────────────────────────────────────────────────────────────────╮
+                │                                                                  │
+                │ Themes                                                           │
+                │ › Blood Dark  (active)                                           │
+                │   Paper Light                                                    │
+                │ Preview                                                          │
+                │ // theme preview sample                                          │
+                │ struct Point { x: i64 }                                          │
+                │ fn add(a: i64, b: i64) -> i64 { a + b }                          │
+                │ let total: i64 = add(1, 42);                                     │
+                │ let label: str = "hello";                                        │
+                │ ↑↓ Choose   Enter Apply   Esc Cancel                             │
+                │                                                                  │
+                ╰──────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+ ↑↓ Preview  Enter Apply  Esc Cancel

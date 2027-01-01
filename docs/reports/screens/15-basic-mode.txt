@@ -1,0 +1,10 @@
+ /tmp/vein-ca… [Python]  LF Ln 1, Col 1
+# Vein sample
+def greet(name):
+    return f"hello {name}"
+
+alpha = 1
+beta = 2
+alpha = alpha + beta
+print(greet("world"))
+ Ctrl+S Save Ctrl+P Palette Ctrl+Q Quit
