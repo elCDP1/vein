@@ -190,3 +190,44 @@ test "visual wrap draws long lines on continuation rows and toggles with Alt+Z" 
     assert u_press(mut a, 'z', terminal.MOD_ALT) == Effect.Redraw
     assert a.wrap
 }
+
+test "terminal panel command, focus, resize and confirmations stay in core" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert App.commands().len() == 24u64
+    assert App.commands()[23].title == "Terminal"
+    assert u_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.palette_matches.len() == 24u64
+    assert u_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert u_press(mut a, 't', terminal.MOD_CTRL) == Effect.OpenTerminal
+    App.open_terminal(mut a, "/bin/sh")
+    assert a.terminal_open && a.terminal_focus && a.terminal_running
+    assert App.terminal_panel_height(a) == 8u64
+    assert App.text_rows(a) == 14u64
+    App.set_terminal_output(mut a, ["t0", "t1", "t2", "t3"], "title")
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("Terminal••" ) || app.contains("Terminal") || app.contains("[Terminal]") || app.contains("Terminal [")
+    assert app.contains("t3") || app.contains("t2")
+    assert u_press(mut a, 't', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.TerminalConfirm
+    assert u_press(mut a, 'n', 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit && a.terminal_open
+    assert u_press(mut a, 't', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.TerminalConfirm
+    assert u_press(mut a, 'y', 0u8) == Effect.CloseTerminal
+    assert !a.terminal_open && a.mode is Mode.Edit
+    assert u_press(mut a, 't', terminal.MOD_CTRL) == Effect.OpenTerminal
+    App.open_terminal(mut a, "/bin/sh")
+    assert u_press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.TerminalConfirm
+    assert u_press(mut a, 'y', 0u8) == Effect.Quit
+    App.terminal_finished(mut a, "exited 0")
+    assert !a.terminal_running && a.terminal_exited
+    App.close_terminal(mut a)
+    assert !a.terminal_open && !a.terminal_exited
+    let b: App = App.new("f.txt", "", 40u64, 12u64)
+    App.open_terminal(mut b, "/bin/sh")
+    assert App.terminal_panel_height(b) == 4u64
+    assert App.text_rows(b) >= 1u64
+    assert App.terminal_content_rows(b) == 3u64
+}
