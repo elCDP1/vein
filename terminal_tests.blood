@@ -1,0 +1,48 @@
+// Tests for Linux terminal helpers and pkg/vt output filtering.
+namespace vein
+
+test "terminal key encoding sends controls, special keys and alt prefixes" {
+    assert terminal_key_bytes('c', terminal.MOD_CTRL) == "\u{3}"
+    assert terminal_key_bytes('D', terminal.MOD_CTRL) == "\u{4}"
+    assert terminal_key_bytes('a', 0u8) == "a"
+    assert terminal_key_bytes(terminal.KEY_ENTER, 0u8) == "\r"
+    assert terminal_key_bytes(terminal.KEY_TAB, 0u8) == "\t"
+    assert terminal_key_bytes(terminal.KEY_TAB, terminal.MOD_SHIFT) == "\u{1b}[Z"
+    assert terminal_key_bytes(terminal.KEY_BACKSPACE, 0u8) == "\u{7f}"
+    assert terminal_key_bytes(terminal.KEY_ESCAPE, 0u8) == "\u{1b}"
+    assert terminal_key_bytes(terminal.KEY_UP, 0u8) == "\u{1b}[A"
+    assert terminal_key_bytes(terminal.KEY_DOWN, 0u8) == "\u{1b}[B"
+    assert terminal_key_bytes(terminal.KEY_LEFT, 0u8) == "\u{1b}[D"
+    assert terminal_key_bytes(terminal.KEY_RIGHT, 0u8) == "\u{1b}[C"
+    assert terminal_key_bytes(terminal.KEY_HOME, 0u8) == "\u{1b}[H"
+    assert terminal_key_bytes(terminal.KEY_END, 0u8) == "\u{1b}[F"
+    assert terminal_key_bytes(terminal.KEY_PAGE_UP, 0u8) == "\u{1b}[5~"
+    assert terminal_key_bytes(terminal.KEY_PAGE_DOWN, 0u8) == "\u{1b}[6~"
+    assert terminal_key_bytes(terminal.KEY_DELETE, 0u8) == "\u{1b}[3~"
+    assert terminal_key_bytes('x', terminal.MOD_ALT) == "\u{1b}x"
+}
+
+test "terminal split lines trims CR and does not add a trailing blank line" {
+    let a: Vec<str> = terminal_split_lines("one\r\ntwo\n")
+    assert a.len() == 2u64
+    assert a[0] == "one"
+    assert a[1] == "two"
+    let b: Vec<str> = terminal_split_lines("")
+    assert b.len() == 1u64 && b[0] == ""
+    let c: Vec<str> = terminal_split_lines("a\n\nb")
+    assert c.len() == 3u64 && c[1] == ""
+}
+
+test "vt consumes OSC 52, titles and malformed escapes into plain text" {
+    let t: vt.Terminal = vt.Terminal.new(4u64, 60u64)
+    t.feed_str("A\u{1b}]52;c;c2VjcmV0\u{7}B\u{1b}]0;EVILTITLE\u{7}C\u{1b}]52;c;bad\u{1b}\\D\u{1b}[31mRED\u{1b}[oops E\u{1b}[999mOK")
+    let plain: str = vt.Terminal.format_plain(t, 100u64)
+    assert plain.contains("A") && plain.contains("B") && plain.contains("C") && plain.contains("D")
+    assert plain.contains("RED") && plain.contains("OK")
+    assert !plain.contains("\u{1b}") && !plain.contains("\u{7}")
+    assert !plain.contains("c2VjcmV0") && !plain.contains("EVILTITLE")
+    assert vt.Terminal.title(t) == "EVILTITLE"
+    // The stored title is plain text, never a terminal escape sequence.
+    let safe: str = terminal.sanitize(vt.Terminal.title(t))
+    assert safe == "EVILTITLE"
+}

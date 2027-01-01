@@ -2,7 +2,7 @@
 namespace vein
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+    provide { pty.PtySys, std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
         let args = std.os.args()
         let path: str = if args.len() > 0u64 { args[0].clone() } else { "" }
         let content: str = if path.len() == 0u64 {
@@ -89,7 +89,7 @@ fn initial_mouse() -> bool needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
     }
 }
 
-fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Signals, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+fn run_editor(path: str, content: str, existed: bool) -> u8 needs { pty.PtySys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Signals, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let started_mouse: bool = initial_mouse()
     let config: tui.RunConfig = tui.RunConfig {
         alt_screen: true,
@@ -188,6 +188,14 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
     let journal_max: u64 = 0u64
     let last_journal_rev: u64 = app.editor.revision()
     let signal_stop: bool = false
+    let term_pty: Option<pty.Pty> = Option.None
+    let term_vt: vt.Terminal = vt.Terminal.new(1u64, 80u64)
+    let term_cols: u64 = 0u64
+    let term_rows: u64 = 0u64
+    let term_output_changed: bool = false
+    let term_disk_at: u64 = 0u64
+    let term_disk_last: str = ""
+    let term_exit_label: str = ""
     while host.is_tty() {
         if rt.modes.want != 0u8 {
             if !host.apply(mut rt.modes) {
@@ -207,7 +215,9 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         let kd1: u64 = if clipboard_deadline > 0u64 && (kd0 == 0u64 || clipboard_deadline < kd0) { clipboard_deadline } else { kd0 }
         let kd2: u64 = if jdue > 0u64 && (kd1 == 0u64 || jdue < kd1) { jdue } else { kd1 }
         let signal_cap: u64 = host.now() + 100000000u64
-        let kd: u64 = if kd2 == 0u64 || kd2 > signal_cap { signal_cap } else { kd2 }
+        let base_cap: u64 = if kd2 == 0u64 || kd2 > signal_cap { signal_cap } else { kd2 }
+        let term_cap: u64 = if app.terminal_open { host.now() + 16000000u64 } else { 0u64 }
+        let kd: u64 = if term_cap > 0u64 && (base_cap == 0u64 || term_cap < base_cap) { term_cap } else { base_cap }
         host.sync_input_deadline(kd)
         let got: i64 = host.read(kd, mut buf)
         if got < 0i64 {
@@ -217,6 +227,92 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         if caught is Option.Some { value: _sig } {
             signal_stop = true
             break
+        }
+        term_output_changed = false
+        term_exit_label = ""
+        if app.terminal_open {
+            let cols_now: u64 = App.terminal_cols(app)
+            let rows_now: u64 = App.terminal_content_rows(app)
+            match term_pty {
+                Option.Some { value: p } => {
+                    if cols_now != term_cols || rows_now != term_rows {
+                        if term_cols > 0u64 && term_rows > 0u64 {
+                            term_vt.resize(rows_now, cols_now)
+                        }
+                        let _ = try { p.resize(pty.WinSize.new(rows_now.to_u16(), cols_now.to_u16()))?; true } catch { std.sys.IoError { .. } => false }
+                        term_cols = cols_now
+                        term_rows = rows_now
+                        term_output_changed = true
+                    }
+                    let bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+                    for _ in 0..16u64 {
+                        let before: u64 = bytes.len()
+                        let timed: bool = try {
+                            let _ = p.read_within(mut bytes, std.time.millis(0i64))?
+                            false
+                        } catch {
+                            std.sys.IoError { kind, .. } => kind is std.sys.IoKind.TimedOut,
+                        }
+                        if timed || bytes.len() == before {
+                            break
+                        }
+                    }
+                    if bytes.len() > 0u64 {
+                        term_vt.feed(bytes.view_of())
+                        term_output_changed = true
+                    }
+                    let exited: Option<pty.ExitStatus> = p.try_wait()
+                    let stopped: bool = exited is Option.Some { .. }
+                    if stopped {
+                        let label: str = match exited {
+                            Option.Some { value: st } => match st {
+                                pty.ExitStatus.Exited(code) => "exited ${code}",
+                                pty.ExitStatus.Signaled(sig) => "signal ${sig}",
+                                pty.ExitStatus.Unknown => "exited",
+                            },
+                            Option.None => "exited",
+                        }
+                        let _ = pty.Pty.close(move p)
+                        term_pty = Option.None
+                        term_exit_label = label.clone()
+                        dirty = true
+                    } else {
+                        term_pty = Option.Some { value: p }
+                    }
+                }
+                Option.None => { term_pty = Option.None; },
+            }
+            if term_output_changed && app.terminal_open {
+                let plain: str = vt.Terminal.format_plain(term_vt, 2000u64)
+                let lines: Vec<str> = terminal_split_lines(plain)
+                let title: str = vt.Terminal.title(term_vt)
+                App.set_terminal_output(mut app, lines, title)
+                dirty = true
+            }
+            if term_exit_label.len() > 0u64 {
+                App.terminal_finished(mut app, term_exit_label)
+                dirty = true
+            }
+            if app.mode is Mode.Edit && app.path.len() > 0u64 && got == 0i64 {
+                let now_disk: u64 = host.now()
+                if now_disk >= term_disk_at {
+                    term_disk_at = now_disk + 400000000u64
+                    match read_disk_state(app.path) {
+                        Result.Ok { value: state } => {
+                            let changed: bool = state.exists != app.disk_exists || state.text != app.disk_text
+                            let sig: str = if changed { "1:${state.text}" } else { "0" }
+                            if changed && sig != term_disk_last {
+                                term_disk_last = sig.clone()
+                                App.show_message(mut app, "Warning: file changed on disk", true)
+                                dirty = true
+                            } else if !changed && term_disk_last.len() > 0u64 {
+                                term_disk_last = ""
+                            }
+                        }
+                        Result.Err { .. } => (),
+                    }
+                }
+            }
         }
         if got == 0i64 && clipboard_deadline > 0u64 && host.now() >= clipboard_deadline {
             App.finish_clipboard_timeout(mut app)
@@ -234,7 +330,51 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                 dirty = true
             }
             let _ = rt.route_event(ev)
-            let eff: Effect = App.handle_event(mut app, ev, rt.rx.view_of())
+            let focus_shell: bool = app.mode is Mode.Edit && app.terminal_open && app.terminal_focus
+            let ctrl_t: bool = false
+            let is_shell_input: bool = ev is terminal.Event.Key { .. } || ev is terminal.Event.Paste { .. }
+            if ev is terminal.Event.Key { kind: key_kind, .. } {
+                if key_kind != terminal.KEY_RELEASE && tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
+                    ctrl_t = true
+                }
+            }
+            let eff: Effect = if focus_shell && !ctrl_t && is_shell_input {
+                let payload: str = if ev is terminal.Event.Key { code, mods, kind, .. } {
+                    if kind == terminal.KEY_RELEASE { "" } else { terminal_key_bytes(code, mods) }
+                } else if ev is terminal.Event.Paste { span } {
+                    let off: u64 = span.off.to_u64()
+                    let len: u64 = span.len.to_u64()
+                    let rxbytes: [u8] = rt.rx.view_of()
+                    if off + len <= rxbytes.len() {
+                        std.text.from_utf8_lossy(rxbytes[off..off + len])
+                    } else {
+                        ""
+                    }
+                } else {
+                    ""
+                }
+                if payload.len() > 0u64 {
+                    let pbytes: [u8] = payload
+                    match term_pty {
+                        Option.Some { value: p } => {
+                            let wrote: bool = try {
+                                p.write_all(pbytes)?
+                                true
+                            } catch {
+                                std.sys.IoError { .. } => false,
+                            }
+                            term_pty = Option.Some { value: p }
+                            if wrote {
+                                dirty = true
+                            }
+                        }
+                        Option.None => { term_pty = Option.None; },
+                    }
+                }
+                Effect.None
+            } else {
+                App.handle_event(mut app, ev, rt.rx.view_of())
+            }
             match eff {
                 Effect.None => (),
                 Effect.Redraw => { dirty = true },
@@ -332,6 +472,47 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                     dirty = true
                 },
                 Effect.RequestClipboard => {
+                    dirty = true
+                },
+                Effect.OpenTerminal => {
+                    let shell: str = terminal_shell()
+                    let cols_now: u64 = App.terminal_cols(app)
+                    let rows_now: u64 = App.terminal_content_rows(app)
+                    let launched: Option<pty.Pty> = try {
+                        Option.Some { value: pty.Pty.spawn(shell, [], pty.SpawnOptions.new(pty.WinSize.new(rows_now.to_u16(), cols_now.to_u16())))? }
+                    } catch {
+                        std.sys.IoError { .. } => Option.None,
+                    }
+                    match launched {
+                        Option.Some { value: p } => {
+                            match term_pty {
+                                Option.Some { value: old } => { let _ = pty.Pty.kill_and_close(move old) },
+                                Option.None => {},
+                            }
+                            term_pty = Option.Some { value: p }
+                            term_vt = vt.Terminal.new(rows_now, cols_now)
+                            term_cols = cols_now
+                            term_rows = rows_now
+                            App.open_terminal(mut app, shell)
+                            App.set_terminal_output(mut app, ["Terminal ready"], "")
+                            dirty = true
+                        }
+                        Option.None => {
+                            App.terminal_failed(mut app, "cannot start ${shell}")
+                            dirty = true
+                        }
+                    }
+                },
+                Effect.CloseTerminal => {
+                    match term_pty {
+                        Option.Some { value: p } => {
+                            let _ = pty.Pty.kill_and_close(move p)
+                            term_pty = Option.None
+                        }
+                        Option.None => { term_pty = Option.None; },
+                    }
+                    term_cols = 0u64
+                    term_rows = 0u64
                     dirty = true
                 },
             }
@@ -483,6 +664,12 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             scan.release()
             dirty = true
         }
+    }
+    match term_pty {
+        Option.Some { value: p } => {
+            let _ = pty.Pty.kill_and_close(move p)
+        }
+        Option.None => (),
     }
     let exiting_clean: bool = quit_ok || App.should_quit(app)
     if !exiting_clean && journal_key.len() > 0u64 && app.editor.is_dirty() && app.mode != Mode.Recover {
