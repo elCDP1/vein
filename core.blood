@@ -60,19 +60,14 @@ priv fn next_col(line: str, col: u64) -> u64 {
     if col >= line.len() {
         return line.len()
     }
-    let d = std.text.decode_char(line, col)
-    col + d.len
+    cluster_end_at(line, col)
 }
 
 priv fn prev_col(line: str, col: u64) -> u64 {
     if col == 0u64 {
         return 0u64
     }
-    let i = col - 1u64
-    while i > 0u64 && !line.is_char_boundary(i) {
-        i -= 1u64
-    }
-    i
+    cluster_start_at(line, col)
 }
 
 priv fn scalar_count(line: str) -> u64 {
@@ -207,6 +202,14 @@ pub fn Editor.scalar_col(e: Editor) -> u64 {
 /// 1-based `(line, column)` where the column counts Unicode scalars.
 pub fn Editor.position(e: Editor) -> (u64, u64) {
     (e.cursor.row + 1u64, Editor.scalar_col(e) + 1u64)
+}
+
+/// 1-based `(line, column)` where the column counts terminal cells with tab
+/// stops of four columns and wide grapheme clusters.
+pub fn Editor.visual_position(e: Editor) -> (u64, u64) {
+    let line: str = Buffer.line(e.buffer, e.cursor.row)
+    let (ln, _) = e.position()
+    (ln, visual_col_at(line, e.cursor.col, TAB_WIDTH) + 1u64)
 }
 
 pub fn Editor.text(e: Editor) -> str {
