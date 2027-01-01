@@ -409,6 +409,51 @@ test "palette filter returns unique in-range indices" (seed: u64, mut t: std.Tap
     }
 }
 
+test "recovery selector lists multiple entries and keeps the others" {
+    let a: App = App.new("f.txt", "base", 80u64, 24u64)
+    let items: Vec<RecoveryItem> = [
+        RecoveryItem { text: "first text", label: "session-1", file: "journal-1.txt" },
+        RecoveryItem { text: "second text", label: "session-2", file: "journal-2.txt" },
+    ]
+    App.offer_recoveries(mut a, items)
+    assert a.mode is Mode.Recover
+    assert a.recoveries.len() == 2u64
+    assert press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    assert a.recovery_index == 1u64
+    assert a.recovery_text == "second text"
+    // Discarding the selected entry queues only that file and keeps the other.
+    assert press(mut a, 'd', 0u8) == Effect.ClearJournal
+    assert a.discard_file == "journal-2.txt"
+    assert a.recoveries.len() == 1u64
+    assert a.recoveries[0].file == "journal-1.txt"
+    assert a.mode is Mode.Recover
+    assert a.message == "Recovery discarded; other entries kept"
+    // Escape leaves without restoring or queueing a delete.
+    assert press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.recoveries.len() == 0u64
+    assert a.discard_file == "journal-2.txt"
+    // Restore queues the old journal as pending transfer instead of clearing it.
+    let b: App = App.new("f.txt", "base", 80u64, 24u64)
+    let items2: Vec<RecoveryItem> = [
+        RecoveryItem { text: "alpha", label: "s1", file: "journal-a.txt" },
+        RecoveryItem { text: "beta", label: "s2", file: "journal-b.txt" },
+    ]
+    App.offer_recoveries(mut b, items2)
+    assert press(mut b, 'r', 0u8) == Effect.Redraw
+    assert b.editor.text() == "alpha"
+    assert b.pending_transfer == "journal-a.txt"
+    assert b.editor.is_dirty()
+}
+
+test "other instance flag reserves a banner row" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert App.text_rows(a) == 22u64
+    App.set_other_instance(mut a, true)
+    assert a.other_instance
+    assert App.text_rows(a) == 21u64
+}
+
 test "recovery offer restores or discards journaled text" {
     let a: App = App.new("f.txt", "disk", 80u64, 24u64)
     App.offer_recovery(mut a, "journal text")
