@@ -15,11 +15,15 @@ class Screen:
         self.grid = [[' '] * cols for _ in range(rows)]
         self.r = 0
         self.c = 0
+        self.top = 0
+        self.bottom = rows - 1
 
     def clear(self):
         self.grid = [[' '] * self.cols for _ in range(self.rows)]
         self.r = 0
         self.c = 0
+        self.top = 0
+        self.bottom = self.rows - 1
 
     def feed(self, data):
         s = self.pending + self.dec.decode(data)
@@ -146,6 +150,23 @@ class Screen:
                     self.grid[self.r][k] = ' '
             else:
                 self.grid[self.r] = [' '] * self.cols
+        elif final == 'r':
+            self.top = min(max(p(0) - 1, 0), self.rows - 1)
+            self.bottom = min(max(p(1, self.rows) - 1, 0), self.rows - 1)
+            if self.bottom < self.top:
+                self.top, self.bottom = 0, self.rows - 1
+            self.r = 0
+            self.c = 0
+        elif final == 'S':
+            n = min(p(0), self.bottom - self.top + 1)
+            for _ in range(n):
+                del self.grid[self.top]
+                self.grid.insert(self.bottom, [' '] * self.cols)
+        elif final == 'T':
+            n = min(p(0), self.bottom - self.top + 1)
+            for _ in range(n):
+                del self.grid[self.bottom]
+                self.grid.insert(self.top, [' '] * self.cols)
         elif final == 'J':
             mode = nums[0] if nums else 0
             if mode == 2:
@@ -273,11 +294,12 @@ check('no-args: Ctrl+S opens save as prompt', 'Save as:' in sc.row(23), repr(sc.
 sc = s.send(b'\x1b', 0.4)
 check('no-args: Escape closes save as prompt', 'Save as:' not in sc.row(23) and 'hello' in sc.row(1), repr(sc.row(23)))
 sc = s.send(b'\x03', 0.4)
-check('no-args: Ctrl+C on dirty asks to confirm', sc.contains('Unsaved changes') and sc.contains('Save changes before quitting?'), repr(sc.text()[-300:]))
+check('no-args: Ctrl+C on dirty does not quit or ask', not sc.contains('Unsaved changes') and sc.contains('hello'), repr(sc.text()[-300:]))
+sc = s.send(b'\x11', 0.4)
+check('no-args: Ctrl+Q asks to confirm', sc.contains('Unsaved changes') and sc.contains('Save changes before quitting?'))
 sc = s.send(b'\x1b', 0.4)
 check('no-args: Escape cancels dialog', not sc.contains('Unsaved changes') and sc.contains('Ctrl+S') and sc.contains('hello'), repr(sc.text()[-300:]))
 sc = s.send(b'\x11', 0.4)
-check('no-args: Ctrl+Q asks to confirm', sc.contains('Unsaved changes'))
 sc = s.send('N', 0.5)
 code = s.finish()
 check('no-args: N discards and exits 0', code == 0, code)
@@ -522,15 +544,22 @@ s.send(b'\x11', 0.3)
 code = s.finish()
 check('resize: exit 0 and restored', code == 0 and restored(s.raw()), code)
 
-# 14. Ctrl+C clean
+# 14. Ctrl+C never quits; Ctrl+Q exits clean
 p = os.path.join(TMP, 'ctrl_c.txt')
 open(p, 'wb').write(b'clean\n')
 s = Session([p])
 s.drain(0.6)
-s.send(b'\x03', 0.5)
+s.send(b'\x03', 0.4)
+try:
+    _wp, _ws = os.waitpid(s.pid, os.WNOHANG)
+    _alive = (_wp == 0)
+except ChildProcessError:
+    _alive = False
+check('ctrl+c clean: editor stays open', _alive and not s.screen.contains('Unsaved changes'), (_alive, s.screen.text()[-200:]))
+s.send(b'\x11', 0.5)
 code = s.finish()
-check('ctrl+c clean: exits 0 directly', code == 0 and not s.screen.contains('Unsaved changes'), (code, s.screen.text()[-200:]))
-check('ctrl+c clean: terminal restored', restored(s.raw()))
+check('ctrl+q clean: exits 0 directly', code == 0 and not s.screen.contains('Unsaved changes'), (code, s.screen.text()[-200:]))
+check('ctrl+q clean: terminal restored', restored(s.raw()))
 
 # 15. Symlink
 d = os.path.join(TMP, 'sym')
@@ -1666,7 +1695,7 @@ open(pp, 'wb').write(b'hello\n')
 s = Session([pp])
 s.drain(0.7)
 sc = s.send(b'\x10', 0.5)
-all_cmds = ['Save', 'Save as', 'Find', 'Undo', 'Redo', 'Quit', 'Themes', 'Reload colors']
+all_cmds = ['Save', 'Save as', 'Find', 'Undo', 'Redo', 'Quit', 'Themes', 'Reload colors', 'Go to line', 'Replace', 'Toggle mouse', 'Paste']
 check('display: palette lists all commands at 80x24', all(c in sc.text() for c in all_cmds), repr(sc.text()[-800:]))
 check('display: palette shows descriptions and shortcuts', 'save file' in sc.text() and 'reload colors.toml and settings.toml' in sc.text() and 'Ctrl+S' in sc.text() and 'Ctrl+R' in sc.text(), repr(sc.text()[-800:]))
 check('display: palette has no scroll indicators when all fit', 'more above' not in sc.text() and 'more below' not in sc.text(), repr(sc.text()[-500:]))
@@ -1678,8 +1707,8 @@ check('display: wide palette session exits clean', code == 0, code)
 s = Session([pp], cols=80, rows=12)
 s.drain(0.7)
 sc = s.send(b'\x10', 0.5)
-sc = s.send(b'\x1b[B' * 7, 0.8)
-check('display: small palette scrolls to last command with indicators', 'more above' in sc.text() and 'Reload colors' in sc.text() and 'more below' not in sc.text(), repr(sc.text()))
+sc = s.send(b'\x1b[B' * 16, 0.8)
+check('display: small palette scrolls to last command with indicators', 'more above' in sc.text() and 'Paste' in sc.text() and 'more below' not in sc.text(), repr(sc.text()))
 s.send(b'\x1b', 0.3)
 s.send(b'\x11', 0.4)
 code = s.finish()
@@ -1696,6 +1725,137 @@ for cols in (40, 50, 60, 80, 120):
     s.send(b'\x11', 0.3)
     code = s.finish()
     check(f'display: width {cols} session exits clean', code == 0, code)
+
+# 35. Editing v0.4: selection, clipboard, OSC52, words, go to line, replace, indent, mouse
+vp = os.path.join(TMP, 'v4-edit.txt')
+open(vp, 'wb').write(b'alpha beta\ngamma delta\n')
+s = Session([vp])
+sc = s.drain(0.7)
+check('edit: opens with header Ln 1 Col 1', sc.row(0).endswith('Ln 1, Col 1') and 'alpha beta' in sc.row(1), repr(sc.row(0)))
+sc = s.send(b'\x1b[1;5F', 0.3)
+check('edit: Ctrl+End jumps to document end', sc.row(0).endswith('Ln 2, Col 12'), repr(sc.row(0)))
+sc = s.send(b'\x1b[1;5D', 0.3)
+check('edit: Ctrl+Left moves to previous word', sc.row(0).endswith('Ln 2, Col 7'), repr(sc.row(0)))
+sc = s.send(b'\x1b[1;5C', 0.3)
+check('edit: Ctrl+Right moves past next word', sc.row(0).endswith('Ln 2, Col 12'), repr(sc.row(0)))
+sc = s.send(b'\x1b[1;5H', 0.3)
+check('edit: Ctrl+Home jumps to document start', sc.row(0).endswith('Ln 1, Col 1'), repr(sc.row(0)))
+sc = s.send(b'\x1b[1;2C' * 5, 0.4)
+check('edit: Shift+Right selects alpha', sc.row(0).endswith('Ln 1, Col 6') and sc.contains('alpha'), repr(sc.row(0)))
+check('edit: selection uses theme selection background', b'48;2;34;34;46' in s.raw(), b'selection background missing')
+sc = s.send(b'\x03', 0.4)
+check('edit: Ctrl+C copies selection and shows message', 'Copied' in sc.row(23), repr(sc.row(23)))
+check('edit: Ctrl+C writes OSC 52 clipboard sequence', b']52;c;YWxwaGE=' in s.raw(), b'OSC52 missing')
+sc = s.send(b'\x1b[1;5F', 0.3)
+sc = s.send(b'\x16', 0.45)
+check('edit: Ctrl+V reads terminal clipboard and falls back internally', 'Terminal clipboard unavailable' in sc.row(23) and ('pasted alpha' in sc.text() or 'deltaalpha' in sc.text()), repr(sc.text()[-500:]))
+check('edit: Ctrl+V asks terminal clipboard once', b']52;c;?' in s.raw(), b'OSC52 query missing')
+sc = s.send(b'\x1a', 0.3)
+check('edit: undo restores after fallback paste', 'deltaalpha' not in sc.text() and 'gamma delta' in sc.text(), repr(sc.text()[-400:]))
+sc = s.send(b'\x1b[1;2D' * 5, 0.4)
+sc = s.send(b'\x18', 0.4)
+check('edit: Ctrl+X cuts selection', 'Cut' in sc.row(23) and sc.row(2).startswith('2 gamma') and 'delta' not in sc.row(2), (repr(sc.row(23)), repr(sc.row(2))))
+sc = s.send(b'\x1a', 0.3)
+check('edit: undo restores cut text', 'gamma delta' in sc.row(2), repr(sc.row(2)))
+sc = s.send(b'\x16', 0.02)
+sc = s.send(b'\x1b]52;c;cGFzdGVk\x07', 0.4)
+check('edit: OSC 52 reply pastes utf-8 into buffer', 'Pasted from terminal clipboard' in sc.row(23) or 'pasted' in sc.text(), repr(sc.text()[-500:]))
+sc = s.send(b'\x1a', 0.3)
+sc = s.send(b'\x16', 0.02)
+sc = s.send(b'\x1b]52;c;G1szMW1Y\x07', 0.4)
+check('edit: OSC 52 reply strips escape controls', '[31mX' in sc.text() and '\x1b[31mX' not in sc.text(), repr(sc.text()[-500:]))
+sc = s.send(b'\x1a', 0.3)
+# Go to line
+sc = s.send(b'\x0c', 0.4)
+check('goto: Ctrl+L opens prompt', 'Go to line:' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'2\r', 0.4)
+check('goto: line 2 moves cursor', sc.row(0).endswith('Ln 2, Col 1'), repr(sc.row(0)))
+# Replace with confirmation, cancel and undo
+sc = s.send(b'\x10replace\r', 0.5)
+check('replace: palette opens Replace prompt', 'Replace:' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'alpha\r', 0.4)
+check('replace: reports match count', 'Matches: 1' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'omega\r', 0.4)
+check('replace: asks for confirmation', 'Replace 1 matches?' in sc.row(23), repr(sc.row(23)))
+sc = s.send(b'y', 0.4)
+check('replace: applies replacement', 'omega beta' in sc.row(1) and 'Replaced 1 matches' in sc.row(23), (repr(sc.row(1)), repr(sc.row(23))))
+sc = s.send(b'\x1a', 0.3)
+check('replace: single undo restores all text', 'alpha beta' in sc.row(1), repr(sc.row(1)))
+sc = s.send(b'\x10replace\ralpha\romega\r', 0.6)
+sc = s.send(b'n', 0.4)
+check('replace: cancel keeps original text', 'alpha beta' in sc.row(1) and 'Replace cancelled' in sc.row(23), repr(sc.row(23)))
+s.send(b'\x11', 0.3)
+sc = s.send(b'N', 0.4)
+code = s.finish()
+check('edit: session exits clean', code == 0, code)
+
+# Auto-indent
+ip = os.path.join(TMP, 'v4-indent.txt')
+open(ip, 'wb').write(b'  if x {\n')
+s = Session([ip])
+s.drain(0.7)
+s.send(b'\x1b[F', 0.3)
+s.send(b'\r', 0.3)
+sc = s.send(b'y', 0.4)
+check('indent: Enter copies leading spaces', sc.row(2).endswith('  y') and sc.row(0).endswith('Ln 2, Col 4'), (repr(sc.row(2)), repr(sc.row(0))))
+s.send(b'\x11', 0.3)
+code = s.finish()
+
+# Shift+Tab unindent selection
+up = os.path.join(TMP, 'v4-unindent.txt')
+open(up, 'wb').write(b'    a\n    b\n')
+s = Session([up])
+s.drain(0.7)
+s.send(b'\x01', 0.3)
+sc = s.send(b'\x1b[Z', 0.4)
+check('unindent: Shift+Tab unindents selected lines', sc.row(1) == '1 a' and sc.row(2) == '2 b', (repr(sc.row(1)), repr(sc.row(2))))
+sc = s.send(b'\x1a', 0.3)
+check('unindent: single undo restores indentation', sc.row(1).endswith('    a') and sc.row(2).endswith('    b'), (repr(sc.row(1)), repr(sc.row(2))))
+s.send(b'\x11', 0.3)
+code = s.finish()
+
+# Mouse click, drag selection, copy and wheel
+mp = os.path.join(TMP, 'v4-mouse.txt')
+open(mp, 'wb').write(b'alpha beta\ngamma\n')
+s = Session([mp])
+sc = s.drain(0.7)
+check('mouse: protocol enabled', b'\x1b[?1003h' in s.raw() and b'\x1b[?1006h' in s.raw(), b'mouse enable missing')
+sc = s.send(b'\x1b[<0;5;2M\x1b[<0;5;2m', 0.4)
+check('mouse: click maps text cell to cursor', sc.row(0).endswith('Ln 1, Col 2'), repr(sc.row(0)))
+sc = s.send(b'\x1b[<0;4;2M\x1b[<32;9;2M\x1b[<0;9;2m', 0.4)
+sc = s.send(b'\x03', 0.4)
+check('mouse: drag selects text and Ctrl+C copies it', b']52;c;YWxwaGE=' in s.raw() and 'Copied' in sc.row(23), (repr(sc.row(23)), b'YWxwaGE=' in s.raw()))
+s.send(b'\x11', 0.3)
+s.send(b'N', 0.4)
+code = s.finish()
+
+wp = os.path.join(TMP, 'v4-wheel.txt')
+open(wp, 'wb').write((''.join(f'line {i}\n' for i in range(30))).encode())
+s = Session([wp], cols=80, rows=10)
+sc = s.drain(0.7)
+check('wheel: starts at line 0', 'line 0' in sc.row(1), repr(sc.row(1)))
+sc = s.send(b'\x1b[<65;10;5M', 0.4)
+check('wheel: scrolls down three lines', 'line 0' not in sc.row(1) and 'line 3' in sc.row(1), repr(sc.row(1)))
+sc = s.send(b'\x1b[<64;10;5M', 0.4)
+check('wheel: scrolls up three lines', 'line 0' in sc.row(1), repr(sc.row(1)))
+s.send(b'\x11', 0.3)
+code = s.finish()
+
+# Mouse disabled from settings and toggle from palette
+cfgdir = os.path.join(TMP, 'v4-cfg')
+os.makedirs(cfgdir, exist_ok=True)
+open(os.path.join(cfgdir, 'settings.toml'), 'w').write('theme = "Blood Dark"\ndepth = "auto"\nmouse = false\n')
+s = Session([mp], env={'VEIN_STATE_DIR': os.path.join(TMP, 'state-mouse-off'), 'VEIN_CONFIG_DIR': cfgdir})
+sc = s.drain(0.7)
+check('mouse config: disabled mouse writes no enable sequence', b'\x1b[?1003h' not in s.raw(), b'mouse unexpectedly enabled')
+sc = s.send(b'\x1b[<0;5;2M\x1b[<0;5;2m', 0.3)
+check('mouse config: disabled mouse ignores clicks', sc.row(0).endswith('Ln 1, Col 1'), repr(sc.row(0)))
+sc = s.send(b'\x10toggle mouse\r', 0.5)
+check('mouse config: palette enables mouse', 'Mouse enabled' in sc.row(23) and b'\x1b[?1003h' in s.raw(), repr(sc.row(23)))
+sc = s.send(b'\x1b[<0;5;2M\x1b[<0;5;2m', 0.4)
+check('mouse config: enabled mouse maps clicks', sc.row(0).endswith('Ln 1, Col 2'), repr(sc.row(0)))
+s.send(b'\x11', 0.3)
+code = s.finish()
 
 # Summary
 failed = [r for r in results if not r[1]]

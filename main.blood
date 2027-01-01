@@ -73,16 +73,25 @@ fn apply_config(mut app: App, terminal_depth: std.sys.ColorDepth) -> Result<(), 
                 return Result.Err { error: "settings.toml: unknown theme `${selected}`" }
             }
             App.set_depth(mut app, resolve_depth_config(depth_setting, terminal_depth))
+            App.set_mouse(mut app, cfg.mouse)
             Result.Ok { value: () }
         },
         Result.Err { error } => Result.Err { error },
     }
 }
 
+fn initial_mouse() -> bool needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
+    match load_config() {
+        Result.Ok { value: cfg } => cfg.mouse,
+        Result.Err { .. } => true,
+    }
+}
+
 fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    let started_mouse: bool = initial_mouse()
     let config: tui.RunConfig = tui.RunConfig {
         alt_screen: true,
-        mouse: false,
+        mouse: started_mouse,
         kitty: true,
         probes: true,
         title: "vein",
@@ -149,7 +158,11 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
         Result.Ok { .. } => (),
         Result.Err { error } => App.show_message(mut app, error, true),
     }
+    App.set_mouse(mut app, started_mouse)
+    rt.keys.cursor.options.max_string_bytes = 524288u64
     tui.Runtime.set_theme(mut rt, App.active_tui_theme(app))
+    let mouse_on: bool = started_mouse
+    let clipboard_deadline: u64 = 0u64
     let dirty: bool = true
     let quit_ok: bool = false
     let buf: [u8; 256] = [0u8; 256]
@@ -171,17 +184,28 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             }
             dirty = false
         }
-        let kd: u64 = rt.keys.deadline
+        let kd0: u64 = rt.keys.deadline
+        let kd: u64 = if clipboard_deadline > 0u64 && (kd0 == 0u64 || clipboard_deadline < kd0) { clipboard_deadline } else { kd0 }
         host.sync_input_deadline(kd)
         let got: i64 = host.read(kd, mut buf)
         if got < 0i64 {
             break
+        }
+        if got == 0i64 && clipboard_deadline > 0u64 && host.now() >= clipboard_deadline {
+            App.finish_clipboard_timeout(mut app)
+            clipboard_deadline = 0u64
+            dirty = true
         }
         let is_report: bool = got > 0i64 && host.last_read_was_report()
         let slice: [u8] = if got > 0i64 { buf[0..got.to_u64()] } else { [] }
         events.clear()
         rt.step_host_bytes(slice, is_report, host.now(), mut events)
         let keep_going: bool = for ev in events.view_of() {
+            if app.clipboard_read && !(ev is terminal.Event.Unknown) {
+                App.finish_clipboard_timeout(mut app)
+                clipboard_deadline = 0u64
+                dirty = true
+            }
             let _ = rt.route_event(ev)
             let eff: Effect = App.handle_event(mut app, ev, rt.rx.view_of())
             match eff {
@@ -264,10 +288,57 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
                     tui.Runtime.set_theme(mut rt, App.active_tui_theme(app))
                     dirty = true
                 },
+                Effect.RequestClipboard => {
+                    dirty = true
+                },
             }
         } else { true }
         if !keep_going || App.should_quit(app) {
             break
+        }
+        if !app.clipboard_read && clipboard_deadline > 0u64 {
+            clipboard_deadline = 0u64
+        }
+        let clip_out: str = App.take_clipboard_out(mut app)
+        if clip_out.len() > 0u64 {
+            if terminal.Caps.can_write_clipboard(rt.caps) {
+                let seq: str = terminal.clip_seq_for(clip_out, rt.caps.mux)
+                if seq.len() > 0u64 {
+                    let seq_bytes: [u8] = seq
+                    if !host.write(seq_bytes) {
+                        App.show_message(mut app, "Copied to internal clipboard (terminal write failed)", false)
+                        dirty = true
+                    }
+                } else {
+                    App.show_message(mut app, "Copied to internal clipboard (not sent to terminal)", false)
+                    dirty = true
+                }
+            } else {
+                App.show_message(mut app, "Copied to internal clipboard (terminal clipboard unsupported)", false)
+                dirty = true
+            }
+        }
+        if app.clipboard_read && clipboard_deadline == 0u64 {
+            if !terminal.Caps.can_write_clipboard(rt.caps) {
+                App.finish_clipboard_timeout(mut app)
+                dirty = true
+            } else {
+                let query: std.bytes.Bytes = std.bytes.Bytes.new()
+                terminal.write_clipboard_query(mut query, terminal.ClipboardTarget.Clipboard, rt.caps.mux)
+                if host.write(query.view_of()) {
+                    clipboard_deadline = host.now() + CLIPBOARD_READ_TIMEOUT_NS
+                } else {
+                    App.finish_clipboard_timeout(mut app)
+                    dirty = true
+                }
+            }
+        }
+        if app.mouse != mouse_on {
+            let mseq: str = if app.mouse { "\u{1b}[?1003h\u{1b}[?1006h" } else { "\u{1b}[?1003l\u{1b}[?1006l" }
+            let mbytes: [u8] = mseq
+            let _ = host.write(mbytes)
+            mouse_on = app.mouse
+            dirty = true
         }
         if app.discard_file.len() > 0u64 {
             clear_recovery_file(app.discard_file)
@@ -339,6 +410,11 @@ fn run_editor(path: str, content: str, existed: bool) -> u8 needs { std.sys.Env,
             scan.release()
             dirty = true
         }
+    }
+    if !started_mouse && mouse_on {
+        let off: str = "\u{1b}[?1003l\u{1b}[?1006l"
+        let off_bytes: [u8] = off
+        let _ = host.write(off_bytes)
     }
     if quit_ok || App.should_quit(app) {
         clear_session_journal(journal_key, session)

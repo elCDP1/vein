@@ -1,0 +1,355 @@
+// Regression tests for v0.4 editing: selection, words, clipboard, mouse, replace.
+namespace vein
+
+priv fn v4_key(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn v4_press(mut a: App, code: u32, mods: u8) -> Effect {
+    let ev: terminal.Event = v4_key(code, mods)
+    App.handle_event(mut a, ev, [])
+}
+
+priv fn v4_unknown(span_len: u64) -> terminal.Event {
+    terminal.Event.Unknown { span: std.bytes.Span { off: 0u32, len: span_len.to_u32() } }
+}
+
+priv fn v4_mouse(kind: u8, button: u8, col: u32, row: u32) -> terminal.Event {
+    terminal.Event.Mouse { kind, button, col, row, mods: 0u8 }
+}
+
+test "word navigation and deletion use unicode boundaries" {
+    let e: Editor = Editor.new("uno dos_2  漢字!")
+    e.move_end()
+    e.move_word_left()
+    assert e.cursor.col == 11u64
+    e.move_word_left()
+    assert e.cursor.col == 4u64
+    e.move_word_left()
+    assert e.cursor.col == 0u64
+    e.move_word_right()
+    assert e.cursor.col == 3u64
+    e.move_word_right()
+    assert e.cursor.col == 9u64
+    assert e.delete_word_backward()
+    assert e.text() == "uno   漢字!"
+    assert e.delete_word_forward()
+    assert e.text() == "uno !"
+}
+
+test "selection is exclusive, extends with shift and restores on undo" {
+    let e: Editor = Editor.new("hello world")
+    e.move_right()
+    e.move_right()
+    e.move_right_shift()
+    e.move_right_shift()
+    assert e.selected_text() == "ll"
+    match e.selection() {
+        Option.Some { value: (s, t) } => {
+            assert s.col == 2u64 && t.col == 4u64
+        }
+        Option.None => assert false,
+    }
+    assert e.delete_selection()
+    assert e.text() == "heo world"
+    assert e.cursor.col == 2u64
+    assert e.undo()
+    assert e.text() == "hello world"
+    assert e.selected_text() == "ll"
+    assert e.cursor.col == 4u64
+    assert !e.is_dirty()
+    assert e.redo()
+    assert e.text() == "heo world"
+}
+
+test "select all, copy, cut and paste are single undo steps" {
+    let e: Editor = Editor.new("abc\ndef\n")
+    e.select_all()
+    assert e.selected_text() == "abc\ndef\n"
+    let cut_text: str = e.cut_selection()
+    assert cut_text == "abc\ndef\n"
+    assert e.text() == ""
+    assert e.undo()
+    assert e.text() == "abc\ndef\n"
+    e.clear_selection()
+    e.move_doc_end()
+    assert e.insert_text("X")
+    assert e.text() == "abc\ndefX\n"
+    assert e.undo()
+    assert e.text() == "abc\ndef\n"
+}
+
+test "auto-indent copies leading spaces and tabs on enter" {
+    let e: Editor = Editor.new("\t  if x {\n")
+    e.move_end()
+    assert e.insert_newline_auto()
+    assert e.text() == "\t  if x {\n\t  \n"
+    assert e.cursor.row == 1u64 && e.cursor.col == 3u64
+    let empty: Editor = Editor.new("")
+    assert empty.insert_newline_auto()
+    assert empty.text() == "\n"
+}
+
+test "indent and unindent selection are one undo step" {
+    let e: Editor = Editor.new("a\nb\nc")
+    e.move_home()
+    e.move_down_shift()
+    e.move_down_shift()
+    e.move_end_shift()
+    assert e.selected_text() == "a\nb\nc"
+    assert e.indent_selection()
+    assert e.text() == "    a\n    b\n    c"
+    assert e.selected_text() == "    a\n    b\n    c"
+    assert e.unindent_selection()
+    assert e.text() == "a\nb\nc"
+    assert e.undo()
+    assert e.text() == "    a\n    b\n    c"
+    assert e.undo()
+    assert e.text() == "a\nb\nc"
+    let partial: Editor = Editor.new("    two\n   three\n\tfour")
+    partial.select_all()
+    assert partial.unindent_selection()
+    assert partial.text() == "two\nthree\nfour"
+}
+
+test "replace all counts matches, is case-sensitive and undoes at once" {
+    let e: Editor = Editor.new("foo foo\nFOO foo\n")
+    assert e.count_matches("foo") == 3u64
+    assert e.replace_all("foo", "bar") == 3u64
+    assert e.text() == "bar bar\nFOO bar\n"
+    assert e.undo()
+    assert e.text() == "foo foo\nFOO foo\n"
+    assert !e.is_dirty()
+    assert e.replace_all("missing", "x") == 0u64
+    assert e.count_matches("") == 0u64
+}
+
+test "byte_at_visual_col maps tabs and wide glyph cells" {
+    assert byte_at_visual_col("a\tb", 1u64, TAB_WIDTH) == 1u64
+    assert byte_at_visual_col("a\tb", 2u64, TAB_WIDTH) == 1u64
+    assert byte_at_visual_col("a\tb", 4u64, TAB_WIDTH) == 2u64
+    assert byte_at_visual_col("漢x", 1u64, TAB_WIDTH) == 0u64
+    assert byte_at_visual_col("漢x", 2u64, TAB_WIDTH) == 3u64
+    assert byte_at_visual_col("abc", 9u64, TAB_WIDTH) == 3u64
+}
+
+test "ctrl+c copies, ctrl+x cuts and ctrl+v requests terminal clipboard" {
+    let a: App = App.new("f.txt", "alpha beta", 80u64, 24u64)
+    assert v4_press(mut a, 'c', terminal.MOD_CTRL) == Effect.None
+    assert a.clipboard.len() == 0u64
+    assert v4_press(mut a, terminal.KEY_END, 0u8) == Effect.Redraw
+    assert v4_press(mut a, terminal.KEY_LEFT, terminal.MOD_CTRL) == Effect.Redraw
+    assert a.editor.cursor.col == 6u64
+    assert v4_press(mut a, terminal.KEY_LEFT, terminal.MOD_CTRL | terminal.MOD_SHIFT) == Effect.Redraw
+    assert a.editor.selected_text() == "alpha "
+    assert v4_press(mut a, 'c', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.clipboard == "alpha "
+    assert App.take_clipboard_out(mut a) == "alpha "
+    assert App.take_clipboard_out(mut a) == ""
+    assert a.editor.text() == "alpha beta"
+    assert v4_press(mut a, 'x', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.clipboard == "alpha "
+    assert a.editor.text() == "beta"
+    assert v4_press(mut a, 'v', terminal.MOD_CTRL) == Effect.RequestClipboard
+    assert a.clipboard_read
+    App.finish_clipboard_timeout(mut a)
+    assert a.editor.text() == "alpha beta"
+    assert std.text.contains(a.message, "Terminal clipboard unavailable")
+}
+
+test "osc52 replies paste sanitized utf8 and reject escape injection" {
+    let a: App = App.new("f.txt", "", 80u64, 24u64)
+    assert v4_press(mut a, 'v', terminal.MOD_CTRL) == Effect.RequestClipboard
+    let raw: [u8] = b"\x1b]52;c;aGVsbG8=\x07"
+    assert App.handle_event(mut a, v4_unknown(raw.len), raw) == Effect.Redraw
+    assert a.editor.text() == "hello"
+    assert !a.clipboard_read
+    assert a.message == "Pasted from terminal clipboard"
+
+    let hostile: str = "\u{1b}[31mX"
+    let hostile_bytes: [u8] = hostile
+    let b64: str = std.enc.base64_str(hostile_bytes, std.enc.Base64.Standard)
+    let seq: str = std.text.with_capacity(b64.len + 16u64)
+    seq.push("\u{1b}]52;c;")
+    seq.push(b64)
+    seq.push("\u{7}")
+    let raw2: [u8] = seq
+    let app2: App = App.new("f.txt", "", 80u64, 24u64)
+    assert v4_press(mut app2, 'v', terminal.MOD_CTRL) == Effect.RequestClipboard
+    assert App.handle_event(mut app2, v4_unknown(raw2.len), raw2) == Effect.Redraw
+    assert app2.editor.text() == "[31mX"
+    assert !std.text.contains(app2.editor.text(), "\u{1b}")
+
+    let bad: [u8] = b"\x1b]52;c;***\x07"
+    let app3: App = App.new("f.txt", "", 80u64, 24u64)
+    assert v4_press(mut app3, 'v', terminal.MOD_CTRL) == Effect.RequestClipboard
+    assert App.handle_event(mut app3, v4_unknown(bad.len), bad) == Effect.None
+    assert app3.editor.text() == ""
+    assert app3.clipboard_read
+}
+
+test "go to line validates input and moves the cursor" {
+    let a: App = App.new("f.txt", "one\ntwo\nthree\n", 80u64, 24u64)
+    assert v4_press(mut a, 'l', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.GoToLine
+    assert v4_press(mut a, '9', 0u8) == Effect.Redraw
+    assert v4_press(mut a, '9', 0u8) == Effect.Redraw
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.GoToLine
+    assert a.message_is_error
+    assert v4_press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert v4_press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    assert v4_press(mut a, '3', 0u8) == Effect.Redraw
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert a.editor.cursor.row == 2u64 && a.editor.cursor.col == 0u64
+    assert v4_press(mut a, 'l', terminal.MOD_CTRL) == Effect.Redraw
+    assert v4_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+}
+
+test "replace palette flow confirms, cancels and undoes once" {
+    let a: App = App.new("f.txt", "foo foo\nFOO foo\n", 80u64, 24u64)
+    assert v4_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "replace".chars() {
+        let code: u32 = ch
+        assert v4_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Replace && a.replace_stage == 0u8
+    for ch in "foo".chars() {
+        let code: u32 = ch
+        assert v4_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.replace_stage == 1u8 && a.replace_count == 3u64
+    for ch in "bar".chars() {
+        let code: u32 = ch
+        assert v4_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.replace_stage == 2u8
+    assert v4_press(mut a, 'n', 0u8) == Effect.Redraw
+    assert a.editor.text() == "foo foo\nFOO foo\n"
+    assert a.mode is Mode.Edit
+
+    assert v4_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "replace".chars() {
+        let code: u32 = ch
+        assert v4_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    for ch in "foo".chars() {
+        let code: u32 = ch
+        assert v4_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    for ch in "bar".chars() {
+        let code: u32 = ch
+        assert v4_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert v4_press(mut a, 'y', 0u8) == Effect.Redraw
+    assert a.editor.text() == "bar bar\nFOO bar\n"
+    assert a.message == "Replaced 3 matches"
+    assert v4_press(mut a, 'z', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.editor.text() == "foo foo\nFOO foo\n"
+    assert !a.editor.is_dirty()
+}
+
+test "shift+tab unindents lines as one undo action" {
+    let a: App = App.new("f.txt", "    a\n    b\n", 80u64, 24u64)
+    assert v4_press(mut a, 'a', terminal.MOD_CTRL) == Effect.Redraw
+    assert v4_press(mut a, terminal.KEY_TAB, terminal.MOD_SHIFT) == Effect.Redraw
+    assert a.editor.text() == "a\nb\n"
+    assert v4_press(mut a, 'z', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.editor.text() == "    a\n    b\n"
+}
+
+test "mouse clicks map header, gutter, tabs and wide glyphs" {
+    let a: App = App.new("f.txt", "a\tb\n漢x\nline3", 80u64, 24u64)
+    let _ = App.handle_event(mut a, v4_mouse(terminal.MOUSE_PRESS, 0u8, 0u32, 0u32), [])
+    assert a.editor.cursor.row == 0u64 && a.editor.cursor.col == 0u64
+    assert App.handle_event(mut a, v4_mouse(terminal.MOUSE_PRESS, 0u8, 4u32, 1u32), []) == Effect.Redraw
+    assert a.editor.cursor.row == 0u64 && a.editor.cursor.col == 1u64
+    assert App.handle_event(mut a, v4_mouse(terminal.MOUSE_PRESS, 0u8, 7u32, 1u32), []) == Effect.Redraw
+    assert a.editor.cursor.col == 2u64
+    assert App.handle_event(mut a, v4_mouse(terminal.MOUSE_PRESS, 0u8, 4u32, 2u32), []) == Effect.Redraw
+    assert a.editor.cursor.row == 1u64 && a.editor.cursor.col == 0u64
+    assert App.handle_event(mut a, v4_mouse(terminal.MOUSE_PRESS, 0u8, 5u32, 2u32), []) == Effect.Redraw
+    assert a.editor.cursor.col == 3u64
+    assert App.handle_event(mut a, v4_mouse(terminal.MOUSE_PRESS, 0u8, 3u32, 1u32), []) == Effect.Redraw
+    assert App.handle_event(mut a, v4_mouse(terminal.MOUSE_DRAG, 0u8, 5u32, 1u32), []) == Effect.Redraw
+    assert a.editor.selected_text() == "a"
+    let _ = App.handle_event(mut a, v4_mouse(terminal.MOUSE_RELEASE, 0u8, 5u32, 1u32), [])
+    assert a.editor.selected_text() == "a"
+}
+
+test "mouse wheel scrolls and disabled mouse ignores events" {
+    let lines: str = "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\n"
+    let a: App = App.new("f.txt", lines, 80u64, 10u64)
+    let _ = App.handle_event(mut a, v4_mouse(terminal.MOUSE_SCROLL_DOWN, 0u8, 10u32, 4u32), [])
+    assert a.scroll_top == 3u64
+    let _ = App.handle_event(mut a, v4_mouse(terminal.MOUSE_SCROLL_DOWN, 0u8, 10u32, 4u32), [])
+    assert a.scroll_top == 4u64
+    let _ = App.handle_event(mut a, v4_mouse(terminal.MOUSE_SCROLL_UP, 0u8, 10u32, 4u32), [])
+    assert a.scroll_top == 1u64
+    App.set_mouse(mut a, false)
+    let before: Cursor = a.editor.cursor
+    assert App.handle_event(mut a, v4_mouse(terminal.MOUSE_PRESS, 0u8, 5u32, 5u32), []) == Effect.None
+    assert a.editor.cursor == before
+}
+
+test "selection background is drawn without altering text" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert v4_press(mut a, 'a', terminal.MOD_CTRL) == Effect.Redraw
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.row(1u64) == "1 hello"
+    assert std.text.contains(app.ansi_str(), "48;2;34;34;46")
+    assert a.editor.text() == "hello"
+}
+
+test "mouse palette command toggles preference" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert a.mouse
+    assert v4_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "toggle mouse".chars() {
+        let code: u32 = ch
+        assert v4_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v4_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert !a.mouse
+    assert a.message == "Mouse disabled"
+}
+
+test "decoded ctrl+backspace and ctrl+delete bind to word deletion" {
+    let ta = tui.TestApp.new<Msg>(80u16, 24u16)
+    let evs: Vec<terminal.Event> = ta.feed_bytes(b"\x1b[127;5u")
+    assert evs.len() == 1u64
+    let a: App = App.new("f.txt", "alpha beta gamma", 80u64, 24u64)
+    assert v4_press(mut a, terminal.KEY_END, 0u8) == Effect.Redraw
+    assert App.handle_event(mut a, evs[0], []) == Effect.Redraw
+    assert a.editor.text() == "alpha beta "
+    let ta2 = tui.TestApp.new<Msg>(80u16, 24u16)
+    let evs2: Vec<terminal.Event> = ta2.feed_bytes(b"\x1b[3;5~")
+    assert evs2.len() == 1u64
+    assert v4_press(mut a, terminal.KEY_HOME, 0u8) == Effect.Redraw
+    assert App.handle_event(mut a, evs2[0], []) == Effect.Redraw
+    assert a.editor.text() == " beta "
+}
+
+test "ctrl+c does not quit or discard in non-edit modes" {
+    let a: App = App.new("f.txt", "changed", 80u64, 24u64)
+    assert v4_press(mut a, 'x', 0u8) == Effect.Redraw
+    assert v4_press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.ConfirmQuit
+    assert v4_press(mut a, 'c', terminal.MOD_CTRL) == Effect.None
+    assert a.mode is Mode.ConfirmQuit
+    assert v4_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert v4_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    assert v4_press(mut a, 'c', terminal.MOD_CTRL) == Effect.None
+    assert a.mode is Mode.Palette
+    assert a.editor.text() == "xchanged"
+}
