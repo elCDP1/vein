@@ -244,7 +244,8 @@ test "paste never changes the document in review or external dialogs" {
     assert paste_bytes(mut a, "evil") == Effect.None
     assert a.mode is Mode.ExternalChange
     assert a.editor.text() == "xbase"
-    App.offer_recovery(mut a, "journal")
+    let one: Vec<RecoveryItem> = [RecoveryItem { text: "journal", label: "session", file: "" }]
+    App.offer_recoveries(mut a, one)
     assert paste_bytes(mut a, "evil") == Effect.None
     assert a.mode is Mode.Recover
     assert a.editor.text() == "xbase"
@@ -456,7 +457,8 @@ test "other instance flag reserves a banner row" {
 
 test "recovery offer restores or discards journaled text" {
     let a: App = App.new("f.txt", "disk", 80u64, 24u64)
-    App.offer_recovery(mut a, "journal text")
+    let one: Vec<RecoveryItem> = [RecoveryItem { text: "journal text", label: "session", file: "" }]
+    App.offer_recoveries(mut a, one)
     assert a.mode is Mode.Recover
     assert press(mut a, 'x', 0u8) == Effect.None
     assert a.mode is Mode.Recover
@@ -466,7 +468,8 @@ test "recovery offer restores or discards journaled text" {
     assert a.editor.is_dirty()
     assert a.message == "Recovered"
     let b: App = App.new("f.txt", "disk", 80u64, 24u64)
-    App.offer_recovery(mut b, "journal text")
+    let one_b: Vec<RecoveryItem> = [RecoveryItem { text: "journal text", label: "session", file: "" }]
+    App.offer_recoveries(mut b, one_b)
     assert press(mut b, 'd', 0u8) == Effect.ClearJournal
     assert b.mode is Mode.Edit
     assert b.editor.text() == "disk"
