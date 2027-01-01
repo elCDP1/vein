@@ -94,6 +94,18 @@ test "settings.toml parses keys, validates conflicts and keeps defaults" {
     assert parse_settings("[keys]\nfind = 3\n") is Result.Err
     assert parse_settings("[keys]\nfind = \"A\"\n") is Result.Err
     assert parse_settings("unknown = true\n") is Result.Err
+    // Reassignments parse regardless of key order: unbinding the previous
+    // owner later in the same table does not look like a conflict.
+    let swapped: str = "[keys]\nfind = \"Ctrl+G\"\nthemes = \"\"\n"
+    match parse_settings(swapped) {
+        Result.Ok { value: parsed } => {
+            assert keymap_shortcut(parsed.keys, 3u32) == "Ctrl+G"
+            assert keymap_shortcut(parsed.keys, 7u32) == ""
+        }
+        Result.Err { .. } => assert false,
+    }
+    let duplicate: str = "[keys]\nfind = \"Ctrl+G\"\nthemes = \"Ctrl+G\"\n"
+    assert parse_settings(duplicate) is Result.Err
 }
 
 test "transient footer messages expire and restore contextual hints" {

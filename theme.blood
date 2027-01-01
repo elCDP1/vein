@@ -416,6 +416,8 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                         match entries[i].value {
                             toml.Value.Table { entries: key_entries } => {
                                 let seen: Vec<str> = Vec.with_capacity<str>(key_entries.len())
+                                let ids: Vec<u32> = Vec.with_capacity<u32>(key_entries.len())
+                                let raws: Vec<str> = Vec.with_capacity<str>(key_entries.len())
                                 for j in 0..key_entries.len() {
                                     let slug: str = key_entries[j].key
                                     if std.text.ascii_lower_str(slug) != slug {
@@ -433,23 +435,36 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                                     }
                                     match key_entries[j].value {
                                         toml.Value.Str { v } => {
-                                            let raw: str = std.text.trim(v)
-                                            if raw.len() > 0u64 {
-                                                let conflict: u32 = keymap_conflict(result.keys, id, raw)
-                                                if conflict != 0u32 {
-                                                    let other: str = match command_def(conflict) {
-                                                        Option.Some { value: def } => def.slug.clone(),
-                                                        Option.None => "another",
-                                                    }
-                                                    return Result.Err { error: "settings.toml: shortcut for `[keys].${slug}` conflicts with `${other}`" }
-                                                }
-                                            }
-                                            match keymap_set(mut result.keys, id, raw) {
-                                                Result.Ok { .. } => (),
-                                                Result.Err { error } => return Result.Err { error: "settings.toml: `[keys].${slug}`: ${error}" },
-                                            }
+                                            ids.push(id)
+                                            raws.push(std.text.trim(v).clone())
                                         }
                                         _ => return Result.Err { error: "settings.toml: `[keys].${slug}` must be a string" },
+                                    }
+                                }
+                                // Apply every entry before checking conflicts so the
+                                // result does not depend on file order.
+                                for j in 0..ids.len() {
+                                    match keymap_set(mut result.keys, ids[j], raws[j].clone()) {
+                                        Result.Ok { .. } => (),
+                                        Result.Err { error } => return Result.Err { error: "settings.toml: `[keys].${seen[j]}`: ${error}" },
+                                    }
+                                }
+                                let applied: Vec<KeyBinding> = result.keys.clone()
+                                for a in 0..applied.len() {
+                                    if applied[a].bound {
+                                        for b in a + 1u64..applied.len() {
+                                            if applied[b].bound && applied[a].code == applied[b].code && applied[a].mods == applied[b].mods {
+                                                let slug_a: str = match command_def(applied[a].command) {
+                                                    Option.Some { value: def } => def.slug.clone(),
+                                                    Option.None => "another",
+                                                }
+                                                let slug_b: str = match command_def(applied[b].command) {
+                                                    Option.Some { value: def } => def.slug.clone(),
+                                                    Option.None => "another",
+                                                }
+                                                return Result.Err { error: "settings.toml: shortcut for `[keys].${slug_b}` conflicts with `${slug_a}`" }
+                                            }
+                                        }
                                     }
                                 }
                             }
