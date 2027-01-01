@@ -351,10 +351,11 @@ pub struct Settings {
     pub mouse: bool,
     pub review_before_save: bool,
     pub wrap: bool,
+    pub keys: Vec<KeyBinding>,
 }
 
 pub fn default_settings() -> Settings {
-    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false }
+    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false, keys: default_keymap() }
 }
 
 pub fn parse_settings(text: str) -> Result<Settings, str> {
@@ -409,6 +410,50 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                         match entries[i].value {
                             toml.Value.Bool { v } => result.wrap = v,
                             _ => return Result.Err { error: "settings.toml: `wrap` must be a boolean" },
+                        }
+                    }
+                    "keys" => {
+                        match entries[i].value {
+                            toml.Value.Table { entries: key_entries } => {
+                                let seen: Vec<str> = Vec.with_capacity<str>(key_entries.len())
+                                for j in 0..key_entries.len() {
+                                    let slug: str = key_entries[j].key
+                                    if std.text.ascii_lower_str(slug) != slug {
+                                        return Result.Err { error: "settings.toml: `[keys]` names must be lowercase slugs" }
+                                    }
+                                    for s in 0..seen.len() {
+                                        if seen[s] == slug {
+                                            return Result.Err { error: "settings.toml: duplicate key `[keys].${slug}`" }
+                                        }
+                                    }
+                                    seen.push(slug.clone())
+                                    let id: u32 = match command_id_for_slug(slug) {
+                                        Option.Some { value: found } => found,
+                                        Option.None => return Result.Err { error: "settings.toml: unknown command `[keys].${slug}`" },
+                                    }
+                                    match key_entries[j].value {
+                                        toml.Value.Str { v } => {
+                                            let raw: str = std.text.trim(v)
+                                            if raw.len() > 0u64 {
+                                                let conflict: u32 = keymap_conflict(result.keys, id, raw)
+                                                if conflict != 0u32 {
+                                                    let other: str = match command_def(conflict) {
+                                                        Option.Some { value: def } => def.slug.clone(),
+                                                        Option.None => "another",
+                                                    }
+                                                    return Result.Err { error: "settings.toml: shortcut for `[keys].${slug}` conflicts with `${other}`" }
+                                                }
+                                            }
+                                            match keymap_set(mut result.keys, id, raw) {
+                                                Result.Ok { .. } => (),
+                                                Result.Err { error } => return Result.Err { error: "settings.toml: `[keys].${slug}`: ${error}" },
+                                            }
+                                        }
+                                        _ => return Result.Err { error: "settings.toml: `[keys].${slug}` must be a string" },
+                                    }
+                                }
+                            }
+                            _ => return Result.Err { error: "settings.toml: `keys` must be a table" },
                         }
                     }
                     _ => return Result.Err { error: "settings.toml: unknown key `${key}`" },
@@ -513,6 +558,15 @@ pub fn tone_style(def: ThemeDef, lang: Language, tone: syntax.Tone, depth: std.s
         syntax.Tone.Comment => tui.Style { foreground: fg, italic: true, dim: true },
         syntax.Tone.Type => tui.Style { foreground: fg, underline: false },
         _ => tui.Style { foreground: fg },
+    }
+}
+
+pub fn depth_label(depth: std.sys.ColorDepth) -> str {
+    match depth {
+        .Mono => "mono",
+        .C16 => "c16",
+        .C256 => "c256",
+        .Truecolor => "truecolor",
     }
 }
 
