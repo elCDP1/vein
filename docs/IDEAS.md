@@ -28,7 +28,7 @@ the goal is to fit them into a small, discoverable editor.
 | 13 | External change warning and reload | High | Low | v0.2 implemented; v0.5 diff viewer |
 | 14 | Keyboard and mouse selection | High | Medium | v0.4 implemented |
 | 15 | Tabs and recent files in the bar | High | Medium | planned |
-| 16 | Soft wrap and toggleable line numbers | Medium | Low | v0.5 wrap implemented; toggleable numbers planned |
+| 16 | Soft wrap and toggleable line numbers | Medium | Low | v0.5 wrap implemented; line numbers are automatic on wide terminals, toggleable numbers planned |
 | 17 | Line ending detection (LF/CRLF) and encoding | Medium | Low | v0.1/v0.2 implemented |
 | 18 | Crash recovery | Medium | Medium | v0.2 implemented; v0.4 deferred journal |
 | 19 | Theme gallery with preview | Medium | Low | v0.3 implemented |
@@ -40,6 +40,10 @@ the goal is to fit them into a small, discoverable editor.
 | 25 | Secret warnings | Medium | Medium | Later |
 | 26 | Named checkpoints | Medium | Medium | Later |
 | 27 | Saving files that require root | Medium | Medium | Later |
+| 28 | Centralized Settings and persistent customizable keybindings | High | Medium | v0.6 implemented |
+| 29 | Transient footer messages with contextual restoration | High | Low | v0.6 implemented |
+| 30 | Adaptive diff dialog width and two-row footers | Medium | Low | v0.6 implemented |
+| 31 | Mouse wheel in diff/modal dialogs | Medium | Low | v0.6 implemented (official terminal mouse events) |
 
 ## Details of the main ideas
 
@@ -100,10 +104,13 @@ the goal is to fit them into a small, discoverable editor.
 - **Own plugin system:** too much complexity and dependencies; core first.
 - **LSP and smart autocomplete:** useful, but far from v0.1 and expensive.
 
-## Deferred beyond v0.5
+## Deferred beyond v0.6
 
 - Hyprland desktop theme import, bracket closing, validation on save, secret
   warnings, named checkpoints and root-required saves remain planned.
+- Toggleable line-number visibility and a start screen with recent files remain
+  planned; v0.6 added Settings/keybindings, transient messages, adaptive diff
+  dialogs and modal mouse wheel scrolling.
 - Multi-cursor editing, folding, tabs, quick open and plugin lexers remain
   ideas only.
 - Real terminal OSC 52 clipboard interoperability needs manual verification on

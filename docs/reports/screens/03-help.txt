@@ -2,11 +2,12 @@
 1 # Vein ╭────────────────────────────────────────────────────────────────────────────────╮
 2 def gre│                                                                                │
 3     ret│ Shortcuts                                                                      │
-4        │ Ctrl+S  Save - save file                                                       │
-5 alpha =│ Alt+S  Save as - save to another file                                          │
-6 beta = │ Ctrl+F  Find - find text                                                       │
-7 alpha =│ Ctrl+Z  Undo - undo edit                                                       │
-8 print(g│ Ctrl+Y  Redo - redo edit                                                       │
+4        │ Ctrl+P  Commands - open the command menu (search and run actions)              │
+5 alpha =│ Ctrl+S  Save - save file                                                       │
+6 beta = │ Alt+S  Save as - save to another file                                          │
+7 alpha =│ Ctrl+F  Find - find text                                                       │
+8 print(g│ Ctrl+Z  Undo - undo edit                                                       │
+         │ Ctrl+Y  Redo - redo edit                                                       │
          │ Ctrl+Q  Quit - quit editor                                                     │
          │ Ctrl+G  Themes - preview and choose a theme                                    │
          │ Ctrl+R  Reload colors - reload colors.toml and settings.toml                   │
@@ -23,8 +24,6 @@
          │ Ctrl+D  Duplicate line - duplicate the current line or selection               │
          │ Ctrl+/  Toggle comment - comment or uncomment selected lines                   │
          │ Alt+Z  Toggle wrap - wrap long lines visually                                  │
-         │ Alt+Up  Move line up - move the current line or selection up                   │
-         │ ↑↓ Scroll  PgUp/PgDn Page  Home/End  Esc Close  1–22 of 32                     │
+         │ ↑↓ Scroll  PgUp/PgDn Page  Home/End  Esc Close  1–22 of 35                     │
          │                                                                                │
          ╰────────────────────────────────────────────────────────────────────────────────╯
- ↑↓ Scroll  PgUp/PgDn Page  Home/End Ends  Esc Close

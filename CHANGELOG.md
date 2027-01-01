@@ -3,6 +3,59 @@
 All notable changes to Vein are recorded here. The format follows Keep a
 Changelog and the project uses semantic versions.
 
+## [0.6.0-alpha] - 2027-01-01
+
+First alpha with centralized settings, persistent customizable shortcuts,
+transient footer messages and adaptive diff dialogs; no tag or release has
+been published for this version.
+
+### Added
+
+- Centralized `Settings` screen reachable from `Ctrl+P` with Appearance
+  (theme, color depth, custom colors), Behavior (mouse, visual wrap, review
+  before save) and Keyboard (view, assign, unbind, restore one default or all
+  defaults). Settings are validated strictly, persisted atomically with mode
+  0600, and invalid input keeps the previous values.
+- Customizable global shortcuts with persisted `[keys]` in `settings.toml`:
+  rebind, swap on conflict, unbind (the action stays in Commands/Help), restore
+  one default or all defaults. Defaults are preserved; unsupported chords,
+  invalid syntax and duplicate conflicts are rejected. Commands, F1 help and
+  the footer show effective shortcuts.
+- Transient footer messages using the monotonic clock and the existing event
+  loop: normal messages 3 s, recoverable errors/warnings 5 s, new messages
+  replace and restart the timer, expiry restores contextual hints. Persistent
+  file-integrity warnings remain visible.
+- Adaptive `Review changes` and `External changes` dialogs: wider text/code
+  area, separated key/action hints, one footer row when it fits and two rows on
+  narrow terminals, at 40, 50, 60, 80 and 120 columns plus low heights and
+  resizes. Colors, borders, diff content and the Myers algorithm are unchanged;
+  Git is not used.
+- Modal dialogs draw their own footer, removing duplicate editor-footer
+  shortcuts behind Help, Settings, Themes, Recovery, Palette, review and
+  external-change dialogs. Persistent messages stay visible.
+- Mouse wheel scrolling in diff dialogs and modal lists (Commands, Themes,
+  Recovery, Settings, Help) through the official terminal mouse events, with
+  `mouse = false` respected. No ANSI parser, FFI or syscall was added.
+- Tests for expiry, replacement, restoration, settings validation/persistence,
+  keybinding conflicts/swap/unbind/restore, adaptive widths/heights/resizes,
+  modal mouse and footer deduplication; PTY coverage for the real binary
+  (416 checks) and regenerated screen captures.
+
+### Changed
+
+- `App.flash_message`/`expire_message` use the monotonic clock; the event loop
+  wakes at the message deadline and redraws when a transient message expires.
+- Settings writes use the existing atomic settings writer and preserve other
+  keys; keymap assignments parse regardless of table order.
+- Footer rendering now suppresses duplicate shortcut rows for dialogs that
+  render their own, while still showing messages.
+
+### Fixed
+
+- Modal footers no longer duplicate the actions shown inside Help, Settings,
+  Themes, Recovery, review or external-change dialogs.
+- Settings mode no longer shows the generic quit/discard footer.
+
 ## [0.5.0-alpha] - 2027-01-01
 
 First alpha prepared; no tag or release has been published for this version.

@@ -1,0 +1,25 @@
+ /tmp/vein-capture-00000000/sample.py [Python]                                       LF Ln 1, Col 1
+1 # Vein sample
+2 def greet(name):
+3     return f"hello {name}"
+4
+5 al╭──────────────────────────────────────────────────────────────────────────────────────────╮
+6 be│                                                                                          │
+7 al│ Settings                                                                                 │
+8 pr│ Appearance                   Behavior                     Keyboard                       │
+    │ › Save                     Ctrl+S       default Ctrl+S                                   │
+    │   Save as                  Alt+S        default Alt+S                                    │
+    │   Find                     Ctrl+F       default Ctrl+F                                   │
+    │   Undo                     Ctrl+Z       default Ctrl+Z                                   │
+    │   Redo                     Ctrl+Y       default Ctrl+Y                                   │
+    │   Quit                     Ctrl+Q       default Ctrl+Q                                   │
+    │   Themes                   Ctrl+G       default Ctrl+G                                   │
+    │   Reload colors            Ctrl+R       default Ctrl+R                                   │
+    │   Go to line               Ctrl+L       default Ctrl+L                                   │
+    │   Replace                  unbound      default unbound                                  │
+    │   Select all               Ctrl+A       default Ctrl+A                                   │
+    │   Indent selection         Tab          default Tab                                      │
+    │ Ctrl+G is already used by Themes (Ctrl+G)                                                │
+    │ U Unbind other   S Swap   Esc Cancel                                                     │
+    │                                                                                          │
+    ╰──────────────────────────────────────────────────────────────────────────────────────────╯

@@ -283,10 +283,11 @@ test "header shows language, Ln Col, EOL and contextual footers adapt" {
     App.show_external_change(mut ext, true, "new")
     let e1 = tui.TestApp.new<Msg>(80u16, 24u16)
     e1.draw { mut v => draw(ext, mut v) }
+    assert e1.contains("R Reload")
+    assert e1.contains("K Keep mine")
+    assert e1.contains("Esc Cancel")
     let foot1: str = e1.row(23u64)
-    assert foot1.contains("R Reload")
-    assert foot1.contains("K Keep mine")
-    assert foot1.contains("Esc Cancel")
+    assert !foot1.contains("R Reload")
     assert !foot1.contains("Ctrl+S")
 
     let fin: App = App.new("f.txt", "old", 80u64, 24u64)
@@ -305,19 +306,21 @@ test "header shows language, Ln Col, EOL and contextual footers adapt" {
     App.offer_recoveries(mut rec, items)
     let e3 = tui.TestApp.new<Msg>(80u16, 24u16)
     e3.draw { mut v => draw(rec, mut v) }
+    assert e3.contains("R Restore")
+    assert e3.contains("D Discard")
+    assert e3.contains("Esc Keep")
     let foot3: str = e3.row(23u64)
-    assert foot3.contains("R Restore")
-    assert foot3.contains("D Discard")
-    assert foot3.contains("Esc Keep")
+    assert !foot3.contains("R Restore")
 
     let th: App = App.new("f.txt", "old", 80u64, 24u64)
     let _ = dt_press(mut th, 'g', terminal.MOD_CTRL)
     let e4 = tui.TestApp.new<Msg>(80u16, 24u16)
     e4.draw { mut v => draw(th, mut v) }
+    assert e4.contains("Enter Apply")
+    assert e4.contains("Esc Cancel")
     let foot4: str = e4.row(23u64)
-    assert foot4.contains("↑↓ Preview")
-    assert foot4.contains("Enter Apply")
-    assert foot4.contains("Esc Cancel")
+    assert !foot4.contains("Enter Apply")
+    assert !foot4.contains("Esc Cancel")
 
     let pal: App = App.new("f.txt", "old", 80u64, 24u64)
     let _ = dt_press(mut pal, 'p', terminal.MOD_CTRL)

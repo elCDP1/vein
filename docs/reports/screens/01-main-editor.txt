@@ -27,4 +27,4 @@
 
 
 
- Ctrl+S Save  Ctrl+P Palette  Ctrl+Q Quit  Ctrl+F Find  Ctrl+Z Undo  Ctrl+Y Redo  Ctrl+C Copy
+ Ctrl+S Save  Ctrl+P Commands  Ctrl+Q Quit  Ctrl+F Find  Ctrl+Z Undo  Ctrl+Y Redo  Ctrl+C Copy

@@ -375,3 +375,34 @@ Status labels used in this document:
     normal load flow and its existing controls (S2, S5). No argument is
     executed or passed to a shell.
 - sinks: standard output, file loading through the normal path.
+
+## v0.6 updates
+
+- Settings and keybindings are parsed with the existing strict TOML limits and
+  writer. `[keys]` entries are validated as supported chords and checked for
+  duplicates before acceptance; invalid or conflicting files are not written
+  over valid ones. `settings.toml` is replaced through a temporary file, sync
+  and rename with mode 0600, and symlinked/non-regular targets are rejected.
+  `[keys]` only changes command dispatch; it cannot introduce new commands or
+  execute file content.
+- Conflict resolution is explicit and bounded: unbind the previous owner or
+  swap the two shortcuts, with `Esc` cancelling. An unbound command remains in
+  the command table and Help, so no action becomes unreachable. Restore defaults
+  is explicit and rewrites the same validated settings file.
+- Transient footer expiry uses the monotonic clock and the existing event loop;
+  it only clears transient text. Persistent integrity warnings keep
+  `message_until == 0` and are not expired. A new transient message replaces
+  the old one and restarts its deadline.
+- Adaptive diff dialogs change layout/width and clipping only. Diff content,
+  limits, sanitization and the no-Git/no-FFI constraint are unchanged. The
+  two-row footer is a layout decision shared by drawing and input handling.
+- Mouse wheel scrolling in diffs and modal lists reuses parsed terminal mouse
+  events and existing geometry; it does not add an ANSI parser, FFI or syscall.
+  Mouse disabled suppresses mouse effects, and coordinates remain bounded by
+  list/document geometry.
+- Tests and evidence: `v06_tests.blood`, `config_tests.blood`,
+  `usability_tests.blood`, `tests/pty_e2e.py` and regenerated PTY captures in
+  `docs/reports/screens/`. The security review found no unresolved high
+  findings; residual risks remain the trusted environment/config/state paths,
+  the recheck-to-rename window without compare-and-swap, and operator-privileged
+  terminal access documented under v0.5.

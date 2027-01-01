@@ -71,3 +71,6 @@ then `main` is merged into `linux`.
 - `docs/THREAT_MODEL.md`: assets, surfaces and controls with their status.
 - `.agents/skills/vein-ui/SKILL.md`: interface rules before changing UI.
 - `.agents/SKILLS.md`: local skills and how to install and verify them.
+- `INSTALLATION.md`: build/install/use/uninstall tutorial for Linux x86_64.
+- `docs/reports/2027-01-01-v0.6.md`: v0.6 verification, security review and
+  limitations (create/update it when closing a v0.6 task).

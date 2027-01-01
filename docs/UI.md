@@ -318,3 +318,42 @@ $ █
 - Dialogs have no extra blank lines (`gap: 0`); overlays stay compact.
 - Settings: `review_before_save = true` (default) and `wrap = false` besides
   `theme`, `depth` and `mouse`; strict TOML validation remains.
+
+## v0.6 interface additions
+
+- Footer messages are transient: normal messages (`Saved`, `Save cancelled`,
+  `Replace cancelled`) disappear after 3 s, while recoverable errors and
+  warnings (`Save failed`, `Settings not saved`, recovery problems) remain for
+  5 s. A new message replaces the previous text and restarts the timer. On
+  expiry the contextual shortcuts return. Persistent integrity warnings
+  (`message_until == 0`) never expire. Timing uses the monotonic clock and the
+  existing event loop; the interface never blocks on a timer.
+- `Review changes` and `File changed on disk` use the shared adaptive diff
+  dialog. The dialog grows with the terminal up to 140 columns, gives text/code
+  rows the remaining width, separates navigation hints from actions, and uses
+  two footer rows on narrow terminals (for example 40–65 columns). At 40, 50,
+  60, 80 and 120 columns, and at low heights or after resize, content stays
+  inside the screen and actions remain visible. Colors, borders, diff content,
+  hunk navigation and the Myers algorithm are unchanged.
+- Modal dialogs draw their own footer: Help, Settings, Themes, Recovery, Palette,
+  review and external-change dialogs show their shortcuts inside the dialog.
+  The editor footer is suppressed for those modes so actions are not duplicated,
+  while persistent messages still occupy the footer. Confirmations and text
+  prompts keep their footer because their dialogs do not render one.
+- `Ctrl+P` opens the Commands menu; `Settings` is a first-class command with
+  three tabs: Appearance, Behavior and Keyboard. Appearance lists theme,
+  color depth and custom colors; Behavior lists mouse, wrap and review-before
+  save; Keyboard lists every command with its effective shortcut, default and
+  `unbound` state. `Enter` assigns, `Del` unbinds, `R` restores one default and
+  the final row restores all defaults. Tab switches sections and the dialog
+  footer shows the current action keys.
+- Shortcut capture accepts chords with Ctrl/Alt/Shift and function/special
+  keys, rejects bare printable keys and unsupported modifiers, and reports
+  conflicts with `U Unbind other`, `S Swap` and `Esc Cancel`. Swapping or
+  unbinding applies immediately and persists; an unbound action remains in
+  Commands and Help.
+- Mouse wheel scrolls diff content and modal lists; clicks/hovers still work.
+  With `mouse = false`, mouse events are ignored, including in dialogs.
+- Captures `16`–`22` in `docs/reports/screens/` show the Settings tabs, a
+  keybinding conflict, a temporary footer message, a narrow save review with
+  two footer rows and the restored shortcuts after expiry.

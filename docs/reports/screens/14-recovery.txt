@@ -17,14 +17,3 @@
                           │ ↑↓ Select   R Restore   D Discard   Esc Keep │
                           │                                              │
                           ╰──────────────────────────────────────────────╯
-
-
-
-
-
-
-
-
-
-
- ↑↓ Select  R Restore  D Discard  Esc Keep

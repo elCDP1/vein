@@ -7,4 +7,4 @@ alpha = 1
 beta = 2
 alpha = alpha + beta
 print(greet("world"))
- Ctrl+S Save Ctrl+P Palette Ctrl+Q Quit
+ Ctrl+S Save Ctrl+Q Quit

@@ -4,27 +4,26 @@
 165 line 165
 166 line 166
 167 line 167
-168 line╭──────────────────────────────────────────────────────────────────────────────────╮
-169 line│                                                                                  │
-170 line│ Review changes                                                                   │
-171 line│ 2 removed, 2 added   hunk 2/2                                                    │
-172 line│   4   4   line 4                                                                 │
-173 line│ @@ -187,7 +187,7 @@                                                              │
-174 line│ 187 187   line 187                                                               │
-175 line│ 188 188   line 188                                                               │
-176 line│ 189 189   line 189                                                               │
-177 line│ 190     - line 190                                                               │
-178 line│     190 + ?line 190                                                              │
-179 line│ 191 191   line 191                                                               │
-180 line│ 192 192   line 192                                                               │
-181 line│ 193 193   line 193                                                               │
-182 line│ ↑↓ Scroll  PgUp/PgDn Page  Tab Hunk  Y Save  N Cancel  Esc Cancel                │
-183 line│                                                                                  │
-184 line╰──────────────────────────────────────────────────────────────────────────────────╯
+16╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+16│                                                                                              │
+17│ Review changes                                                                               │
+17│ 2 removed, 2 added   hunk 2/2                                                                │
+17│   4   4   line 4                                                                             │
+17│ @@ -187,7 +187,7 @@                                                                          │
+17│ 187 187   line 187                                                                           │
+17│ 188 188   line 188                                                                           │
+17│ 189 189   line 189                                                                           │
+17│ 190     - line 190                                                                           │
+17│     190 + ?line 190                                                                          │
+17│ 191 191   line 191                                                                           │
+18│ 192 192   line 192                                                                           │
+18│ 193 193   line 193                                                                           │
+18│ ↑↓ Scroll  PgUp/PgDn Page  Tab Hunk  Y Save  N Cancel  Esc Cancel                            │
+18│                                                                                              │
+18╰──────────────────────────────────────────────────────────────────────────────────────────────╯
 185 line 185
 186 line 186
 187 line 187
 188 line 188
 189 line 189
 190 ?line 190
- Y Save  N Cancel  Esc Cancel

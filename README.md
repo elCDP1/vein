@@ -11,18 +11,22 @@ it is hard to lose or break a file with Vein.
 
 ## Screenshot
 
-Real plain-text screen captures of the `vein 0.5.0-alpha` binary are in
+Real plain-text screen captures of the `vein 0.6.0-alpha` binary are in
 [`docs/reports/screens/`](docs/reports/screens/) (main editor, command palette,
 help, find, save-review hunks, external change, themes, integrated terminal,
-confirmations, replace, go-to-line, recovery and basic mode). They are produced
-from actual PTY output by `python3 tests/capture_screens.py ./vein`.
+confirmations, replace, go-to-line, recovery, basic mode, Settings sections,
+a keybinding conflict, a temporary footer message, a narrow save review and
+the restored shortcuts after the message expires).
+They are produced from actual PTY output by
+`python3 tests/capture_screens.py ./vein` and are regenerated from the built
+binary.
 
 ## Status
 
 No release has been published yet and no release tags exist. The package
-version in `package.blood` is `0.5.0-alpha`; v0.2 through v0.5 are implemented
-on `main` and `linux` and remain unreleased (see `CHANGELOG.md`). The first
-alpha binary is built from the `linux` branch.
+version in `package.blood` is `0.6.0-alpha`; v0.2 through v0.6 are implemented
+on `main` and `linux` and remain unreleased (see `CHANGELOG.md`). The alpha
+binary is built from the `linux` branch.
 
 ### Implemented (v0.1)
 
@@ -146,6 +150,40 @@ alpha binary is built from the `linux` branch.
 - CLI: `vein --version` prints `vein 0.5.0-alpha`; `vein --help` prints usage
   and options.
 
+### Implemented (v0.6, unreleased: 0.6.0-alpha)
+
+- Centralized `Settings` screen reachable from `Ctrl+P`: Appearance (theme,
+  color depth, custom colors), Behavior (mouse, visual wrap, review before
+  save) and Keyboard (view, assign, unbind, restore one default or all
+  defaults). Changes are validated and persisted to `settings.toml` atomically
+  with mode 0600; invalid input keeps the previous values and shows an error.
+- Customizable global keybindings: rebind, swap on conflict, unbind an action
+  (it stays available in Commands/Help), restore a single default or all
+  defaults, and persist the full keymap between sessions. Defaults are kept;
+  unsupported chords, invalid syntax and duplicate conflicts are rejected.
+  The Commands menu, F1 help and footer show effective shortcuts.
+- Transient footer messages: normal messages expire after 3 s, recoverable
+  errors/warnings after 5 s, using the monotonic clock and the existing event
+  loop. A new message replaces the old one and restarts the timer; expiry
+  restores contextual shortcuts. Persistent file-integrity warnings remain
+  visible.
+- Adaptive `Review changes` / `External changes` dialogs: wider text/code area,
+  separated key and action hints, one row when everything fits and two rows on
+  narrow terminals, tested at 40, 50, 60, 80 and 120 columns, low heights and
+  resizes. Colors, borders and diff rendering are unchanged; the Myers algorithm
+  and the no-Git limitation are unchanged.
+- Modal dialogs draw their own footer, so the editor footer no longer duplicates
+  shortcut text behind Help, Settings, Themes, Recovery, Palette, review or
+  external-change dialogs. Important persistent messages remain visible.
+- Mouse wheel scrolling in the diff dialogs and in modal lists (Commands,
+  Themes, Recovery, Settings, Help), with mouse disabled respected. This uses
+  the official Blood/terminal mouse events; no ANSI parser, FFI or syscall was
+  added.
+- Tests for transient expiry/replacement/restoration, settings validation and
+  persistence, keybinding conflicts/swap/unbind/restore, adaptive widths and
+  low heights, modal mouse and footer duplication. `tests/pty_e2e.py` covers
+  the real binary end to end (416 checks).
+
 ### Planned (not implemented yet)
 
 - Hyprland desktop theme import and bracket closing.
@@ -166,7 +204,8 @@ alpha binary is built from the `linux` branch.
 
 ## Installation
 
-The editable program lives on the `linux` branch:
+The full tutorial is in [INSTALLATION.md](INSTALLATION.md). In short, the
+editable program lives on the `linux` branch:
 
 ```sh
 git clone -b linux https://github.com/elCDP1/vein.git
@@ -175,6 +214,9 @@ blood build
 ```
 
 The output binary is `vein` in the repository root. It is ignored by Git.
+[Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) must be
+installed and pinned; see `INSTALLATION.md` for checksummed installation, PATH
+setup for Bash/Fish, usage, updates and uninstallation.
 
 ## Usage
 
@@ -205,12 +247,16 @@ Vein reads two optional TOML files from `$VEIN_CONFIG_DIR`, else
 - `colors.toml` (read by Vein, never written, limit 256 KiB): optional
   `[interface]` and `[language.NAME]` `#RRGGBB` colors; adds the `Custom`
   theme. Unknown keys and bad colors reject the whole file.
-- `settings.toml` (limit 4 KiB, written atomically with mode 0600 when a theme
-  is applied): `theme` selects a built-in or `Custom` theme; `depth` is
+- `settings.toml` (limit 4 KiB, written atomically with mode 0600 whenever a
+  setting changes): `theme` selects a built-in or `Custom` theme; `depth` is
   `auto`, `mono`, `c16`, `c256` or `truecolor`; `mouse` (default `true`),
   `review_before_save` (default `true`) and `wrap` (default `false`) control
-  mouse input, the save-review dialog and visual wrapping. Unknown keys are
-  rejected.
+  mouse input, the save-review dialog and visual wrapping. A `[keys]` table
+  overrides global command shortcuts (for example `save = "Ctrl+G"`); empty
+  values unbind an action, defaults are restored with `R`, and all defaults
+  with the final Keyboard row. Unknown keys, invalid shortcuts, duplicate
+  conflicts and wrong types reject the whole file. Missing keys keep their
+  defaults.
 
 Symlinked or non-regular configuration files are rejected, and invalid files
 show an error while keeping the previous palette. `colors.toml` example:
@@ -268,8 +314,23 @@ type = "#8be9fd"
 | `Esc` | Close the top prompt or dialog; inside the terminal panel it goes to the shell |
 | Mouse | Click to place the cursor, drag to select, wheel to scroll (when `mouse = true`) |
 
+Shortcuts are configurable from `Ctrl+P` → `Settings` → `Keyboard`. Defaults
+are preserved; a new shortcut is checked against unsupported chords, invalid
+syntax and existing conflicts. On a conflict the dialog offers to unbind the
+other action or swap the two shortcuts, and `Esc` cancels without changing
+anything. An unbound action remains available in Commands and F1 help. Every
+change is written to `settings.toml` atomically (temporary file, sync, rename,
+mode 0600) and reloaded on the next start. `R` restores one default and the
+last row restores all defaults.
+
 The confirmation dialog for unsaved changes uses `Y` (save and quit), `N`
 (discard and quit) and `Esc` (cancel). Other keys in the dialog do nothing.
+
+Diff dialogs use the available width (up to 140 columns) and allocate as much
+room as possible to text/code. On narrow terminals the footer uses two rows:
+navigation on one row and actions on the other. Modal dialogs draw their own
+shortcut row, so the editor footer is not duplicated behind them. Persistent
+integrity warnings stay visible even when a dialog is open.
 
 - Crash recovery dialog: `↑↓` select, `R` restore, `D` discard, `Esc` keep.
 - External change dialog: scroll with arrows/page/home/end, `Tab`/`Shift+Tab`
@@ -295,7 +356,7 @@ python3 tests/pty_e2e.py ./vein
 sequences and random text round-trips).
 
 `tests/pty_e2e.py ./vein` runs the real binary in a pseudoterminal with a
-built-in screen reconstruction (386 checks). It covers empty and missing files,
+built-in screen reconstruction (416 checks). It covers empty and missing files,
 UTF-8, CRLF, no final newline, long lines and horizontal scroll, a 20000-line
 file, unreadable and read-only directories, binary and invalid UTF-8 files,
 small terminals, resizing, `Ctrl+Q`, the quit dialog, save as, find, symlinks,
@@ -305,20 +366,24 @@ per-session journals, multiple recoveries, syntax highlighting, custom colors,
 theme preview/apply/save, reload colors, invalid configuration, rejected
 symlinked configuration, selection, clipboard and OSC 52, mouse, replace,
 auto-indent, deferred journal and signal flush, 300-case fuzz, save-review and
-external-change diff scrolling and hunks, help, find counters and case toggle,
-line actions, wrap and settings, the integrated terminal panel (keys, resize,
-scrollback, escape filtering, confirmations, reaping and disk-change warning),
-advisory session locks and recovery transfer, and CLI `--version`/`--help`. It
-uses only files under the system temporary directory and requires Python 3 on
-a POSIX system.
+external-change diff scrolling and hunks, adaptive widths and narrow footer
+rows, help, find counters and case toggle, line actions, wrap, Settings and
+keybinding persistence/conflicts/restore, temporary footer expiry, modal mouse
+and wheel scrolling, the integrated terminal panel (keys, resize, scrollback,
+escape filtering, confirmations, reaping and disk-change warning), advisory
+session locks and recovery transfer, and CLI `--version`/`--help`. It uses only
+files under the system temporary directory and requires Python 3 on a POSIX
+system. `tests/capture_screens.py ./vein docs/reports/screens` regenerates the
+real PTY captures committed under `docs/reports/screens/`.
 
 On `main` (no binary): `blood check`, `blood test`, `blood lint`.
 
 ## Architecture
 
 - `main` holds the pure core: buffer, cursor, editing, undo/redo, find,
-  language detection, highlight cache, themes and strict TOML parsing,
-  application state, key handling, UI drawing and their tests. It has no
+  language detection, highlight cache, themes, strict TOML parsing, keymap
+  normalization/conflict resolution, application state, transient footer timing,
+  diff computation/caching, UI drawing and their tests. It has no
   operating-system code.
 - `linux` adds `main.blood` (entry point, CLI flags and terminal loop),
   `save.blood` (safe file loading, saving and recovery journals),
@@ -343,6 +408,9 @@ See `docs/ARQUITECTURA.md` and `docs/UI.md` for details.
   benchmark (implemented, unreleased).
 - v0.5: diff review, usability, integrated terminal panel and `0.5.0-alpha`
   (implemented, unreleased).
+- v0.6: centralized Settings, persistent customizable keybindings with conflict
+  resolution, transient footer messages, adaptive diff dialogs and modal mouse
+  (implemented, unreleased: `0.6.0-alpha`).
 - Later: TOML/JSON/YAML validation on save, secret warnings, named checkpoints,
   saving files that require root (planned).
 
@@ -358,8 +426,12 @@ See `ROADMAP.md` for details and `docs/IDEAS.md` for evaluated ideas.
 - `docs/ARQUITECTURA.md`: what goes in `main` and what goes in `linux`.
 - `docs/THREAT_MODEL.md`: assets, surfaces and controls with status.
 - `docs/reports/2027-01-01-v0.3.md`: final v0.3 and integrity report.
+- `INSTALLATION.md`: independent build/install/use/uninstall tutorial for Linux
+  x86_64 with Blood 0.0.28.
 - `docs/reports/2027-01-01-v0.5.md`: v0.5 verification, security review and
   limitations report.
+- `docs/reports/2027-01-01-v0.6.md`: v0.6 verification, security review and
+  limitations report (created with this version).
 - `.agents/SKILLS.md`: local skills and how to install and verify them.
 
 ## License

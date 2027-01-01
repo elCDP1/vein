@@ -20,11 +20,3 @@
                 │ ↑↓ Choose   Enter Apply   Esc Cancel                             │
                 │                                                                  │
                 ╰──────────────────────────────────────────────────────────────────╯
-
-
-
-
-
-
-
- ↑↓ Preview  Enter Apply  Esc Cancel

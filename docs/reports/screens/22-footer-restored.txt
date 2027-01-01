@@ -1,0 +1,30 @@
+ /tmp/vein-capture-00000000/message.txt [Text]                                       LF Ln 1, Col 2
+1 Xalpha
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Ctrl+S Save  Ctrl+P Commands  Ctrl+Q Quit  Ctrl+F Find  Ctrl+Z Undo  Ctrl+Y Redo  Ctrl+C Copy
