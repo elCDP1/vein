@@ -27,10 +27,16 @@ pub enum Mode {
     Replace,
     Help,
     TerminalConfirm,
+    Settings,
 }
 
 /// Package version reported by `vein --version`.
-pub const VERSION: str = "0.5.0-alpha"
+pub const VERSION: str = "0.6.0-alpha"
+
+/// Footer confirmations stay visible for three seconds.
+pub const MESSAGE_OK_NS: u64 = 3000000000u64
+/// Recoverable errors and warnings stay visible for five seconds.
+pub const MESSAGE_ERROR_NS: u64 = 5000000000u64
 
 /// Maximum raw bytes accepted from an OSC 52 clipboard reply. Larger replies
 /// are rejected and the internal clipboard fallback is used.
@@ -55,6 +61,7 @@ pub enum Effect {
     RequestClipboard,
     OpenTerminal,
     CloseTerminal,
+    SaveSettings,
 }
 
 pub struct App {
@@ -67,6 +74,21 @@ pub struct App {
     pub scroll_left: u64,
     pub message: str,
     pub message_is_error: bool,
+    pub message_until: u64,
+    pub clock_ns: u64,
+    pub depth_setting: str,
+    pub terminal_depth: std.sys.ColorDepth,
+    pub keys: Vec<KeyBinding>,
+    pub settings_section: u8,
+    pub settings_index: u64,
+    pub settings_scroll: u64,
+    pub settings_capture: u32,
+    pub settings_conflict: u32,
+    pub settings_pending_shortcut: str,
+    pub settings_conflict_shortcut: str,
+    pub settings_note: str,
+    pub settings_note_error: bool,
+    pub themes_from_settings: bool,
     pub prompt: str,
     pub find_query: str,
     pub find_fresh: bool,
@@ -132,6 +154,121 @@ pub struct App {
     quit_now: bool,
 }
 
+@derive(Copy)
+pub struct UiBox {
+    pub x: u64,
+    pub y: u64,
+    pub w: u64,
+    pub h: u64,
+}
+
+pub struct ListGeom {
+    pub x: u64,
+    pub y: u64,
+    pub w: u64,
+    pub h: u64,
+    pub inner_x: u64,
+    pub inner_y: u64,
+    pub inner_w: u64,
+    pub first_row_y: u64,
+    pub rows_visible: u64,
+    pub start: u64,
+}
+
+pub fn dialog_width(screen_w: u64, max_w: u64) -> u64 {
+    if screen_w > max_w + 4u64 {
+        max_w
+    } else if screen_w > 8u64 {
+        screen_w - 4u64
+    } else {
+        screen_w
+    }
+}
+
+pub fn overlay_box(a: App, w: u64, content_lines: u64) -> UiBox {
+    let ww: u64 = if w > a.width { a.width } else { w }
+    let h: u64 = content_lines + 4u64
+    let x: u64 = if a.width > ww { (a.width - ww) / 2u64 } else { 0u64 }
+    let y: u64 = if a.height > h { (a.height - h) / 2u64 } else { 0u64 }
+    UiBox { x, y, w: ww, h }
+}
+
+pub fn App.palette_geom(a: App) -> ListGeom {
+    let dlg_w: u64 = dialog_width(a.width, 76u64)
+    let total: u64 = a.palette_matches.len()
+    let base_rows: u64 = if a.height > 6u64 { a.height - 6u64 } else { 1u64 }
+    let max_rows: u64 = if total <= base_rows {
+        base_rows
+    } else if base_rows > 2u64 {
+        base_rows - 2u64
+    } else {
+        base_rows
+    }
+    let rows_visible: u64 = if total < max_rows { total } else { max_rows }
+    let start: u64 = if rows_visible > 0u64 && a.palette_index >= rows_visible {
+        a.palette_index - rows_visible + 1u64
+    } else {
+        0u64
+    }
+    let content: u64 = if total == 0u64 {
+        3u64
+    } else {
+        2u64 + (if start > 0u64 { 1u64 } else { 0u64 }) + rows_visible + (if start + rows_visible < total { 1u64 } else { 0u64 })
+    }
+    let b: UiBox = overlay_box(a, dlg_w, content)
+    let inner_x: u64 = b.x + 2u64
+    let inner_y: u64 = b.y + 2u64
+    let inner_w: u64 = if b.w > 4u64 { b.w - 4u64 } else { 1u64 }
+    let first_row_y: u64 = inner_y + 2u64 + (if total > 0u64 && start > 0u64 { 1u64 } else { 0u64 })
+    ListGeom { x: b.x, y: b.y, w: b.w, h: b.h, inner_x, inner_y, inner_w, first_row_y, rows_visible, start }
+}
+
+pub fn App.themes_geom(a: App) -> ListGeom {
+    let dlg_w: u64 = dialog_width(a.width, 68u64)
+    let max_list: u64 = if a.height > 20u64 { 6u64 } else if a.height > 14u64 { 3u64 } else { 2u64 }
+    let preview_rows: u64 = if a.height > 20u64 { 6u64 } else if a.height > 14u64 { 3u64 } else { 1u64 }
+    let preview_drawn: u64 = if preview_rows < a.preview_lines.len() { preview_rows } else { a.preview_lines.len() }
+    let shown: u64 = if a.themes.len() < max_list { a.themes.len() } else { max_list }
+    let start: u64 = if a.theme_selection >= max_list { a.theme_selection - max_list + 1u64 } else { 0u64 }
+    let content: u64 = 1u64 + shown + 1u64 + preview_drawn + 1u64
+    let b: UiBox = overlay_box(a, dlg_w, content)
+    let inner_x: u64 = b.x + 2u64
+    let inner_y: u64 = b.y + 2u64
+    let inner_w: u64 = if b.w > 4u64 { b.w - 4u64 } else { 1u64 }
+    ListGeom { x: b.x, y: b.y, w: b.w, h: b.h, inner_x, inner_y, inner_w, first_row_y: inner_y + 1u64, rows_visible: shown, start }
+}
+
+pub fn App.recover_geom(a: App) -> ListGeom {
+    let dlg_w: u64 = dialog_width(a.width, 48u64)
+    let count: u64 = a.recoveries.len()
+    let max_list: u64 = if a.height > 20u64 { 6u64 } else if a.height > 14u64 { 3u64 } else { 2u64 }
+    let shown: u64 = if count < max_list { count } else { max_list }
+    let start: u64 = if a.recovery_index >= max_list { a.recovery_index - max_list + 1u64 } else { 0u64 }
+    let content: u64 = 1u64
+        + shown
+        + (if count > 1u64 { 1u64 } else { 0u64 })
+        + (if count > 0u64 && a.recovery_index < count { 1u64 } else { 0u64 })
+        + (if a.message.len() > 0u64 { 1u64 } else { 0u64 })
+        + 1u64
+    let b: UiBox = overlay_box(a, dlg_w, content)
+    let inner_x: u64 = b.x + 2u64
+    let inner_y: u64 = b.y + 2u64
+    let inner_w: u64 = if b.w > 4u64 { b.w - 4u64 } else { 1u64 }
+    ListGeom { x: b.x, y: b.y, w: b.w, h: b.h, inner_x, inner_y, inner_w, first_row_y: inner_y + 1u64, rows_visible: shown, start }
+}
+
+pub fn App.settings_geom(a: App) -> ListGeom {
+    let dlg_w: u64 = dialog_width(a.width, 92u64)
+    let displayed: u64 = if a.settings_section == 2u8 { App.settings_visible_rows(a) } else { 3u64 }
+    let content: u64 = 2u64 + displayed + 2u64
+    let b: UiBox = overlay_box(a, dlg_w, content)
+    let inner_x: u64 = b.x + 2u64
+    let inner_y: u64 = b.y + 2u64
+    let inner_w: u64 = if b.w > 4u64 { b.w - 4u64 } else { 1u64 }
+    let start: u64 = if a.settings_section == 2u8 { a.settings_scroll } else { 0u64 }
+    ListGeom { x: b.x, y: b.y, w: b.w, h: b.h, inner_x, inner_y, inner_w, first_row_y: inner_y + 2u64, rows_visible: displayed, start }
+}
+
 priv fn preview_sample() -> Vec<str> {
     let lines: Vec<str> = [
         "// theme preview sample",
@@ -171,6 +308,21 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         scroll_left: 0u64,
         message: "",
         message_is_error: false,
+        message_until: 0u64,
+        clock_ns: 0u64,
+        depth_setting: "auto",
+        terminal_depth: .Truecolor,
+        keys: default_keymap(),
+        settings_section: 0u8,
+        settings_index: 0u64,
+        settings_scroll: 0u64,
+        settings_capture: 0u32,
+        settings_conflict: 0u32,
+        settings_pending_shortcut: "",
+        settings_conflict_shortcut: "",
+        settings_note: "",
+        settings_note_error: false,
+        themes_from_settings: false,
         prompt: "",
         find_query: "",
         find_fresh: true,
@@ -256,6 +408,123 @@ pub fn App.set_depth(mut a: App, depth: std.sys.ColorDepth) {
     a.depth = depth
 }
 
+/// Applies the configured depth string (`auto` uses the terminal depth) and
+/// remembers the raw setting for Settings and persistence.
+pub fn App.set_depth_setting(mut a: App, setting: str, terminal_depth: std.sys.ColorDepth) {
+    a.terminal_depth = terminal_depth
+    let d: str = std.text.ascii_lower_str(std.text.trim(setting))
+    if d == "auto" {
+        a.depth_setting = "auto"
+        a.depth = terminal_depth
+        return
+    }
+    match parse_depth(d) {
+        Option.Some { value: depth } => {
+            a.depth_setting = d
+            a.depth = depth
+        }
+        Option.None => {
+            a.depth_setting = "auto"
+            a.depth = terminal_depth
+        },
+    }
+}
+
+pub fn App.set_terminal_depth(mut a: App, terminal_depth: std.sys.ColorDepth) {
+    a.terminal_depth = terminal_depth
+    if a.depth_setting == "auto" {
+        a.depth = terminal_depth
+    }
+}
+
+pub fn App.next_depth_setting(setting: str) -> str {
+    match setting {
+        "auto" => "truecolor",
+        "truecolor" => "c256",
+        "c256" => "c16",
+        "c16" => "mono",
+        _ => "auto",
+    }
+}
+
+/// Updates App's monotonic clock from `host.now()` before handling input.
+pub fn App.set_clock(mut a: App, now_ns: u64) {
+    a.clock_ns = now_ns
+}
+
+/// Shows a transient footer message. New transient messages replace the
+/// previous transient text and restart the deadline. Persistent integrity
+/// warnings (`message_until == 0`) are kept until explicitly cleared.
+pub fn App.flash_message(mut a: App, text: str, is_error: bool) {
+    if a.message.len() > 0u64 && a.message_until == 0u64 {
+        return
+    }
+    a.message = text.clone()
+    a.message_is_error = is_error
+    let window: u64 = if is_error { MESSAGE_ERROR_NS } else { MESSAGE_OK_NS }
+    a.message_until = a.clock_ns + window
+}
+
+pub fn App.clear_message(mut a: App) {
+    a.message = ""
+    a.message_is_error = false
+    a.message_until = 0u64
+}
+
+pub fn App.message_deadline(a: App) -> u64 {
+    if a.message_until > 0u64 && a.message.len() > 0u64 { a.message_until } else { 0u64 }
+}
+
+/// Clears an expired transient message. Returns true when the footer changed
+/// so the host loop can schedule a redraw.
+pub fn App.expire_message(mut a: App, now_ns: u64) -> bool {
+    if a.message_until > 0u64 && now_ns >= a.message_until {
+        a.message = ""
+        a.message_is_error = false
+        a.message_until = 0u64
+        return true
+    }
+    false
+}
+
+pub fn App.set_keymap(mut a: App, bindings: Vec<KeyBinding>) {
+    a.keys = bindings.clone()
+}
+
+/// True when `ev` matches the current binding for command `id`.
+pub fn App.matches_command(a: App, id: u32, ev: terminal.Event) -> bool {
+    keymap_matches(a.keys, id, ev)
+}
+
+/// Builds the persisted settings snapshot from the current editor state.
+pub fn App.export_settings(a: App) -> Settings {
+    Settings {
+        theme: App.active_theme_name(a),
+        depth: a.depth_setting.clone(),
+        mouse: a.mouse,
+        review_before_save: a.review_before_save,
+        wrap: a.wrap,
+        keys: a.keys.clone(),
+    }
+}
+
+/// Current command list with effective, user-configurable shortcuts.
+pub fn App.command_specs(a: App) -> Vec<tui.CommandSpec> {
+    let defs: Vec<CommandDef> = command_defs()
+    let specs: Vec<tui.CommandSpec> = Vec.with_capacity<tui.CommandSpec>(defs.len())
+    for i in 0..defs.len() {
+        let shortcut: str = keymap_shortcut(a.keys, defs[i].id)
+        specs.push(tui.CommandSpec {
+            id: defs[i].id,
+            title: defs[i].title.clone(),
+            hint: defs[i].hint.clone(),
+            shortcut: shortcut.clone(),
+            group: defs[i].group.clone(),
+        })
+    }
+    specs
+}
+
 /// Installs the built-in themes plus an optional custom theme and selects
 /// `active` by name. Returns false when `active` does not exist.
 pub fn App.configure_themes(mut a: App, custom: Option<ThemeDef>, active: str) -> bool {
@@ -300,14 +569,19 @@ pub fn App.ensure_highlight(mut a: App) {
 priv fn App.open_help(mut a: App) {
     a.mode = Mode.Help
     a.help_scroll = 0u64
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
 }
 
 /// Shortcut reference generated from the same command table as the palette.
 pub fn App.help_lines(a: App) -> Vec<str> {
     let lines: Vec<str> = Vec.new<str>()
-    let cmds: Vec<tui.CommandSpec> = App.commands()
+    let cmds_key: str = keymap_shortcut(a.keys, 25u32)
+    if cmds_key.len() > 0u64 {
+        lines.push("${cmds_key}  Commands - open the command menu (search and run actions)")
+    } else {
+        lines.push("Commands - open the command menu from the command list")
+    }
+    let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
     for i in 0..cmds.len() {
         let c: tui.CommandSpec = cmds[i]
         let key: str = if c.shortcut.len() > 0u64 { c.shortcut.clone() } else { "-" }
@@ -388,8 +662,7 @@ pub fn App.set_wrap(mut a: App, on: bool) {
 priv fn App.open_themes(mut a: App) {
     a.mode = Mode.Themes
     a.theme_selection = a.theme_index
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
 }
 
 priv fn App.handle_themes(mut a: App, ev: terminal.Event) -> Effect {
@@ -401,8 +674,7 @@ priv fn App.handle_themes(mut a: App, ev: terminal.Event) -> Effect {
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.theme_selection = a.theme_index
         a.mode = Mode.Edit
-        a.message = "Theme cancelled"
-        a.message_is_error = false
+        App.flash_message(mut a, "Theme cancelled", false)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
@@ -418,11 +690,7 @@ priv fn App.handle_themes(mut a: App, ev: terminal.Event) -> Effect {
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
-        a.theme_index = a.theme_selection
-        a.mode = Mode.Edit
-        a.message = "Theme applied"
-        a.message_is_error = false
-        return Effect.SaveTheme
+        return App.themes_apply(mut a)
     }
     Effect.None
 }
@@ -481,8 +749,7 @@ pub fn App.open_terminal(mut a: App, shell: str) {
     a.terminal_title = ""
     a.terminal_lines.clear()
     a.terminal_scroll = 0u64
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
 }
 
 pub fn App.terminal_failed(mut a: App, error: str) {
@@ -492,8 +759,7 @@ pub fn App.terminal_failed(mut a: App, error: str) {
     a.terminal_exited = false
     a.terminal_lines.clear()
     a.terminal_scroll = 0u64
-    a.message = "Terminal not started: ${error}"
-    a.message_is_error = true
+    App.flash_message(mut a, "Terminal not started: ${error}", true)
 }
 
 pub fn App.set_terminal_output(mut a: App, lines: Vec<str>, title: str) {
@@ -530,13 +796,11 @@ priv fn App.request_open_terminal(mut a: App) -> Effect {
     if a.terminal_open {
         a.terminal_focus = true
         a.mode = Mode.Edit
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     a.mode = Mode.Edit
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
     Effect.OpenTerminal
 }
 
@@ -553,7 +817,7 @@ priv fn App.request_close_terminal(mut a: App) -> Effect {
 priv fn App.request_quit(mut a: App) -> Effect {
     if a.editor.is_dirty() {
         a.mode = Mode.ConfirmQuit
-        a.message = ""
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if a.terminal_open && a.terminal_running {
@@ -666,8 +930,7 @@ priv fn App.open_find(mut a: App) {
     a.find_fresh = true
     a.find_case_sensitive = false
     a.find_matches.clear()
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
 }
 
 /// Recomputes the highlighted match list for the active find query.
@@ -701,37 +964,22 @@ pub fn App.find_status(a: App) -> str {
 
 
 pub fn App.commands() -> Vec<tui.CommandSpec> {
-    let cmds: Vec<tui.CommandSpec> = [
-        tui.CommandSpec { id: 1u32, title: "Save", hint: "save file", shortcut: "Ctrl+S", group: "File" },
-        tui.CommandSpec { id: 2u32, title: "Save as", hint: "save to another file", shortcut: "Alt+S", group: "File" },
-        tui.CommandSpec { id: 3u32, title: "Find", hint: "find text", shortcut: "Ctrl+F", group: "Edit" },
-        tui.CommandSpec { id: 4u32, title: "Undo", hint: "undo edit", shortcut: "Ctrl+Z", group: "Edit" },
-        tui.CommandSpec { id: 5u32, title: "Redo", hint: "redo edit", shortcut: "Ctrl+Y", group: "Edit" },
-        tui.CommandSpec { id: 6u32, title: "Quit", hint: "quit editor", shortcut: "Ctrl+Q", group: "File" },
-        tui.CommandSpec { id: 7u32, title: "Themes", hint: "preview and choose a theme", shortcut: "Ctrl+G", group: "View" },
-        tui.CommandSpec { id: 8u32, title: "Reload colors", hint: "reload colors.toml and settings.toml", shortcut: "Ctrl+R", group: "View" },
-        tui.CommandSpec { id: 9u32, title: "Go to line", hint: "jump to a line number", shortcut: "Ctrl+L", group: "Navigation" },
-        tui.CommandSpec { id: 10u32, title: "Replace", hint: "replace all matches with confirmation", shortcut: "", group: "Edit" },
-        tui.CommandSpec { id: 11u32, title: "Select all", hint: "select the whole document", shortcut: "Ctrl+A", group: "Edit" },
-        tui.CommandSpec { id: 12u32, title: "Indent selection", hint: "indent selected lines", shortcut: "Tab", group: "Edit" },
-        tui.CommandSpec { id: 13u32, title: "Unindent selection", hint: "unindent selected lines", shortcut: "Shift+Tab", group: "Edit" },
-        tui.CommandSpec { id: 14u32, title: "Toggle mouse", hint: "enable or disable mouse input", shortcut: "", group: "View" },
-        tui.CommandSpec { id: 15u32, title: "Copy", hint: "copy selection", shortcut: "Ctrl+C", group: "Edit" },
-        tui.CommandSpec { id: 16u32, title: "Cut", hint: "cut selection", shortcut: "Ctrl+X", group: "Edit" },
-        tui.CommandSpec { id: 17u32, title: "Paste", hint: "paste from terminal or internal clipboard", shortcut: "Ctrl+V", group: "Edit" },
-        tui.CommandSpec { id: 18u32, title: "Help", hint: "show all shortcuts", shortcut: "F1", group: "Help" },
-        tui.CommandSpec { id: 19u32, title: "Duplicate line", hint: "duplicate the current line or selection", shortcut: "Ctrl+D", group: "Edit" },
-        tui.CommandSpec { id: 20u32, title: "Toggle comment", hint: "comment or uncomment selected lines", shortcut: "Ctrl+/", group: "Edit" },
-        tui.CommandSpec { id: 21u32, title: "Toggle wrap", hint: "wrap long lines visually", shortcut: "Alt+Z", group: "View" },
-        tui.CommandSpec { id: 22u32, title: "Move line up", hint: "move the current line or selection up", shortcut: "Alt+Up", group: "Edit" },
-        tui.CommandSpec { id: 23u32, title: "Move line down", hint: "move the current line or selection down", shortcut: "Alt+Down", group: "Edit" },
-        tui.CommandSpec { id: 24u32, title: "Terminal", hint: "open or focus the terminal panel", shortcut: "Ctrl+T", group: "View" },
-    ]
-    cmds
+    let defs: Vec<CommandDef> = command_defs()
+    let specs: Vec<tui.CommandSpec> = Vec.with_capacity<tui.CommandSpec>(defs.len())
+    for i in 0..defs.len() {
+        specs.push(tui.CommandSpec {
+            id: defs[i].id,
+            title: defs[i].title.clone(),
+            hint: defs[i].hint.clone(),
+            shortcut: defs[i].default_shortcut.clone(),
+            group: defs[i].group.clone(),
+        })
+    }
+    specs
 }
 
 priv fn App.palette_filter(mut a: App, keep_id: u32) {
-    let cmds: Vec<tui.CommandSpec> = App.commands()
+    let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
     tui.filter_commands(cmds, a.palette_query, mut a.palette_matches)
     if a.palette_matches.len() == 0u64 {
         a.palette_index = 0u64
@@ -756,8 +1004,7 @@ priv fn App.open_palette(mut a: App) {
     a.mode = Mode.Palette
     a.palette_query = ""
     a.palette_index = 0u64
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
     App.palette_filter(mut a, 0u32)
 }
 
@@ -801,8 +1048,7 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
         9u32 => {
             a.mode = Mode.GoToLine
             a.goto_input = ""
-            a.message = ""
-            a.message_is_error = false
+            App.clear_message(mut a)
             Effect.Redraw
         },
         10u32 => {
@@ -811,8 +1057,7 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             a.replace_with = ""
             a.replace_stage = 0u8
             a.replace_count = 0u64
-            a.message = ""
-            a.message_is_error = false
+            App.clear_message(mut a)
             Effect.Redraw
         },
         11u32 => {
@@ -824,8 +1069,7 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
         13u32 => App.unindent_action(mut a),
         14u32 => {
             a.mouse = !a.mouse
-            a.message = if a.mouse { "Mouse enabled" } else { "Mouse disabled" }
-            a.message_is_error = false
+            App.flash_message(mut a, if a.mouse { "Mouse enabled" } else { "Mouse disabled" }, false)
             Effect.Redraw
         },
         15u32 => App.copy_action(mut a, false),
@@ -839,8 +1083,7 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             if a.editor.duplicate_line() {
                 App.refresh_warnings(mut a)
                 App.ensure_visible(mut a)
-                a.message = "Line duplicated"
-                a.message_is_error = false
+                App.flash_message(mut a, "Line duplicated", false)
             }
             Effect.Redraw
         },
@@ -848,16 +1091,14 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             if a.editor.toggle_comment(a.language.comment_prefix()) {
                 App.refresh_warnings(mut a)
                 App.ensure_visible(mut a)
-                a.message = "Comment toggled"
-                a.message_is_error = false
+                App.flash_message(mut a, "Comment toggled", false)
             }
             Effect.Redraw
         },
         21u32 => {
             a.wrap = !a.wrap
             if a.wrap { a.scroll_left = 0u64 }
-            a.message = if a.wrap { "Wrap enabled" } else { "Wrap disabled" }
-            a.message_is_error = false
+            App.flash_message(mut a, if a.wrap { "Wrap enabled" } else { "Wrap disabled" }, false)
             App.ensure_visible(mut a)
             Effect.Redraw
         },
@@ -865,8 +1106,7 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             if a.editor.move_line_up() {
                 App.refresh_warnings(mut a)
                 App.ensure_visible(mut a)
-                a.message = "Line moved up"
-                a.message_is_error = false
+                App.flash_message(mut a, "Line moved up", false)
             }
             Effect.Redraw
         },
@@ -874,14 +1114,495 @@ priv fn App.run_command(mut a: App, id: u32) -> Effect {
             if a.editor.move_line_down() {
                 App.refresh_warnings(mut a)
                 App.ensure_visible(mut a)
-                a.message = "Line moved down"
-                a.message_is_error = false
+                App.flash_message(mut a, "Line moved down", false)
             }
             Effect.Redraw
         },
-        24u32 => App.request_open_terminal(mut a),
+        24u32 => {
+            if a.terminal_open && a.terminal_focus {
+                App.request_close_terminal(mut a)
+            } else {
+                App.request_open_terminal(mut a)
+            }
+        },
+        25u32 => {
+            App.open_palette(mut a)
+            Effect.Redraw
+        },
+        26u32 => {
+            App.open_settings(mut a)
+            Effect.Redraw
+        },
         _ => Effect.None,
     }
+}
+
+pub fn App.has_custom_colors(a: App) -> bool {
+    for i in 0..a.themes.len() {
+        if a.themes[i].name == THEME_CUSTOM {
+            return true
+        }
+    }
+    false
+}
+
+pub fn App.settings_item_count(a: App) -> u64 {
+    if a.settings_section == 0u8 || a.settings_section == 1u8 {
+        3u64
+    } else {
+        command_count() + 1u64
+    }
+}
+
+pub fn App.settings_list_capacity(a: App) -> u64 {
+    if a.height > 8u64 {
+        let room: u64 = a.height - 8u64
+        if room > 12u64 { 12u64 } else { room }
+    } else {
+        1u64
+    }
+}
+
+pub fn App.settings_visible_rows(a: App) -> u64 {
+    let total: u64 = App.settings_item_count(a)
+    let cap: u64 = App.settings_list_capacity(a)
+    if total < cap { total } else { cap }
+}
+
+priv fn App.settings_sync_scroll(mut a: App) {
+    let total: u64 = App.settings_item_count(a)
+    let vis: u64 = App.settings_visible_rows(a)
+    if a.settings_index >= total {
+        a.settings_index = if total > 0u64 { total - 1u64 } else { 0u64 }
+    }
+    if a.settings_index < a.settings_scroll {
+        a.settings_scroll = a.settings_index
+    }
+    if vis > 0u64 && a.settings_index >= a.settings_scroll + vis {
+        a.settings_scroll = a.settings_index - vis + 1u64
+    }
+    let max_scroll: u64 = if total > vis { total - vis } else { 0u64 }
+    if a.settings_scroll > max_scroll {
+        a.settings_scroll = max_scroll
+    }
+}
+
+priv fn App.settings_set_note(mut a: App, text: str, error: bool) {
+    a.settings_note = text.clone()
+    a.settings_note_error = error
+}
+
+priv fn App.clear_settings_overlays(mut a: App) {
+    a.settings_capture = 0u32
+    a.settings_conflict = 0u32
+    a.settings_pending_shortcut = ""
+    a.settings_conflict_shortcut = ""
+}
+
+pub fn App.open_settings(mut a: App) {
+    a.mode = Mode.Settings
+    a.settings_section = 0u8
+    a.settings_index = 0u64
+    a.settings_scroll = 0u64
+    a.settings_note = ""
+    a.settings_note_error = false
+    App.clear_settings_overlays(mut a)
+    App.clear_message(mut a)
+}
+
+priv fn App.cycle_theme(mut a: App, delta: i64) -> str {
+    let n: u64 = a.themes.len()
+    if n == 0u64 {
+        return ""
+    }
+    let cur: i64 = a.theme_index.to_i64()
+    let ni0: i64 = cur + delta
+    let ni = ni0
+    while ni < 0i64 {
+        ni += n.to_i64()
+    }
+    while ni >= n.to_i64() {
+        ni -= n.to_i64()
+    }
+    a.theme_index = ni.to_u64()
+    a.theme_selection = a.theme_index
+    App.active_theme_name(a)
+}
+
+priv fn App.settings_change_theme(mut a: App, delta: i64) -> Effect {
+    let name: str = App.cycle_theme(mut a, delta)
+    App.settings_set_note(mut a, "Theme: ${name}", false)
+    Effect.SaveSettings
+}
+
+priv fn App.settings_change_depth(mut a: App) -> Effect {
+    let next: str = App.next_depth_setting(a.depth_setting)
+    let td: std.sys.ColorDepth = a.terminal_depth
+    App.set_depth_setting(mut a, next, td)
+    App.settings_set_note(mut a, "Color depth: ${a.depth_setting}", false)
+    Effect.SaveSettings
+}
+
+priv fn App.settings_toggle_current(mut a: App) -> Effect {
+    if a.settings_section == 0u8 {
+        if a.settings_index == 0u64 {
+            return App.settings_change_theme(mut a, 1i64)
+        }
+        if a.settings_index == 1u64 {
+            return App.settings_change_depth(mut a)
+        }
+        a.settings_note = "Reloading colors.toml and settings.toml"
+        a.settings_note_error = false
+        return Effect.ReloadColors
+    }
+    if a.settings_index == 0u64 {
+        a.mouse = !a.mouse
+        App.settings_set_note(mut a, if a.mouse { "Mouse enabled" } else { "Mouse disabled" }, false)
+    } else if a.settings_index == 1u64 {
+        App.set_wrap(mut a, !a.wrap)
+        App.ensure_visible(mut a)
+        App.settings_set_note(mut a, if a.wrap { "Wrap enabled" } else { "Wrap disabled" }, false)
+    } else {
+        a.review_before_save = !a.review_before_save
+        App.settings_set_note(mut a, if a.review_before_save { "Review before save enabled" } else { "Review before save disabled" }, false)
+    }
+    Effect.SaveSettings
+}
+
+priv fn App.settings_start_capture(mut a: App, index: u64) -> Effect {
+    let defs: Vec<CommandDef> = command_defs()
+    if index >= defs.len() {
+        return Effect.None
+    }
+    let def: CommandDef = defs[index]
+    a.settings_capture = def.id
+    a.settings_conflict = 0u32
+    a.settings_pending_shortcut = ""
+    a.settings_conflict_shortcut = ""
+    App.settings_set_note(mut a, "Press a shortcut for ${def.title} (Esc cancels)", false)
+    Effect.Redraw
+}
+
+priv fn App.settings_unbind_selected(mut a: App) -> Effect {
+    let defs: Vec<CommandDef> = command_defs()
+    if a.settings_index >= defs.len() {
+        return Effect.None
+    }
+    let def: CommandDef = defs[a.settings_index]
+    let current: str = keymap_shortcut(a.keys, def.id)
+    if current.len() == 0u64 {
+        App.settings_set_note(mut a, "${def.title} has no shortcut", false)
+        return Effect.Redraw
+    }
+    match keymap_set(mut a.keys, def.id, "") {
+        Result.Ok { .. } => {
+            App.settings_set_note(mut a, "Shortcut removed: ${def.title}", false)
+            Effect.SaveSettings
+        }
+        Result.Err { error } => {
+            App.settings_set_note(mut a, "Shortcut not removed: ${error}", true)
+            Effect.Redraw
+        },
+    }
+}
+
+priv fn App.settings_restore_selected_default(mut a: App) -> Effect {
+    let defs: Vec<CommandDef> = command_defs()
+    if a.settings_index >= defs.len() {
+        return App.settings_restore_defaults(mut a)
+    }
+    let def: CommandDef = defs[a.settings_index]
+    let target: u32 = def.id
+    let shortcut: str = def.default_shortcut.clone()
+    if shortcut.len() == 0u64 {
+        match keymap_set(mut a.keys, target, "") {
+            Result.Ok { .. } => {
+                App.settings_set_note(mut a, "Default shortcut restored: ${def.title} is unbound", false)
+                return Effect.SaveSettings
+            }
+            Result.Err { error } => {
+                App.settings_set_note(mut a, "Shortcut not changed: ${error}", true)
+                return Effect.Redraw
+            },
+        }
+    }
+    let conflict: u32 = keymap_conflict(a.keys, target, shortcut)
+    if conflict != 0u32 {
+        a.settings_capture = target
+        a.settings_conflict = conflict
+        a.settings_pending_shortcut = shortcut.clone()
+        a.settings_conflict_shortcut = keymap_shortcut(a.keys, conflict)
+        let other: str = command_title(conflict)
+        App.settings_set_note(mut a, "Default ${shortcut} is already used by ${other}", true)
+        return Effect.Redraw
+    }
+    match keymap_set(mut a.keys, target, shortcut) {
+        Result.Ok { value: canonical } => {
+            App.settings_set_note(mut a, "Default shortcut restored: ${def.title} = ${canonical}", false)
+            Effect.SaveSettings
+        }
+        Result.Err { error } => {
+            App.settings_set_note(mut a, "Shortcut not changed: ${error}", true)
+            Effect.Redraw
+        },
+    }
+}
+
+priv fn App.settings_restore_defaults(mut a: App) -> Effect {
+    a.keys = default_keymap()
+    a.settings_index = command_count()
+    a.settings_scroll = 0u64
+    App.settings_sync_scroll(mut a)
+    App.settings_set_note(mut a, "Default shortcuts restored", false)
+    Effect.SaveSettings
+}
+
+priv fn App.settings_resolve_conflict(mut a: App, choice: u8) -> Effect {
+    // choice 1: unbind the other command and assign; 2: swap shortcuts.
+    let target: u32 = a.settings_capture
+    let other: u32 = a.settings_conflict
+    let pending: str = a.settings_pending_shortcut.clone()
+    let old_target: str = keymap_shortcut(a.keys, target)
+    if choice == 1u8 {
+        let _ = keymap_set(mut a.keys, other, "")
+        match keymap_set(mut a.keys, target, pending) {
+            Result.Ok { value: shortcut } => {
+                let other_title: str = command_title(other)
+                App.settings_set_note(mut a, "Assigned ${shortcut}; ${other_title} unbound", false)
+                a.settings_conflict = 0u32
+                a.settings_capture = 0u32
+                a.settings_pending_shortcut = ""
+                a.settings_conflict_shortcut = ""
+                return Effect.SaveSettings
+            }
+            Result.Err { error } => {
+                App.settings_set_note(mut a, "Shortcut not changed: ${error}", true)
+                return Effect.Redraw
+            },
+        }
+    }
+    match keymap_set(mut a.keys, target, pending) {
+        Result.Ok { .. } => (),
+        Result.Err { error } => {
+            App.settings_set_note(mut a, "Shortcut not changed: ${error}", true)
+            return Effect.Redraw
+        },
+    }
+    match keymap_set(mut a.keys, other, old_target) {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => (),
+    }
+    let target_title: str = command_title(target)
+    let other_title: str = command_title(other)
+    App.settings_set_note(mut a, "Shortcuts swapped: ${target_title} and ${other_title}", false)
+    a.settings_conflict = 0u32
+    a.settings_capture = 0u32
+    a.settings_pending_shortcut = ""
+    a.settings_conflict_shortcut = ""
+    Effect.SaveSettings
+}
+
+priv fn App.handle_settings_capture(mut a: App, ev: terminal.Event) -> Effect {
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        App.clear_settings_overlays(mut a)
+        App.settings_set_note(mut a, "Shortcut unchanged", false)
+        return Effect.Redraw
+    }
+    match shortcut_from_event(ev) {
+        Option.Some { value: shortcut } => {
+            let target: u32 = a.settings_capture
+            let conflict: u32 = keymap_conflict(a.keys, target, shortcut)
+            if conflict == 0u32 {
+                match keymap_set(mut a.keys, target, shortcut) {
+                    Result.Ok { value: canonical } => {
+                        let title: str = command_title(target)
+                        App.settings_set_note(mut a, "Shortcut set: ${title} = ${canonical}", false)
+                        App.clear_settings_overlays(mut a)
+                        return Effect.SaveSettings
+                    }
+                    Result.Err { error } => {
+                        App.settings_set_note(mut a, "Shortcut not set: ${error}", true)
+                        return Effect.Redraw
+                    },
+                }
+            }
+            a.settings_conflict = conflict
+            a.settings_pending_shortcut = shortcut.clone()
+            a.settings_conflict_shortcut = keymap_shortcut(a.keys, conflict)
+            let clash: str = command_title(conflict)
+            let existing: str = a.settings_conflict_shortcut.clone()
+            App.settings_set_note(mut a, "${shortcut} is already used by ${clash} (${existing})", true)
+            Effect.Redraw
+        }
+        Option.None => {
+            App.settings_set_note(mut a, "Shortcut needs Ctrl, Alt, Shift or F1-F12", true)
+            Effect.Redraw
+        },
+    }
+}
+
+priv fn App.handle_settings_conflict(mut a: App, ev: terminal.Event) -> Effect {
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        App.clear_settings_overlays(mut a)
+        App.settings_set_note(mut a, "Shortcut unchanged", false)
+        return Effect.Redraw
+    }
+    if letter_chord('u', ev) {
+        return App.settings_resolve_conflict(mut a, 1u8)
+    }
+    if letter_chord('s', ev) {
+        return App.settings_resolve_conflict(mut a, 2u8)
+    }
+    Effect.None
+}
+
+priv fn App.settings_move(mut a: App, delta: i64) -> Effect {
+    let total: u64 = App.settings_item_count(a)
+    if total == 0u64 {
+        return Effect.None
+    }
+    let cur: i64 = a.settings_index.to_i64()
+    let max_i: i64 = (total - 1u64).to_i64()
+    let mut_next: i64 = cur + delta
+    if mut_next < 0i64 {
+        mut_next = max_i
+    } else if mut_next > max_i {
+        mut_next = 0i64
+    }
+    a.settings_index = mut_next.to_u64()
+    App.settings_sync_scroll(mut a)
+    a.settings_note = ""
+    a.settings_note_error = false
+    Effect.Redraw
+}
+
+priv fn App.settings_switch_section(mut a: App, next: bool) -> Effect {
+    let s: u8 = if next {
+        if a.settings_section >= 2u8 { 0u8 } else { a.settings_section + 1u8 }
+    } else {
+        if a.settings_section == 0u8 { 2u8 } else { a.settings_section - 1u8 }
+    }
+    App.clear_settings_overlays(mut a)
+    a.settings_section = s
+    a.settings_index = 0u64
+    a.settings_scroll = 0u64
+    a.settings_note = ""
+    a.settings_note_error = false
+    Effect.Redraw
+}
+
+priv fn App.handle_settings(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
+    let _ = code
+    let _ = mods
+    if a.settings_conflict != 0u32 {
+        return App.handle_settings_conflict(mut a, ev)
+    }
+    if a.settings_capture != 0u32 {
+        return App.handle_settings_capture(mut a, ev)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+        a.mode = Mode.Edit
+        a.settings_note = ""
+        a.settings_note_error = false
+        App.clear_settings_overlays(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0u8), ev) || tui.matches_chord(tui.chord(terminal.KEY_RIGHT, terminal.MOD_SHIFT), ev) {
+        return App.settings_switch_section(mut a, true)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_SHIFT), ev) {
+        return App.settings_switch_section(mut a, false)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
+        return App.settings_move(mut a, -1i64)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) {
+        return App.settings_move(mut a, 1i64)
+    }
+    if a.settings_section == 0u8 {
+        if tui.matches_chord(tui.chord(terminal.KEY_LEFT, 0u8), ev) {
+            if a.settings_index == 0u64 {
+                return App.settings_change_theme(mut a, -1i64)
+            }
+            if a.settings_index == 1u64 {
+                let cur: str = a.depth_setting.clone()
+                let prev: str = if cur == "auto" { "mono" } else if cur == "truecolor" { "auto" } else if cur == "c256" { "truecolor" } else if cur == "c16" { "c256" } else if cur == "mono" { "c16" } else { "mono" }
+                let td: std.sys.ColorDepth = a.terminal_depth
+                App.set_depth_setting(mut a, prev, td)
+                App.settings_set_note(mut a, "Color depth: ${a.depth_setting}", false)
+                return Effect.SaveSettings
+            }
+            return Effect.None
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_RIGHT, 0u8), ev) {
+            if a.settings_index == 0u64 {
+                return App.settings_change_theme(mut a, 1i64)
+            }
+            if a.settings_index == 1u64 {
+                return App.settings_change_depth(mut a)
+            }
+            return Effect.None
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) || tui.matches_chord(tui.chord(' ', 0u8), ev) {
+            return App.settings_toggle_current(mut a)
+        }
+        return Effect.None
+    }
+    if a.settings_section == 1u8 {
+        if tui.matches_chord(tui.chord(terminal.KEY_LEFT, 0u8), ev) || tui.matches_chord(tui.chord(terminal.KEY_RIGHT, 0u8), ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) || tui.matches_chord(tui.chord(' ', 0u8), ev) {
+            return App.settings_toggle_current(mut a)
+        }
+        return Effect.None
+    }
+    // Keyboard section.
+    let defs: Vec<CommandDef> = command_defs()
+    if a.settings_index >= defs.len() {
+        if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) || tui.matches_chord(tui.chord(' ', 0u8), ev) {
+            return App.settings_restore_defaults(mut a)
+        }
+        return Effect.None
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        return App.settings_start_capture(mut a, a.settings_index)
+    }
+    if letter_chord('r', ev) {
+        return App.settings_restore_selected_default(mut a)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DELETE, 0u8), ev) || tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
+        return App.settings_unbind_selected(mut a)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_HOME, 0u8), ev) {
+        a.settings_index = 0u64
+        App.settings_sync_scroll(mut a)
+        return Effect.Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_END, 0u8), ev) {
+        a.settings_index = command_count()
+        App.settings_sync_scroll(mut a)
+        return Effect.Redraw
+    }
+    Effect.None
+}
+
+priv fn App.palette_run_selected(mut a: App) -> Effect {
+    if a.palette_matches.len() == 0u64 {
+        return Effect.None
+    }
+    let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
+    let idx: u64 = a.palette_matches[a.palette_index]
+    let id: u32 = cmds[idx].id
+    a.mode = Mode.Edit
+    a.palette_query = ""
+    a.palette_index = 0u64
+    App.clear_message(mut a)
+    App.run_command(mut a, id)
+}
+
+priv fn App.themes_apply(mut a: App) -> Effect {
+    a.theme_index = a.theme_selection
+    a.mode = Mode.Edit
+    App.flash_message(mut a, "Theme applied", false)
+    Effect.SaveTheme
 }
 
 priv fn App.handle_palette(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
@@ -889,7 +1610,7 @@ priv fn App.handle_palette(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
         a.mode = Mode.Edit
         a.palette_query = ""
         a.palette_index = 0u64
-        a.message = ""
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
@@ -909,21 +1630,10 @@ priv fn App.handle_palette(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
-        if a.palette_matches.len() == 0u64 {
-            return Effect.None
-        }
-        let cmds: Vec<tui.CommandSpec> = App.commands()
-        let idx: u64 = a.palette_matches[a.palette_index]
-        let id: u32 = cmds[idx].id
-        a.mode = Mode.Edit
-        a.palette_query = ""
-        a.palette_index = 0u64
-        a.message = ""
-        a.message_is_error = false
-        return App.run_command(mut a, id)
+        return App.palette_run_selected(mut a)
     }
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
-        let cmds_b: Vec<tui.CommandSpec> = App.commands()
+        let cmds_b: Vec<tui.CommandSpec> = App.command_specs(a)
         let prev_id: u32 = if a.palette_matches.len() > 0u64 && a.palette_index < a.palette_matches.len() {
             cmds_b[a.palette_matches[a.palette_index]].id
         } else {
@@ -937,7 +1647,7 @@ priv fn App.handle_palette(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
         return Effect.None
     }
     if editable_scalar(code) {
-        let cmds_b: Vec<tui.CommandSpec> = App.commands()
+        let cmds_b: Vec<tui.CommandSpec> = App.command_specs(a)
         let prev_id: u32 = if a.palette_matches.len() > 0u64 && a.palette_index < a.palette_matches.len() {
             cmds_b[a.palette_matches[a.palette_index]].id
         } else {
@@ -955,16 +1665,98 @@ pub fn App.set_disk_state(mut a: App, exists: bool, text: str) {
     a.disk_text = text.clone()
 }
 
-/// Visible diff rows for the current terminal height. Shared by drawing and
-/// key handling so scrolling never drifts from the rendered window.
-pub fn App.diff_visible_rows(a: App) -> u64 {
-    if a.height > 14u64 {
-        10u64
-    } else if a.height > 8u64 {
-        a.height - 8u64
-    } else {
-        2u64
+priv fn hint_cells(h: tui.kit.KeyHint) -> u64 {
+    ui.tokens.str_width_with(h.key, ui.tokens.WidthMethod.Unicode) + 1u64
+        + ui.tokens.str_width_with(h.label, ui.tokens.WidthMethod.Unicode)
+}
+
+priv fn hints_total_width(hints: Vec<tui.kit.KeyHint>, gap: u64) -> u64 {
+    if hints.len() == 0u64 {
+        return 0u64
     }
+    let total = 0u64
+    for i in 0..hints.len() {
+        total += hint_cells(hints[i])
+        if i + 1u64 < hints.len() {
+            total += gap
+        }
+    }
+    total
+}
+
+/// Navigation hints available for the current diff.
+pub fn App.diff_nav_hints(a: App) -> Vec<tui.kit.KeyHint> {
+    let out: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(3u64)
+    let d: DiffResult = a.diff_cache
+    if !d.exceeded && d.rows.len() > 0u64 {
+        out.push(tui.kit.KeyHint { key: "↑↓", label: "Scroll" })
+        out.push(tui.kit.KeyHint { key: "PgUp/PgDn", label: "Page" })
+        if d.hunks.len() > 1u64 {
+            out.push(tui.kit.KeyHint { key: "Tab", label: "Hunk" })
+        }
+    }
+    out
+}
+
+/// Action hints that are actually available in the active diff dialog.
+pub fn App.diff_action_hints(a: App, external: bool) -> Vec<tui.kit.KeyHint> {
+    let _ = a
+    let out: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(3u64)
+    if external {
+        out.push(tui.kit.KeyHint { key: "R", label: "Reload" })
+        out.push(tui.kit.KeyHint { key: "K", label: "Keep mine" })
+        out.push(tui.kit.KeyHint { key: "Esc", label: "Cancel" })
+    } else {
+        out.push(tui.kit.KeyHint { key: "Y", label: "Save" })
+        out.push(tui.kit.KeyHint { key: "N", label: "Cancel" })
+        out.push(tui.kit.KeyHint { key: "Esc", label: "Cancel" })
+    }
+    out
+}
+
+pub fn App.diff_footer_gap(a: App) -> u64 {
+    if a.width < 60u64 { 1u64 } else { 2u64 }
+}
+
+pub fn diff_dialog_width(screen_w: u64) -> u64 {
+    if screen_w > 144u64 {
+        140u64
+    } else if screen_w > 8u64 {
+        if screen_w < 48u64 { screen_w - 2u64 } else { screen_w - 4u64 }
+    } else {
+        screen_w
+    }
+}
+
+pub fn App.diff_inner_width(a: App) -> u64 {
+    let dlg_w: u64 = diff_dialog_width(a.width)
+    if dlg_w > 4u64 { dlg_w - 4u64 } else { 1u64 }
+}
+
+/// Number of footer rows used inside the diff dialog: one when everything
+/// fits or there is no navigation group, two on narrow terminals.
+pub fn App.diff_footer_rows(a: App, external: bool) -> u64 {
+    let nav: Vec<tui.kit.KeyHint> = App.diff_nav_hints(a)
+    if nav.len() == 0u64 {
+        return 1u64
+    }
+    let actions: Vec<tui.kit.KeyHint> = App.diff_action_hints(a, external)
+    let gap: u64 = App.diff_footer_gap(a)
+    let total: u64 = hints_total_width(nav, gap) + gap + hints_total_width(actions, gap)
+    if total <= App.diff_inner_width(a) { 1u64 } else { 2u64 }
+}
+
+/// Visible diff rows for the current terminal size. Shared by drawing and key
+/// handling so scrolling never drifts from the rendered window.
+pub fn App.diff_visible_rows(a: App) -> u64 {
+    let d: DiffResult = a.diff_cache
+    let external: bool = a.mode is Mode.ExternalChange
+    let meta_lines: u64 = if d.eol_changed || d.final_newline_changed || d.whitespace_changed { 1u64 } else { 0u64 }
+    let body_line: u64 = if d.exceeded || d.rows.len() == 0u64 { 1u64 } else { 0u64 }
+    let footer_rows: u64 = App.diff_footer_rows(a, external)
+    let fixed: u64 = 4u64 + 2u64 + meta_lines + footer_rows + body_line
+    let avail: u64 = if a.height > fixed { a.height - fixed } else { 1u64 }
+    if avail > 10u64 { 10u64 } else { avail }
 }
 
 priv fn App.diff_max_scroll(a: App) -> u64 {
@@ -1063,8 +1855,7 @@ pub fn App.show_save_review(mut a: App) {
     a.mode = Mode.SaveReview
     a.save_base_exists = a.disk_exists
     a.save_base_text = a.disk_text.clone()
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
     a.diff_scroll = 0u64
     a.diff_hunk_index = 0u64
     App.refresh_review_diff(mut a)
@@ -1076,8 +1867,7 @@ pub fn App.show_save_as_review(mut a: App, exists: bool, text: str) {
     a.save_base_exists = exists
     a.save_base_text = text.clone()
     a.mode = Mode.SaveReview
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
     a.diff_scroll = 0u64
     a.diff_hunk_index = 0u64
     App.refresh_review_diff(mut a)
@@ -1098,6 +1888,7 @@ pub fn App.has_pending_path(a: App) -> bool {
 pub fn App.show_message(mut a: App, text: str, is_error: bool) {
     a.message = text.clone()
     a.message_is_error = is_error
+    a.message_until = 0u64
 }
 
 /// Re-checks the disk before writing the text the user authorized. If the
@@ -1110,8 +1901,7 @@ pub fn App.confirm_save_target(mut a: App, exists: bool, text: str) -> bool {
     if a.pending_path.len() > 0u64 {
         a.save_base_exists = exists
         a.save_base_text = text.clone()
-        a.message = "Target changed on disk; review again"
-        a.message_is_error = true
+        App.show_message(mut a, "Target changed on disk; review again", true)
         App.refresh_review_diff(mut a)
         return false
     }
@@ -1125,16 +1915,14 @@ priv fn App.handle_save_review(mut a: App, ev: terminal.Event) -> Effect {
     }
     if letter_chord('y', ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
         a.mode = Mode.Edit
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.SaveNow
     }
     if letter_chord('n', ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
         a.pending_path = ""
         a.quit_after_save = false
-        a.message = "Save cancelled"
-        a.message_is_error = false
+        App.flash_message(mut a, "Save cancelled", false)
         return Effect.Redraw
     }
     Effect.None
@@ -1146,8 +1934,7 @@ pub fn App.show_external_change(mut a: App, exists: bool, text: str) {
     a.save_base_exists = exists
     a.save_base_text = text.clone()
     a.mode = Mode.ExternalChange
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
     a.diff_scroll = 0u64
     a.diff_hunk_index = 0u64
     App.refresh_review_diff(mut a)
@@ -1167,23 +1954,20 @@ priv fn App.handle_external(mut a: App, ev: terminal.Event) -> Effect {
         a.raw_mixed_eol = analyze(reloaded_text).mixed_eol
         App.refresh_warnings(mut a)
         a.mode = Mode.Edit
-        a.message = "Reloaded from disk"
-        a.message_is_error = false
+        App.flash_message(mut a, "Reloaded from disk", false)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
     if letter_chord('k', ev) {
         a.mode = Mode.Edit
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.SaveNow
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
         a.pending_path = ""
         a.quit_after_save = false
-        a.message = "Save cancelled"
-        a.message_is_error = false
+        App.flash_message(mut a, "Save cancelled", false)
         return Effect.Redraw
     }
     Effect.None
@@ -1198,8 +1982,7 @@ pub fn App.offer_recoveries(mut a: App, items: Vec<RecoveryItem>) {
     a.recovery_index = 0u64
     a.recovery_text = a.recoveries[0].text.clone()
     a.mode = Mode.Recover
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
 }
 
 pub fn App.set_other_instance(mut a: App, on: bool) {
@@ -1208,16 +1991,14 @@ pub fn App.set_other_instance(mut a: App, on: bool) {
 
 /// Persistent warning when a journal identity cannot be resolved safely.
 pub fn App.disable_recovery(mut a: App, err: str) {
-    a.message = "Recovery disabled: ${err}"
-    a.message_is_error = true
+    App.show_message(mut a, "Recovery disabled: ${err}", true)
 }
 
 priv fn App.handle_recover(mut a: App, ev: terminal.Event) -> Effect {
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
         a.recoveries.clear()
-        a.message = "Recovery kept"
-        a.message_is_error = false
+        App.flash_message(mut a, "Recovery kept", false)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
@@ -1254,8 +2035,7 @@ priv fn App.handle_recover(mut a: App, ev: terminal.Event) -> Effect {
         a.raw_mixed_eol = analyze(restored_text).mixed_eol
         App.refresh_warnings(mut a)
         a.mode = Mode.Edit
-        a.message = "Recovered"
-        a.message_is_error = false
+        App.flash_message(mut a, "Recovered", false)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
@@ -1272,15 +2052,14 @@ priv fn App.handle_recover(mut a: App, ev: terminal.Event) -> Effect {
             a.mode = Mode.Edit
             a.recovery_index = 0u64
             a.recovery_text = ""
-            a.message = "Recovery discarded"
+            App.flash_message(mut a, "Recovery discarded", false)
         } else {
             if a.recovery_index >= a.recoveries.len() {
                 a.recovery_index = a.recoveries.len() - 1u64
             }
             a.recovery_text = a.recoveries[a.recovery_index].text.clone()
-            a.message = "Recovery discarded; other entries kept"
+            App.flash_message(mut a, "Recovery discarded; other entries kept", false)
         }
-        a.message_is_error = false
         return Effect.ClearJournal
     }
     Effect.None
@@ -1296,15 +2075,14 @@ pub fn App.should_quit(a: App) -> bool {
 pub fn App.report_journal(mut a: App, ok: bool, err: str) -> bool {
     if ok {
         if a.message.starts_with("Recovery unavailable") {
-            a.message = "Recovery available"
-            a.message_is_error = false
+            App.clear_message(mut a)
+            App.flash_message(mut a, "Recovery available", false)
             return true
         }
         return false
     }
     if !a.message.starts_with("Recovery unavailable") {
-        a.message = "Recovery unavailable: ${err}"
-        a.message_is_error = true
+        App.show_message(mut a, "Recovery unavailable: ${err}", true)
         return true
     }
     false
@@ -1326,15 +2104,16 @@ pub fn App.finish_save(mut a: App, ok: bool, err: str) {
         a.disk_exists = true
         a.raw_mixed_eol = false
         App.refresh_warnings(mut a)
-        a.message = "Saved"
-        a.message_is_error = false
+        if a.message.starts_with("Save failed") {
+            App.clear_message(mut a)
+        }
+        App.flash_message(mut a, "Saved", false)
         if a.quit_after_save {
             a.quit_now = true
         }
     } else {
         a.pending_path = ""
-        a.message = "Save failed: ${err}"
-        a.message_is_error = true
+        App.show_message(mut a, "Save failed: ${err}", true)
     }
     a.quit_after_save = false
 }
@@ -1449,16 +2228,16 @@ priv fn App.copy_action(mut a: App, cut: bool) -> Effect {
     a.clipboard = text.clone()
     if text.len() > CLIPBOARD_WRITE_MAX_BYTES {
         a.clipboard_out = ""
-        a.message = if cut {
+        let too_large: str = if cut {
             "Cut to internal clipboard (too large to send to terminal)"
         } else {
             "Copied to internal clipboard (too large to send to terminal)"
         }
+        App.flash_message(mut a, too_large, false)
     } else {
         a.clipboard_out = text.clone()
-        a.message = if cut { "Cut" } else { "Copied" }
+        App.flash_message(mut a, if cut { "Cut" } else { "Copied" }, false)
     }
-    a.message_is_error = false
     App.ensure_visible(mut a)
     Effect.Redraw
 }
@@ -1466,8 +2245,7 @@ priv fn App.copy_action(mut a: App, cut: bool) -> Effect {
 priv fn App.indent_action(mut a: App) -> Effect {
     if a.editor.indent_selection() {
         App.ensure_visible(mut a)
-        a.message = "Indented"
-        a.message_is_error = false
+        App.flash_message(mut a, "Indented", false)
     }
     Effect.Redraw
 }
@@ -1475,16 +2253,14 @@ priv fn App.indent_action(mut a: App) -> Effect {
 priv fn App.unindent_action(mut a: App) -> Effect {
     if a.editor.unindent_selection() {
         App.ensure_visible(mut a)
-        a.message = "Unindented"
-        a.message_is_error = false
+        App.flash_message(mut a, "Unindented", false)
     }
     Effect.Redraw
 }
 
 priv fn App.begin_paste(mut a: App) -> Effect {
     a.clipboard_read = true
-    a.message = ""
-    a.message_is_error = false
+    App.clear_message(mut a)
     Effect.RequestClipboard
 }
 
@@ -1494,15 +2270,13 @@ priv fn App.paste_clean(mut a: App, text: str, ok_message: str, source: u8) -> E
         if source == 0u8 {
             return App.paste_fallback(mut a)
         }
-        a.message = ok_message.clone()
-        a.message_is_error = false
+        App.flash_message(mut a, ok_message, false)
         return Effect.Redraw
     }
     if a.editor.insert_text(clean) {
         App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
-        a.message = ok_message.clone()
-        a.message_is_error = false
+        App.flash_message(mut a, ok_message, false)
         return Effect.Redraw
     }
     Effect.None
@@ -1513,12 +2287,10 @@ priv fn App.paste_fallback(mut a: App) -> Effect {
     if internal_clean.len() > 0u64 && a.editor.insert_text(internal_clean) {
         App.refresh_warnings(mut a)
         App.ensure_visible(mut a)
-        a.message = "Terminal clipboard unavailable; pasted internal clipboard (use terminal paste shortcut for system clipboard)"
-        a.message_is_error = false
+        App.flash_message(mut a, "Terminal clipboard unavailable; pasted internal clipboard (use terminal paste shortcut for system clipboard)", false)
         return Effect.Redraw
     }
-    a.message = "Terminal clipboard unavailable; use the terminal paste shortcut for system clipboard"
-    a.message_is_error = false
+    App.flash_message(mut a, "Terminal clipboard unavailable; use the terminal paste shortcut for system clipboard", false)
     Effect.Redraw
 }
 
@@ -1599,8 +2371,7 @@ priv fn App.handle_goto(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
         a.goto_input = ""
-        a.message = "Go to line cancelled"
-        a.message_is_error = false
+        App.flash_message(mut a, "Go to line cancelled", false)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
@@ -1619,29 +2390,25 @@ priv fn App.handle_goto(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
             value = value * 10u64 + (b - 48u8).to_u64()
         }
         if !valid || value == 0u64 {
-            a.message = "Invalid line number"
-            a.message_is_error = true
+            App.flash_message(mut a, "Invalid line number", true)
             return Effect.Redraw
         }
         let total: u64 = a.editor.line_count()
         if value > total {
-            a.message = "Line out of range"
-            a.message_is_error = true
+            App.flash_message(mut a, "Line out of range", true)
             return Effect.Redraw
         }
         let target: Cursor = Cursor { row: value - 1u64, col: 0u64 }
         a.editor.set_cursor(target)
         a.mode = Mode.Edit
         a.goto_input = ""
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         App.ensure_visible(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
         drop_last_scalar(mut a.goto_input)
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if (mods & command_mask()) != 0u8 {
@@ -1649,8 +2416,7 @@ priv fn App.handle_goto(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
     }
     if code >= 48u32 && code <= 57u32 {
         append_code(mut a.goto_input, code)
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     Effect.None
@@ -1664,15 +2430,13 @@ priv fn App.handle_replace(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
             App.ensure_visible(mut a)
             a.mode = Mode.Edit
             a.replace_stage = 0u8
-            a.message = "Replaced ${count} matches"
-            a.message_is_error = false
+            App.flash_message(mut a, "Replaced ${count} matches", false)
             return Effect.Redraw
         }
         if letter_chord('n', ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
             a.mode = Mode.Edit
             a.replace_stage = 0u8
-            a.message = "Replace cancelled"
-            a.message_is_error = false
+            App.flash_message(mut a, "Replace cancelled", false)
             return Effect.Redraw
         }
         return Effect.None
@@ -1680,8 +2444,7 @@ priv fn App.handle_replace(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
         a.replace_stage = 0u8
-        a.message = "Replace cancelled"
-        a.message_is_error = false
+        App.flash_message(mut a, "Replace cancelled", false)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
@@ -1690,33 +2453,28 @@ priv fn App.handle_replace(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
         } else {
             drop_last_scalar(mut a.replace_with)
         }
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
         if a.replace_stage == 0u8 {
             if a.replace_query.len() == 0u64 {
-                a.message = "Nothing to replace"
-                a.message_is_error = true
+                App.flash_message(mut a, "Nothing to replace", true)
                 return Effect.Redraw
             }
-            let count: u64 = a.editor.count_matches(a.replace_query.clone())
+            let count: u64 = a.editor.count_matches(a.replace_query)
             if count == 0u64 {
-                a.message = "No matches"
-                a.message_is_error = true
+                App.flash_message(mut a, "No matches", true)
                 return Effect.Redraw
             }
             a.replace_count = count
             a.replace_stage = 1u8
             a.replace_with = ""
-            a.message = "Matches: ${count}"
-            a.message_is_error = false
+            App.flash_message(mut a, "Matches: ${count}", false)
             return Effect.Redraw
         }
         a.replace_stage = 2u8
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if (mods & command_mask()) != 0u8 {
@@ -1729,8 +2487,7 @@ priv fn App.handle_replace(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
         } else {
             append_text(mut a.replace_with, s)
         }
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     Effect.None
@@ -1768,9 +2525,181 @@ priv fn App.mouse_pos(a: App, col: u32, row: u32) -> Option<Cursor> {
     Option<Cursor>.Some { value: Cursor { row: line_index, col: byte } }
 }
 
-priv fn App.handle_mouse(mut a: App, kind: u8, button: u8, col: u32, row: u32) -> Effect {
-    if !a.mouse || !(a.mode is Mode.Edit) {
+priv fn App.handle_modal_mouse(mut a: App, kind: u8, button: u8, col: u32, row: u32) -> Effect {
+    let x: u64 = col.to_u64()
+    let y: u64 = row.to_u64()
+    let up: bool = kind == terminal.MOUSE_SCROLL_UP
+    let down: bool = kind == terminal.MOUSE_SCROLL_DOWN
+    let press: bool = kind == terminal.MOUSE_PRESS && button == 0u8
+    let hover: bool = kind == terminal.MOUSE_MOVE
+    if a.mode is Mode.Palette {
+        let total: u64 = a.palette_matches.len()
+        if (up || down) && total > 0u64 {
+            if up {
+                a.palette_index = if a.palette_index > 0u64 { a.palette_index - 1u64 } else { total - 1u64 }
+            } else {
+                a.palette_index = (a.palette_index + 1u64) % total
+            }
+            return Effect.Redraw
+        }
+        let g: ListGeom = App.palette_geom(a)
+        if g.rows_visible == 0u64 {
+            return Effect.None
+        }
+        if y >= g.first_row_y && y < g.first_row_y + g.rows_visible && x >= g.x && x < g.x + g.w {
+            let pos: u64 = g.start + (y - g.first_row_y)
+            if pos >= total {
+                return Effect.None
+            }
+            if press {
+                a.palette_index = pos
+                return App.palette_run_selected(mut a)
+            }
+            if hover && a.palette_index != pos {
+                a.palette_index = pos
+                return Effect.Redraw
+            }
+        }
         return Effect.None
+    }
+    if a.mode is Mode.Themes {
+        let total: u64 = a.themes.len()
+        if total == 0u64 {
+            return Effect.None
+        }
+        if up || down {
+            if up {
+                a.theme_selection = if a.theme_selection > 0u64 { a.theme_selection - 1u64 } else { total - 1u64 }
+            } else {
+                a.theme_selection = (a.theme_selection + 1u64) % total
+            }
+            return Effect.Redraw
+        }
+        let g: ListGeom = App.themes_geom(a)
+        if g.rows_visible > 0u64 && y >= g.first_row_y && y < g.first_row_y + g.rows_visible && x >= g.x && x < g.x + g.w {
+            let pos: u64 = g.start + (y - g.first_row_y)
+            if pos < total {
+                if press {
+                    a.theme_selection = pos
+                    return App.themes_apply(mut a)
+                }
+                if hover && a.theme_selection != pos {
+                    a.theme_selection = pos
+                    return Effect.Redraw
+                }
+            }
+        }
+        return Effect.None
+    }
+    if a.mode is Mode.Recover {
+        let total: u64 = a.recoveries.len()
+        if total == 0u64 {
+            return Effect.None
+        }
+        if up || down {
+            if up {
+                a.recovery_index = if a.recovery_index > 0u64 { a.recovery_index - 1u64 } else { total - 1u64 }
+            } else {
+                a.recovery_index = (a.recovery_index + 1u64) % total
+            }
+            a.recovery_text = a.recoveries[a.recovery_index].text.clone()
+            return Effect.Redraw
+        }
+        let g: ListGeom = App.recover_geom(a)
+        if g.rows_visible > 0u64 && y >= g.first_row_y && y < g.first_row_y + g.rows_visible && x >= g.x && x < g.x + g.w {
+            let pos: u64 = g.start + (y - g.first_row_y)
+            if pos < total && (press || hover) && a.recovery_index != pos {
+                a.recovery_index = pos
+                a.recovery_text = a.recoveries[pos].text.clone()
+                return Effect.Redraw
+            }
+        }
+        return Effect.None
+    }
+    if a.mode is Mode.Settings {
+        if a.settings_capture != 0u32 || a.settings_conflict != 0u32 {
+            return Effect.None
+        }
+        if up || down {
+            return App.settings_move(mut a, if up { -1i64 } else { 1i64 })
+        }
+        let g: ListGeom = App.settings_geom(a)
+        let tab_y: u64 = g.inner_y + 1u64
+        if press && y == tab_y && x >= g.inner_x && x < g.inner_x + g.inner_w {
+            let zone: u64 = if g.inner_w >= 3u64 { g.inner_w / 3u64 } else { 1u64 }
+            let s: u8 = if x < g.inner_x + zone { 0u8 } else if x < g.inner_x + 2u64 * zone { 1u8 } else { 2u8 }
+            if s != a.settings_section {
+                App.clear_settings_overlays(mut a)
+                a.settings_section = s
+                a.settings_index = 0u64
+                a.settings_scroll = 0u64
+                a.settings_note = ""
+                a.settings_note_error = false
+                return Effect.Redraw
+            }
+            return Effect.None
+        }
+        let total: u64 = App.settings_item_count(a)
+        if g.rows_visible > 0u64 && y >= g.first_row_y && y < g.first_row_y + g.rows_visible && x >= g.x && x < g.x + g.w {
+            let pos: u64 = g.start + (y - g.first_row_y)
+            if pos >= total {
+                return Effect.None
+            }
+            if hover {
+                if a.settings_index != pos {
+                    a.settings_index = pos
+                    return Effect.Redraw
+                }
+                return Effect.None
+            }
+            if press {
+                a.settings_index = pos
+                if a.settings_section == 0u8 || a.settings_section == 1u8 {
+                    return App.settings_toggle_current(mut a)
+                }
+                let defs: Vec<CommandDef> = command_defs()
+                if pos < defs.len() {
+                    return App.settings_start_capture(mut a, pos)
+                }
+                return App.settings_restore_defaults(mut a)
+            }
+        }
+        return Effect.None
+    }
+    if a.mode is Mode.Help {
+        if up || down {
+            let max_scroll: i64 = App.help_max_scroll(a).to_i64()
+            let cur: i64 = a.help_scroll.to_i64()
+            let target: i64 = if up { cur - 3i64 } else { cur + 3i64 }
+            if target < 0i64 {
+                a.help_scroll = 0u64
+            } else if target > max_scroll {
+                a.help_scroll = max_scroll.to_u64()
+            } else {
+                a.help_scroll = target.to_u64()
+            }
+            return Effect.Redraw
+        }
+        return Effect.None
+    }
+    if a.mode is Mode.SaveReview || a.mode is Mode.ExternalChange {
+        if up || down {
+            let cur: i64 = a.diff_scroll.to_i64()
+            let target: i64 = if up { cur - 3i64 } else { cur + 3i64 }
+            App.diff_scroll_to(mut a, target)
+            return Effect.Redraw
+        }
+        return Effect.None
+    }
+    Effect.None
+}
+
+priv fn App.handle_mouse(mut a: App, kind: u8, button: u8, col: u32, row: u32) -> Effect {
+    if !a.mouse {
+        return Effect.None
+    }
+    if !(a.mode is Mode.Edit) {
+        return App.handle_modal_mouse(mut a, kind, button, col, row)
     }
     if kind == terminal.MOUSE_PRESS && button == 0u8 {
         match App.mouse_pos(a, col, row) {
@@ -1874,7 +2803,7 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if a.mode is .Palette {
             let clean: str = sanitize_paste(raw, false)
             if clean.len() > 0u64 {
-                let cmds_b: Vec<tui.CommandSpec> = App.commands()
+                let cmds_b: Vec<tui.CommandSpec> = App.command_specs(a)
                 let prev_id: u32 = if a.palette_matches.len() > 0u64 && a.palette_index < a.palette_matches.len() {
                     cmds_b[a.palette_matches[a.palette_index]].id
                 } else {
@@ -1890,8 +2819,7 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
             let clean: str = sanitize_paste(raw, false)
             if clean.len() > 0u64 {
                 append_text(mut a.prompt, clean)
-                a.message = ""
-                a.message_is_error = false
+                App.clear_message(mut a)
                 return Effect.Redraw
             }
             return Effect.None
@@ -1901,8 +2829,7 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
             if clean.len() > 0u64 {
                 append_text(mut a.find_query, clean)
                 a.find_fresh = true
-                a.message = ""
-                a.message_is_error = false
+                App.clear_message(mut a)
                 return Effect.Redraw
             }
             return Effect.None
@@ -1916,8 +2843,7 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
                         a.goto_input.push(std.text.from_scalar(b.to_u32()))
                     }
                 }
-                a.message = ""
-                a.message_is_error = false
+                App.clear_message(mut a)
                 return Effect.Redraw
             }
             return Effect.None
@@ -1930,15 +2856,14 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
                 } else if a.replace_stage == 1u8 {
                     append_text(mut a.replace_with, clean)
                 }
-                a.message = ""
-                a.message_is_error = false
+                App.clear_message(mut a)
                 return Effect.Redraw
             }
             return Effect.None
         }
         if a.mode is .Edit {
             let clean: str = sanitize_paste(raw, true)
-            a.message = ""
+            App.clear_message(mut a)
             if a.editor.insert_text(clean) {
                 App.refresh_warnings(mut a)
                 App.ensure_visible(mut a)
@@ -1951,17 +2876,11 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if kind == terminal.KEY_RELEASE {
             return Effect.None
         }
-        if a.mode is .Edit && tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
-            if a.terminal_open && a.terminal_focus {
-                return App.request_close_terminal(mut a)
-            }
-            return App.request_open_terminal(mut a)
-        }
-        if !(a.mode is .Help) && tui.matches_chord(tui.chord(terminal.KEY_F1, 0u8), ev) {
+        if !(a.mode is .Help) && !(a.mode is .Settings) && App.matches_command(a, 18u32, ev) {
             App.open_help(mut a)
             return Effect.Redraw
         }
-        if !(a.mode is .Palette) && (a.mode is .Edit || a.mode is .Find || a.mode is .SaveAs) && tui.matches_chord(tui.chord('p', terminal.MOD_CTRL), ev) {
+        if (a.mode is .Find || a.mode is .SaveAs) && App.matches_command(a, 25u32, ev) {
             App.open_palette(mut a)
             return Effect.Redraw
         }
@@ -2001,6 +2920,9 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
         if a.mode is .Help {
             return App.handle_help(mut a, ev)
         }
+        if a.mode is .Settings {
+            return App.handle_settings(mut a, ev, code, mods)
+        }
         return App.handle_edit(mut a, ev, code, mods)
     }
     Effect.None
@@ -2009,7 +2931,7 @@ pub fn App.handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect {
 priv fn App.handle_confirm(mut a: App, ev: terminal.Event) -> Effect {
     if letter_chord('y', ev) {
         a.mode = Mode.Edit
-        a.message = ""
+        App.clear_message(mut a)
         if a.path.len() == 0u64 {
             a.mode = Mode.SaveAs
             a.prompt = ""
@@ -2031,7 +2953,7 @@ priv fn App.handle_confirm(mut a: App, ev: terminal.Event) -> Effect {
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.mode = Mode.Edit
-        a.message = ""
+        App.clear_message(mut a)
         a.quit_after_save = false
         return Effect.Redraw
     }
@@ -2052,8 +2974,7 @@ priv fn App.handle_terminal_confirm(mut a: App, ev: terminal.Event) -> Effect {
     if letter_chord('n', ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
         a.terminal_confirm_quit = false
         a.mode = Mode.Edit
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     Effect.None
@@ -2065,27 +2986,24 @@ priv fn App.handle_save_as(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
         a.prompt = ""
         a.pending_path = ""
         a.quit_after_save = false
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
         let name: str = a.prompt.trim()
         if name.len() == 0u64 {
-            a.message = "No file name: cannot save"
-            a.message_is_error = true
+            App.flash_message(mut a, "No file name: cannot save", true)
             return Effect.Redraw
         }
         a.pending_path = if name != a.path { name.clone() } else { "" }
         a.mode = Mode.Edit
         a.prompt = ""
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Save
     }
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0u8), ev) {
         drop_last_scalar(mut a.prompt)
-        a.message = ""
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if (mods & command_mask()) != 0u8 {
@@ -2093,7 +3011,7 @@ priv fn App.handle_save_as(mut a: App, ev: terminal.Event, code: u32, mods: u8) 
     }
     if editable_scalar(code) {
         append_code(mut a.prompt, code)
-        a.message = ""
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     Effect.None
@@ -2104,16 +3022,14 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         a.mode = Mode.Edit
         a.find_query = ""
         a.find_matches.clear()
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord('c', terminal.MOD_ALT), ev) {
         a.find_case_sensitive = !a.find_case_sensitive
         a.find_fresh = true
         App.refresh_find_matches(mut a)
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, terminal.MOD_SHIFT), ev) {
@@ -2136,12 +3052,10 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         }
         if found {
             a.find_fresh = false
-            a.message = ""
-            a.message_is_error = false
+            App.clear_message(mut a)
             App.ensure_visible(mut a)
         } else {
-            a.message = "Not found"
-            a.message_is_error = true
+            App.flash_message(mut a, "Not found", true)
         }
         return Effect.Redraw
     }
@@ -2149,8 +3063,7 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         drop_last_scalar(mut a.find_query)
         a.find_fresh = true
         App.refresh_find_matches(mut a)
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     if (mods & command_mask()) != 0u8 {
@@ -2160,128 +3073,30 @@ priv fn App.handle_find(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> 
         append_code(mut a.find_query, code)
         a.find_fresh = true
         App.refresh_find_matches(mut a)
-        a.message = ""
-        a.message_is_error = false
+        App.clear_message(mut a)
         return Effect.Redraw
     }
     Effect.None
 }
 
+priv fn App.dispatch_command(mut a: App, ev: terminal.Event) -> Option<Effect> {
+    let defs: Vec<CommandDef> = command_defs()
+    for i in 0..defs.len() {
+        let id: u32 = defs[i].id
+        if App.matches_command(a, id, ev) {
+            if id == 12u32 && !a.editor.has_selection() && tui.matches_chord(tui.chord(terminal.KEY_TAB, 0u8), ev) {
+                continue
+            }
+            return Option<Effect>.Some { value: App.run_command(mut a, id) }
+        }
+    }
+    Option<Effect>.None
+}
+
 priv fn App.handle_edit(mut a: App, ev: terminal.Event, code: u32, mods: u8) -> Effect {
-    if tui.matches_chord(tui.chord('q', terminal.MOD_CTRL), ev) {
-        return App.request_quit(mut a)
-    }
-    if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
-        return App.copy_action(mut a, false)
-    }
-    if tui.matches_chord(tui.chord('x', terminal.MOD_CTRL), ev) {
-        return App.copy_action(mut a, true)
-    }
-    if tui.matches_chord(tui.chord('v', terminal.MOD_CTRL), ev) {
-        return App.begin_paste(mut a)
-    }
-    if tui.matches_chord(tui.chord('a', terminal.MOD_CTRL), ev) {
-        a.editor.select_all()
-        App.ensure_visible(mut a)
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('l', terminal.MOD_CTRL), ev) {
-        a.mode = Mode.GoToLine
-        a.goto_input = ""
-        a.message = ""
-        a.message_is_error = false
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('g', terminal.MOD_CTRL), ev) {
-        App.open_themes(mut a)
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('r', terminal.MOD_CTRL), ev) {
-        return Effect.ReloadColors
-    }
-    if tui.matches_chord(tui.chord('f', terminal.MOD_CTRL), ev) {
-        App.open_find(mut a)
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord(terminal.KEY_UP, terminal.MOD_ALT), ev) {
-        if a.editor.move_line_up() {
-            App.refresh_warnings(mut a)
-            App.ensure_visible(mut a)
-            a.message = "Line moved up"
-            a.message_is_error = false
-        }
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, terminal.MOD_ALT), ev) {
-        if a.editor.move_line_down() {
-            App.refresh_warnings(mut a)
-            App.ensure_visible(mut a)
-            a.message = "Line moved down"
-            a.message_is_error = false
-        }
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('d', terminal.MOD_CTRL), ev) {
-        if a.editor.duplicate_line() {
-            App.refresh_warnings(mut a)
-            App.ensure_visible(mut a)
-            a.message = "Line duplicated"
-            a.message_is_error = false
-        }
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('/', terminal.MOD_CTRL), ev) {
-        if a.editor.toggle_comment(a.language.comment_prefix()) {
-            App.refresh_warnings(mut a)
-            App.ensure_visible(mut a)
-            a.message = "Comment toggled"
-            a.message_is_error = false
-        }
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('z', terminal.MOD_ALT), ev) {
-        a.wrap = !a.wrap
-        if a.wrap {
-            a.scroll_left = 0u64
-        }
-        a.message = if a.wrap { "Wrap enabled" } else { "Wrap disabled" }
-        a.message_is_error = false
-        App.ensure_visible(mut a)
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('s', terminal.MOD_ALT), ev) {
-        a.mode = Mode.SaveAs
-        a.prompt = a.path.clone()
-        a.message = ""
-        a.message_is_error = false
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('s', terminal.MOD_CTRL), ev) {
-        if a.path.len() == 0u64 {
-            a.mode = Mode.SaveAs
-            a.prompt = ""
-            a.quit_after_save = false
-            a.message = ""
-            a.message_is_error = false
-            return Effect.Redraw
-        }
-        a.quit_after_save = false
-        return Effect.Save
-    }
-    if tui.matches_chord(tui.chord('z', terminal.MOD_CTRL), ev) {
-        let _ = a.editor.undo()
-        App.refresh_warnings(mut a)
-        App.ensure_visible(mut a)
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord('y', terminal.MOD_CTRL), ev) {
-        let _ = a.editor.redo()
-        App.refresh_warnings(mut a)
-        App.ensure_visible(mut a)
-        return Effect.Redraw
-    }
-    if tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_SHIFT), ev) {
-        return App.unindent_action(mut a)
+    match App.dispatch_command(mut a, ev) {
+        Option.Some { value: effect } => return effect,
+        Option.None => (),
     }
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, terminal.MOD_CTRL), ev) {
         let _ = a.editor.delete_word_backward()

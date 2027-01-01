@@ -1,0 +1,498 @@
+// Tests for v0.6: settings, keybindings, transient messages, wider diffs and
+// modal mouse interaction.
+namespace vein
+
+priv fn v6_key(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn v6_press(mut a: App, code: u32, mods: u8) -> Effect {
+    App.handle_event(mut a, v6_key(code, mods), [])
+}
+
+priv fn v6_mouse(kind: u8, button: u8, col: u32, row: u32) -> terminal.Event {
+    terminal.Event.Mouse { kind, button, col, row, mods: 0u8 }
+}
+
+priv fn v6_draw(a: App, w: u64, h: u64) -> tui.TestApp<Msg> {
+    let app = tui.TestApp.new<Msg>(w.to_u16(), h.to_u16())
+    app.draw { mut v => draw(a, mut v) }
+    app
+}
+
+priv fn v6_max_row_width(app: tui.TestApp<Msg>, h: u64) -> u64 {
+    let m = 0u64
+    for r in 0..h {
+        let w: u64 = ui.tokens.str_width_with(app.row(r), ui.tokens.WidthMethod.Unicode)
+        if w > m {
+            m = w
+        }
+    }
+    m
+}
+
+priv fn v6_diff_fixture(mut a: App) {
+    let old_lines: Vec<str> = Vec.with_capacity<str>(120u64)
+    let new_lines: Vec<str> = Vec.with_capacity<str>(120u64)
+    for i in 0..120u64 {
+        old_lines.push("line ${i + 1u64}")
+        if i == 10u64 {
+            new_lines.push("changed ten")
+        } else if i == 90u64 {
+            new_lines.push("changed ninety")
+        } else {
+            new_lines.push("line ${i + 1u64}")
+        }
+    }
+    let old_text: str = "${std.text.join(old_lines, "\n")}\n"
+    let new_text: str = "${std.text.join(new_lines, "\n")}\n"
+    a.editor = Editor.new(new_text)
+    a.disk_text = old_text.clone()
+    a.disk_exists = true
+    App.show_save_review(mut a)
+}
+
+test "keymap parser normalizes supported chords and rejects invalid ones" {
+    assert normalize_shortcut("ctrl+shift+p") == Result.Ok { value: "Ctrl+Shift+P" }
+    assert normalize_shortcut(" alt + ctrl + x ") == Result.Ok { value: "Ctrl+Alt+X" }
+    assert normalize_shortcut("F1") == Result.Ok { value: "F1" }
+    assert normalize_shortcut("Tab") == Result.Ok { value: "Tab" }
+    assert normalize_shortcut("Ctrl+/") == Result.Ok { value: "Ctrl+/" }
+    assert normalize_shortcut("Shift+A") == Result.Ok { value: "Shift+A" }
+    assert normalize_shortcut("Ctrl+Ctrl+S") is Result.Err
+    assert normalize_shortcut("Meta+S") is Result.Err
+    assert normalize_shortcut("Ctrl+") is Result.Err
+    assert normalize_shortcut("A") is Result.Err
+    assert normalize_shortcut("Ctrl+Up") == Result.Ok { value: "Ctrl+Up" }
+    assert normalize_shortcut("Left") is Result.Err
+    assert normalize_shortcut("Ctrl+\"") is Result.Err
+    assert normalize_shortcut("Ctrl+\\") is Result.Err
+    let ev: terminal.Event = terminal.Event.Key { code: 'n', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    assert shortcut_from_event(ev) == Option<str>.Some { value: "Ctrl+N" }
+    let rel: terminal.Event = terminal.Event.Key { code: 'n', mods: terminal.MOD_CTRL, kind: terminal.KEY_RELEASE }
+    assert shortcut_from_event(rel) == Option<str>.None
+}
+
+test "settings.toml parses keys, validates conflicts and keeps defaults" {
+    let text: str = "theme = \"Paper Light\"\ndepth = \"c256\"\nmouse = false\nreview_before_save = false\nwrap = true\n\n[keys]\nfind = \"Ctrl+N\"\nundo = \"\"\n"
+    let res: Result<Settings, str> = parse_settings(text)
+    let s: Settings = match res {
+        Result.Ok { value } => value,
+        Result.Err { .. } => { assert false; default_settings() },
+    }
+    assert s.theme == "Paper Light"
+    assert s.depth == "c256"
+    assert !s.mouse
+    assert !s.review_before_save
+    assert s.wrap
+    assert keymap_shortcut(s.keys, 3u32) == "Ctrl+N"
+    assert keymap_shortcut(s.keys, 4u32) == ""
+    assert keymap_shortcut(s.keys, 1u32) == "Ctrl+S"
+    assert parse_settings("[keys]\nfind = \"Ctrl+S\"\n") is Result.Err
+    assert parse_settings("[keys]\nFind = \"Ctrl+N\"\n") is Result.Err
+    assert parse_settings("[keys]\nunknown = \"Ctrl+N\"\n") is Result.Err
+    assert parse_settings("[keys]\nfind = 3\n") is Result.Err
+    assert parse_settings("[keys]\nfind = \"A\"\n") is Result.Err
+    assert parse_settings("unknown = true\n") is Result.Err
+}
+
+test "transient footer messages expire and restore contextual hints" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.set_clock(mut a, 1000u64)
+    App.flash_message(mut a, "Saved", false)
+    assert a.message == "Saved"
+    assert a.message_until == 1000u64 + MESSAGE_OK_NS
+    assert App.message_deadline(a) == 1000u64 + MESSAGE_OK_NS
+    assert !App.expire_message(mut a, 1000u64 + MESSAGE_OK_NS - 1u64)
+    assert a.message == "Saved"
+    let app1 = v6_draw(a, 80u64, 24u64)
+    assert app1.contains("Saved")
+    assert !app1.contains("Ctrl+S")
+    assert App.expire_message(mut a, 1000u64 + MESSAGE_OK_NS)
+    assert a.message == ""
+    assert App.message_deadline(a) == 0u64
+    let app2 = v6_draw(a, 80u64, 24u64)
+    assert app2.contains("Ctrl+S")
+    assert app2.contains("Ctrl+Q")
+
+    App.set_clock(mut a, 2000u64)
+    App.flash_message(mut a, "Bad input", true)
+    assert a.message_until == 2000u64 + MESSAGE_ERROR_NS
+    App.set_clock(mut a, 5000u64)
+    App.flash_message(mut a, "Copied", false)
+    assert a.message_until == 5000u64 + MESSAGE_OK_NS
+
+    App.show_message(mut a, "Recovery unavailable: denied", true)
+    assert App.message_deadline(a) == 0u64
+    assert !App.expire_message(mut a, 999999999999u64)
+    assert a.message.starts_with("Recovery unavailable")
+}
+
+test "save confirmation is transient and persistent warnings stay" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.set_clock(mut a, 700u64)
+    App.finish_save(mut a, true, "")
+    assert a.message == "Saved"
+    assert App.message_deadline(a) == 700u64 + MESSAGE_OK_NS
+    assert App.expire_message(mut a, 700u64 + MESSAGE_OK_NS)
+    assert a.message == ""
+    App.disable_recovery(mut a, "permission denied")
+    assert a.message.starts_with("Recovery disabled")
+    assert App.message_deadline(a) == 0u64
+    App.flash_message(mut a, "Copied", false)
+    assert a.message.starts_with("Recovery disabled")
+    assert !App.expire_message(mut a, 999999999999u64)
+    App.show_message(mut a, "Recovery unavailable: denied", true)
+    App.flash_message(mut a, "Copied", false)
+    assert a.message.starts_with("Recovery unavailable")
+    App.clear_message(mut a)
+    App.flash_message(mut a, "Copied", false)
+    assert a.message == "Copied"
+    App.finish_save(mut a, false, "disk full")
+    assert a.message == "Save failed: disk full"
+    assert App.message_deadline(a) == 0u64
+}
+
+test "settings command menu opens sections and changes persist as an effect" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert v6_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "settings".chars() {
+        assert v6_press(mut a, ch, 0u8) == Effect.Redraw
+    }
+    assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Settings
+    let app = v6_draw(a, 80u64, 24u64)
+    assert app.contains("Settings")
+    assert app.contains("Appearance")
+    assert app.contains("Behavior")
+    assert app.contains("Keyboard")
+    assert app.contains("Theme")
+    assert app.contains("Blood Dark")
+    assert app.contains("Color depth")
+    assert app.contains("Custom colors")
+    assert app.contains("colors.toml")
+
+    assert v6_press(mut a, terminal.KEY_RIGHT, 0u8) == Effect.SaveSettings
+    assert a.theme_index == 1u64
+    assert App.export_settings(a).theme == "Paper Light"
+    assert v6_press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    assert a.settings_index == 1u64
+    assert v6_press(mut a, terminal.KEY_RIGHT, 0u8) == Effect.SaveSettings
+    assert a.depth_setting == "truecolor"
+    assert App.export_settings(a).depth == "truecolor"
+    assert v6_press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.ReloadColors
+
+    assert v6_press(mut a, terminal.KEY_TAB, 0u8) == Effect.Redraw
+    assert a.settings_section == 1u8
+    let app2 = v6_draw(a, 80u64, 24u64)
+    assert app2.contains("Mouse")
+    assert app2.contains("Wrap long lines")
+    assert app2.contains("Review before save")
+    assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.SaveSettings
+    assert !a.mouse
+    assert !App.export_settings(a).mouse
+    assert v6_press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    assert v6_press(mut a, terminal.KEY_RIGHT, 0u8) == Effect.SaveSettings
+    assert a.wrap
+    assert App.export_settings(a).wrap
+    assert v6_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+}
+
+test "keyboard settings rebind, detect conflicts, swap, unbind and restore" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut a)
+    assert v6_press(mut a, terminal.KEY_TAB, 0u8) == Effect.Redraw
+    assert v6_press(mut a, terminal.KEY_TAB, 0u8) == Effect.Redraw
+    assert a.settings_section == 2u8
+    let app = v6_draw(a, 80u64, 24u64)
+    assert app.contains("Save")
+    assert app.contains("Ctrl+S")
+    assert app.contains("default Ctrl+S")
+    assert app.contains("Restore default shortcuts") || app.contains("Enter Assign")
+
+    assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_capture == 1u32
+    assert v6_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.settings_capture == 0u32
+    // Unmodified printable keys are rejected during capture.
+    assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert v6_press(mut a, 'a', 0u8) == Effect.Redraw
+    assert a.settings_capture == 1u32
+    assert a.settings_note.contains("Ctrl, Alt, Shift")
+    assert v6_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.settings_capture == 0u32
+
+    // Ctrl+Q belongs to Quit: the user gets explicit conflict choices.
+    assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert v6_press(mut a, 'q', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.settings_conflict == 6u32
+    assert a.settings_note.contains("already used by Quit")
+    let conflict_app = v6_draw(a, 80u64, 24u64)
+    assert conflict_app.contains("U Unbind other")
+    assert conflict_app.contains("S Swap")
+    assert conflict_app.contains("Esc Cancel")
+    assert v6_press(mut a, 's', 0u8) == Effect.SaveSettings
+    assert a.settings_conflict == 0u32
+    assert a.settings_capture == 0u32
+    assert keymap_shortcut(a.keys, 1u32) == "Ctrl+Q"
+    assert keymap_shortcut(a.keys, 6u32) == "Ctrl+S"
+    assert v6_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+    assert v6_press(mut a, 'q', terminal.MOD_CTRL) == Effect.Save
+    assert v6_press(mut a, 's', terminal.MOD_CTRL) == Effect.Quit
+
+    // Restoring a single default can conflict too; unbind the other command.
+    let b: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut b)
+    assert v6_press(mut b, terminal.KEY_TAB, 0u8) == Effect.Redraw
+    assert v6_press(mut b, terminal.KEY_TAB, 0u8) == Effect.Redraw
+    // Move to Quit (index 5) and bind Ctrl+S, unbinding Save.
+    for _ in 0..5u64 {
+        assert v6_press(mut b, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    }
+    assert b.settings_index == 5u64
+    assert v6_press(mut b, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert v6_press(mut b, 's', terminal.MOD_CTRL) == Effect.Redraw
+    assert b.settings_conflict == 1u32
+    assert v6_press(mut b, 'u', 0u8) == Effect.SaveSettings
+    assert keymap_shortcut(b.keys, 6u32) == "Ctrl+S"
+    assert keymap_shortcut(b.keys, 1u32) == ""
+    assert v6_press(mut b, terminal.KEY_HOME, 0u8) == Effect.Redraw
+    assert b.settings_index == 0u64
+    assert v6_press(mut b, 'r', 0u8) == Effect.Redraw
+    assert b.settings_conflict == 6u32
+    assert b.settings_note.contains("Default Ctrl+S")
+    assert v6_press(mut b, 'u', 0u8) == Effect.SaveSettings
+    assert keymap_shortcut(b.keys, 1u32) == "Ctrl+S"
+    assert keymap_shortcut(b.keys, 6u32) == ""
+    // Unbind the selected command; it stays available through Commands.
+    assert v6_press(mut b, terminal.KEY_DELETE, 0u8) == Effect.SaveSettings
+    assert keymap_shortcut(b.keys, 1u32) == ""
+    assert v6_press(mut b, terminal.KEY_END, 0u8) == Effect.Redraw
+    assert b.settings_index == command_count()
+    let end_app = v6_draw(b, 80u64, 24u64)
+    assert end_app.contains("Restore default shortcuts")
+    assert v6_press(mut b, terminal.KEY_ENTER, 0u8) == Effect.SaveSettings
+    assert keymap_shortcut(b.keys, 1u32) == "Ctrl+S"
+    assert keymap_shortcut(b.keys, 6u32) == "Ctrl+Q"
+    assert v6_press(mut b, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert v6_press(mut b, 'q', terminal.MOD_CTRL) == Effect.Quit
+    assert v6_press(mut b, 's', terminal.MOD_CTRL) == Effect.Save
+}
+
+test "rebound global shortcuts dispatch while old keys stop firing" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert normalize_shortcut("Ctrl+N") is Result.Ok
+    match keymap_set(mut a.keys, 3u32, "Ctrl+N") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    assert v6_press(mut a, 'f', terminal.MOD_CTRL) == Effect.None
+    assert v6_press(mut a, 'n', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.Find
+    assert v6_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    // Tab still inserts spaces when there is no selection.
+    assert v6_press(mut a, terminal.KEY_TAB, 0u8) == Effect.Redraw
+    assert a.editor.text() == "    hello"
+}
+
+test "unbound commands remain in Commands and Help shows effective shortcuts" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    match keymap_set(mut a.keys, 1u32, "") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    match keymap_set(mut a.keys, 3u32, "Ctrl+N") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let specs: Vec<tui.CommandSpec> = App.command_specs(a)
+    assert specs[0].shortcut == ""
+    assert specs[2].shortcut == "Ctrl+N"
+    let help: Vec<str> = App.help_lines(a)
+    assert help[0] == "Ctrl+P  Commands - open the command menu (search and run actions)"
+    assert help[1] == "-  Save - save file"
+    assert help[3] == "Ctrl+N  Find - find text"
+    // Help is generated from effective bindings, not the defaults.
+    let h: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert v6_press(mut h, terminal.KEY_F1, 0u8) == Effect.Redraw
+    let happ = v6_draw(h, 80u64, 24u64)
+    assert happ.contains("Ctrl+P  Commands - open the command menu")
+    assert happ.contains("Save - save file")
+    assert v6_press(mut h, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert v6_press(mut h, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "save".chars() {
+        assert v6_press(mut h, ch, 0u8) == Effect.Redraw
+    }
+    assert h.palette_matches.len() > 0u64
+    assert v6_press(mut h, terminal.KEY_ENTER, 0u8) == Effect.Save
+    assert h.mode is Mode.Edit
+    // Exported settings include the whole keymap for persistence.
+    let exported: Settings = App.export_settings(a)
+    assert exported.keys.len() == 26u64
+    assert keymap_shortcut(exported.keys, 3u32) == "Ctrl+N"
+    assert keymap_shortcut(exported.keys, 1u32) == ""
+}
+
+test "wider diff dialog keeps actions and adapts to width, height and resize" {
+    let widths: [u64; 5] = [40u64, 50u64, 60u64, 80u64, 120u64]
+    for wi in 0..widths.len() {
+        let w: u64 = widths[wi]
+        let a: App = App.new("f.txt", "", w, 24u64)
+        v6_diff_fixture(mut a)
+        let app = v6_draw(a, w, 24u64)
+        assert app.contains("Review changes")
+        assert app.contains("Y Save")
+        assert app.contains("N Cancel")
+        assert app.contains("Esc Cancel")
+        assert v6_max_row_width(app, 24u64) <= w
+        if w < 66u64 {
+            assert App.diff_footer_rows(a, false) == 2u64
+        } else {
+            assert App.diff_footer_rows(a, false) == 1u64
+        }
+        let ext: App = App.new("f.txt", "", w, 24u64)
+        v6_diff_fixture(mut ext)
+        App.show_external_change(mut ext, true, ext.disk_text.clone())
+        let eapp = v6_draw(ext, w, 24u64)
+        assert eapp.contains("R Reload")
+        assert eapp.contains("K Keep mine")
+        assert eapp.contains("Esc Cancel")
+        assert v6_max_row_width(eapp, 24u64) <= w
+    }
+    // A single hunk has no hunk navigation hint, and each dialog shows only
+    // its own actions.
+    let single: App = App.new("f.txt", "new", 80u64, 24u64)
+    App.set_disk_state(mut single, true, "old")
+    App.show_save_review(mut single)
+    let single_app = v6_draw(single, 80u64, 24u64)
+    assert !single_app.contains("Tab Hunk")
+    assert single_app.contains("Y Save")
+    assert !single_app.contains("R Reload")
+    let ext_only: App = App.new("f.txt", "new", 80u64, 24u64)
+    App.set_disk_state(mut ext_only, true, "old")
+    App.show_external_change(mut ext_only, true, "disk")
+    let ext_app = v6_draw(ext_only, 80u64, 24u64)
+    assert !ext_app.contains("Y Save")
+    assert !ext_app.contains("N Cancel")
+
+    // Wider dialog reveals changes that a narrow terminal clips.
+    let long_old: str = "${std.text.repeat("a", 100u64)}OLD${std.text.repeat("b", 20u64)}"
+    let long_new: str = "${std.text.repeat("a", 100u64)}NEW${std.text.repeat("b", 20u64)}"
+    let wide: App = App.new("f.txt", long_new, 120u64, 24u64)
+    App.set_disk_state(mut wide, true, long_old)
+    App.show_save_review(mut wide)
+    let wide_app = v6_draw(wide, 120u64, 24u64)
+    assert wide_app.contains("NEW")
+    let narrow: App = App.new("f.txt", long_new, 80u64, 24u64)
+    App.set_disk_state(mut narrow, true, long_old)
+    App.show_save_review(mut narrow)
+    let narrow_app = v6_draw(narrow, 80u64, 24u64)
+    assert !narrow_app.contains("NEW")
+
+    // Low height stays inside the screen and still shows the actions.
+    let low: App = App.new("f.txt", "old\n", 50u64, 10u64)
+    App.set_disk_state(mut low, true, "old\r\n")
+    App.show_save_review(mut low)
+    let low_app = v6_draw(low, 50u64, 10u64)
+    assert low_app.contains("Review changes")
+    assert low_app.contains("Y Save")
+    assert low_app.contains("Esc Cancel")
+    assert v6_max_row_width(low_app, 10u64) <= 50u64
+
+    // Resize and basic mode redraw the dialog within the new bounds.
+    let ev: terminal.Event = terminal.Event.Resize { cols: 36u32, rows: 9u32, width: 0u32, height: 0u32, inband: false }
+    assert App.handle_event(mut low, ev, []) == Effect.Redraw
+    assert App.is_basic(low)
+    let basic_app = v6_draw(low, 36u64, 9u64)
+    assert basic_app.contains("Review changes")
+    assert basic_app.contains("Y Save")
+    assert v6_max_row_width(basic_app, 9u64) <= 36u64
+}
+
+test "modal mouse scrolls, hovers and clicks controls while respecting mouse off" {
+    // Commands: wheel, hover and click.
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert v6_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    let pg: ListGeom = App.palette_geom(a)
+    assert App.handle_event(mut a, v6_mouse(terminal.MOUSE_SCROLL_DOWN, 0u8, 10u32, 5u32), []) == Effect.Redraw
+    assert a.palette_index == 1u64
+    let hover_y: u32 = (pg.first_row_y + 2u64).to_u32()
+    assert App.handle_event(mut a, v6_mouse(terminal.MOUSE_MOVE, 0u8, (pg.x + 2u64).to_u32(), hover_y), []) == Effect.Redraw
+    assert a.palette_index == 2u64
+    let click_y: u32 = pg.first_row_y.to_u32()
+    assert App.handle_event(mut a, v6_mouse(terminal.MOUSE_PRESS, 0u8, (pg.x + 2u64).to_u32(), click_y), []) == Effect.Save
+    assert a.mode is Mode.Edit
+
+    // Themes: hover selects and click applies.
+    let b: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert v6_press(mut b, 'g', terminal.MOD_CTRL) == Effect.Redraw
+    let tg: ListGeom = App.themes_geom(b)
+    let th_y: u32 = (tg.first_row_y + 1u64).to_u32()
+    assert App.handle_event(mut b, v6_mouse(terminal.MOUSE_MOVE, 0u8, (tg.x + 2u64).to_u32(), th_y), []) == Effect.Redraw
+    assert b.theme_selection == 1u64
+    assert App.handle_event(mut b, v6_mouse(terminal.MOUSE_PRESS, 0u8, (tg.x + 2u64).to_u32(), (tg.first_row_y).to_u32()), []) == Effect.SaveTheme
+    assert b.mode is Mode.Edit
+    assert b.theme_index == 0u64
+
+    // Recovery: wheel moves selection and hover previews the row.
+    let c: App = App.new("f.txt", "hello", 80u64, 24u64)
+    let items: Vec<RecoveryItem> = [
+        RecoveryItem { text: "first", label: "Recovery 1", file: "/tmp/a" },
+        RecoveryItem { text: "second", label: "Recovery 2", file: "/tmp/b" },
+    ]
+    App.offer_recoveries(mut c, items)
+    let rg: ListGeom = App.recover_geom(c)
+    assert App.handle_event(mut c, v6_mouse(terminal.MOUSE_MOVE, 0u8, (rg.x + 2u64).to_u32(), (rg.first_row_y + 1u64).to_u32()), []) == Effect.Redraw
+    assert c.recovery_index == 1u64
+    assert c.recovery_text == "second"
+    assert App.handle_event(mut c, v6_mouse(terminal.MOUSE_SCROLL_UP, 0u8, 10u32, 5u32), []) == Effect.Redraw
+    assert c.recovery_index == 0u64
+
+    // Settings: tab click, hover, click to capture, and mouse disabled guard.
+    let d: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut d)
+    let sg: ListGeom = App.settings_geom(d)
+    let zone: u64 = sg.inner_w / 3u64
+    let tab_x: u32 = (sg.inner_x + zone * 2u64 + 1u64).to_u32()
+    let tab_y: u32 = (sg.inner_y + 1u64).to_u32()
+    assert App.handle_event(mut d, v6_mouse(terminal.MOUSE_PRESS, 0u8, tab_x, tab_y), []) == Effect.Redraw
+    assert d.settings_section == 2u8
+    let sg2: ListGeom = App.settings_geom(d)
+    assert App.handle_event(mut d, v6_mouse(terminal.MOUSE_MOVE, 0u8, (sg2.x + 2u64).to_u32(), (sg2.first_row_y + 3u64).to_u32()), []) == Effect.Redraw
+    assert d.settings_index == 3u64
+    assert App.handle_event(mut d, v6_mouse(terminal.MOUSE_PRESS, 0u8, (sg2.x + 2u64).to_u32(), (sg2.first_row_y + 3u64).to_u32()), []) == Effect.Redraw
+    assert d.settings_capture == 4u32
+    // Mouse is ignored during key capture.
+    assert App.handle_event(mut d, v6_mouse(terminal.MOUSE_MOVE, 0u8, (sg2.x + 2u64).to_u32(), (sg2.first_row_y).to_u32()), []) == Effect.None
+    assert v6_press(mut d, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    // Switch to Behavior and click Mouse Off (persist effect), then mouse stops working.
+    let tx: u32 = (sg2.inner_x + zone + 1u64).to_u32()
+    let tab_y2: u32 = (sg2.inner_y + 1u64).to_u32()
+    assert App.handle_event(mut d, v6_mouse(terminal.MOUSE_PRESS, 0u8, tx, tab_y2), []) == Effect.Redraw
+    assert d.settings_section == 1u8
+    let sg3: ListGeom = App.settings_geom(d)
+    assert App.handle_event(mut d, v6_mouse(terminal.MOUSE_PRESS, 0u8, (sg3.x + 2u64).to_u32(), sg3.first_row_y.to_u32()), []) == Effect.SaveSettings
+    assert !d.mouse
+    assert App.handle_event(mut d, v6_mouse(terminal.MOUSE_SCROLL_DOWN, 0u8, 10u32, 5u32), []) == Effect.None
+
+    // Diff and Help scroll with the wheel.
+    let e: App = App.new("f.txt", "", 80u64, 24u64)
+    v6_diff_fixture(mut e)
+    let start_scroll: u64 = e.diff_scroll
+    assert App.handle_event(mut e, v6_mouse(terminal.MOUSE_SCROLL_DOWN, 0u8, 20u32, 10u32), []) == Effect.Redraw
+    assert e.diff_scroll > start_scroll
+    let after_down: u64 = e.diff_scroll
+    assert App.handle_event(mut e, v6_mouse(terminal.MOUSE_SCROLL_UP, 0u8, 20u32, 10u32), []) == Effect.Redraw
+    assert e.diff_scroll < after_down
+    let f: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert v6_press(mut f, terminal.KEY_F1, 0u8) == Effect.Redraw
+    assert App.handle_event(mut f, v6_mouse(terminal.MOUSE_SCROLL_DOWN, 0u8, 20u32, 10u32), []) == Effect.Redraw
+    assert f.help_scroll > 0u64
+    App.set_mouse(mut f, false)
+    let held: u64 = f.help_scroll
+    assert App.handle_event(mut f, v6_mouse(terminal.MOUSE_SCROLL_DOWN, 0u8, 20u32, 10u32), []) == Effect.None
+    assert f.help_scroll == held
+}

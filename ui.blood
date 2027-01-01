@@ -58,6 +58,32 @@ priv fn clip_cells(s: str, max_cells: u64) -> str {
     out
 }
 
+priv fn clip_pad(s: str, width: u64) -> str {
+    if width == 0u64 {
+        return ""
+    }
+    let out: str = clip_cells(s, width)
+    let used: u64 = cells(out)
+    if used < width {
+        return "${out}${spaces(width - used)}"
+    }
+    out
+}
+
+priv fn hint_list_width(hints: Vec<tui.kit.KeyHint>, gap: u64) -> u64 {
+    if hints.len() == 0u64 {
+        return 0u64
+    }
+    let total = 0u64
+    for i in 0..hints.len() {
+        total += hint_width(hints[i])
+        if i + 1u64 < hints.len() {
+            total += gap
+        }
+    }
+    total
+}
+
 priv fn line_number(row: u64, width: u64) -> str {
     let s: str = "${row + 1u64}"
     let pad: u64 = if width > s.len() { width - s.len() } else { 0u64 }
@@ -369,6 +395,41 @@ priv fn draw_terminal_panel(a: App, mut v: tui.View<Msg>) {
     }
 }
 
+priv fn edit_footer_hints(a: App) -> Vec<tui.kit.KeyHint> {
+    let hints: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(16u64)
+    let narrow: bool = a.width < 45u64
+    let ids: [u32; 15] = if narrow {
+        [1u32, 6u32, 25u32, 3u32, 4u32, 5u32, 15u32, 16u32, 17u32, 11u32, 9u32, 7u32, 2u32, 8u32, 18u32]
+    } else {
+        [1u32, 25u32, 6u32, 3u32, 4u32, 5u32, 15u32, 16u32, 17u32, 11u32, 9u32, 7u32, 2u32, 8u32, 18u32]
+    }
+    let labels: [str; 15] = [
+        "Save", "Commands", "Quit", "Find", "Undo", "Redo", "Copy", "Cut",
+        "Paste", "Select all", "Go to line", "Themes", "Save as",
+        "Reload colors", "Help",
+    ]
+    if narrow {
+        // Narrow terminals prioritize Save and Quit; Commands remains in Help
+        // and via its configurable shortcut.
+        let short_ids: [u32; 2] = [1u32, 6u32]
+        let short_labels: [str; 2] = ["Save", "Quit"]
+        for i in 0..2u64 {
+            let shortcut: str = keymap_shortcut(a.keys, short_ids[i])
+            if shortcut.len() > 0u64 {
+                hints.push(tui.kit.KeyHint { key: shortcut, label: short_labels[i].clone() })
+            }
+        }
+        return hints
+    }
+    for i in 0..ids.len() {
+        let shortcut: str = keymap_shortcut(a.keys, ids[i])
+        if shortcut.len() > 0u64 {
+            hints.push(tui.kit.KeyHint { key: shortcut, label: labels[i].clone() })
+        }
+    }
+    hints
+}
+
 fn draw_basic(a: App, mut v: tui.View<Msg>) {
     let t = v.theme()
     let plain_style: tui.Style = tui.Style { foreground: t.text.foreground }
@@ -400,42 +461,89 @@ fn draw_basic(a: App, mut v: tui.View<Msg>) {
             v.text(note, .{ foreground: t.warn.foreground, width: .Fill, height: .fixed(1), dim: true })
         }
     }
+    draw_overlays(a, mut v)
 }
 
 priv fn hint_width(h: tui.kit.KeyHint) -> u64 {
     cells(h.key) + 1u64 + cells(h.label)
 }
 
+priv fn draw_hint_rows(
+    mut v: tui.View<Msg>,
+    hints: Vec<tui.kit.KeyHint>,
+    budget: u64,
+    max_rows: u64,
+    row_key: str,
+    gap: u64,
+    pad_x: bool,
+    background: ui.tokens.PackedColor,
+) {
+    if hints.len() == 0u64 || max_rows == 0u64 {
+        return
+    }
+    let t = v.theme()
+    let row_gap: u8 = if gap > 255u64 { 255u8 } else { gap.to_u8() }
+    let key_st: tui.Style = tui.Style { foreground: t.accent.foreground, attributes: t.accent.attributes, bold: true }
+    let sep_st: tui.Style = tui.Style { foreground: t.quiet.foreground }
+    let lbl_st: tui.Style = tui.Style { foreground: t.quiet.foreground, attributes: t.quiet.attributes }
+    let idx = 0u64
+    let row = 0u64
+    while idx < hints.len() && row < max_rows {
+        let start: u64 = idx
+        let used = 0u64
+        let count = 0u64
+        while idx < hints.len() {
+            let w: u64 = hint_width(hints[idx])
+            let need: u64 = if count == 0u64 { w } else { w + gap }
+            if count > 0u64 && used + need > budget {
+                break
+            }
+            used += need
+            count += 1u64
+            idx += 1u64
+            if count == 1u64 && used >= budget {
+                break
+            }
+        }
+        if count == 0u64 {
+            break
+        }
+        let n: u64 = count
+        let rk: str = if row == 0u64 { row_key } else { "${row_key}-${row}" }
+        if pad_x {
+            v.row_keyed(rk, width: .Fill, height: .fixed(1), background: background, padding: .x(1), gap: row_gap) { mut v =>
+                for j in 0..n {
+                    let h: tui.kit.KeyHint = hints[start + j]
+                    v.rich { mut v =>
+                        v.span(terminal.sanitize(h.key), key_st)
+                        v.span(" ", sep_st)
+                        v.span(terminal.sanitize(h.label), lbl_st)
+                    }
+                }
+            }
+        } else {
+            v.row_keyed(rk, width: .Fill, height: .fixed(1), background: background, gap: row_gap) { mut v =>
+                for j in 0..n {
+                    let h: tui.kit.KeyHint = hints[start + j]
+                    v.rich { mut v =>
+                        v.span(terminal.sanitize(h.key), key_st)
+                        v.span(" ", sep_st)
+                        v.span(terminal.sanitize(h.label), lbl_st)
+                    }
+                }
+            }
+        }
+        row += 1u64
+    }
+}
+
 /// Contextual footer hints. Shows the priority prefix that fits in the
-/// terminal width; remaining actions stay available in the palette.
+/// terminal width; remaining actions stay available in Commands.
 priv fn footer_hints(a: App, mut v: tui.View<Msg>, hints: Vec<tui.kit.KeyHint>) {
     let t = v.theme()
     let budget: u64 = if a.width > 2u64 { a.width - 2u64 } else { a.width }
     let gap: u64 = if a.width < 60u64 { 1u64 } else { 2u64 }
-    let row_gap: u8 = gap.to_u8()
-    let used = 0u64
-    let count = 0u64
-    for i in 0..hints.len() {
-        let w: u64 = hint_width(hints[i])
-        let need: u64 = if count == 0u64 { w } else { w + gap }
-        if count > 0u64 && used + need > budget {
-            break
-        }
-        used += need
-        count += 1u64
-    }
-    let key_st: tui.Style = tui.Style { foreground: t.accent.foreground, attributes: t.accent.attributes, bold: true }
-    let sep_st: tui.Style = tui.Style { foreground: t.quiet.foreground }
-    let lbl_st: tui.Style = tui.Style { foreground: t.quiet.foreground, attributes: t.quiet.attributes }
-    v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1), gap: row_gap) { mut v =>
-        for i in 0..count {
-            v.rich { mut v =>
-                v.span(hints[i].key, key_st)
-                v.span(" ", sep_st)
-                v.span(hints[i].label, lbl_st)
-            }
-        }
-    }
+    draw_hint_rows(mut v, hints, budget, 1u64, "footer", gap, true, t.raised)
 }
 
 priv fn prompt_footer(
@@ -596,27 +704,22 @@ priv fn draw_diff_row(a: App, row: DiffRow, num_w: u64, inner: u64, mut v: tui.V
 
 fn draw_diff_dialog(a: App, mut v: tui.View<Msg>, title: str, external: bool) {
     let d: DiffResult = a.diff_cache
-    let vw: u64 = a.width
-    let dlg_w: u16 = if vw > 88u64 { 84u16 } else if vw > 8u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
-    let inner: u64 = if dlg_w > 4u16 { dlg_w.to_u64() - 4u64 } else { 1u64 }
+    let dlg_w: u16 = diff_dialog_width(a.width).to_u16()
+    let inner: u64 = App.diff_inner_width(a)
     let max_rows: u64 = App.diff_visible_rows(a)
     let num_w: u64 = diff_num_width(d)
     let meta: str = diff_meta_line(d)
     let hunk_total: u64 = d.hunks.len()
     let hunk_pos: u64 = if hunk_total == 0u64 { 0u64 } else if a.diff_hunk_index < hunk_total { a.diff_hunk_index + 1u64 } else { hunk_total }
     let key: str = if external { "external" } else { "review" }
-    let footer: str = if external {
-        "↑↓ Scroll  PgUp/PgDn Page  Tab Hunk  R Reload  K Keep mine  Esc Cancel"
-    } else {
-        "↑↓ Scroll  PgUp/PgDn Page  Tab Hunk  Y Save  N Cancel  Esc Cancel"
-    }
+    let t0 = v.theme()
     v.overlay(key, tui.Overlay {
         anchor: .Center,
         width: .fixed(dlg_w),
         height: .Hug,
-        background: v.theme().overlay,
+        background: t0.overlay,
         border: .Rounded,
-        border_color: v.theme().border_focus,
+        border_color: t0.border_focus,
         padding: .xy(1, 1),
         gap: 0,
         backdrop: false,
@@ -651,7 +754,34 @@ fn draw_diff_dialog(a: App, mut v: tui.View<Msg>, title: str, external: bool) {
                 }
             }
         }
-        v.text_untrusted(footer, .{ foreground: t.accent.foreground, width: .Fill, height: .fixed(1) })
+        let gap: u64 = App.diff_footer_gap(a)
+        let nav: Vec<tui.kit.KeyHint> = App.diff_nav_hints(a)
+        let actions: Vec<tui.kit.KeyHint> = App.diff_action_hints(a, external)
+        let two_rows: bool = App.diff_footer_rows(a, external) > 1u64 && nav.len() > 0u64
+        if two_rows {
+            let nav_shown: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(nav.len())
+            let drop_page: bool = hint_list_width(nav, gap) > inner
+            for i in 0..nav.len() {
+                let h: tui.kit.KeyHint = nav[i]
+                if drop_page && h.key == "PgUp/PgDn" {
+                    continue
+                }
+                nav_shown.push(tui.kit.KeyHint { key: h.key.clone(), label: h.label.clone() })
+            }
+            draw_hint_rows(mut v, nav_shown, inner, 1u64, "diff-footer-nav", gap, false, t.overlay)
+            draw_hint_rows(mut v, actions, inner, 1u64, "diff-footer-actions", gap, false, t.overlay)
+        } else {
+            let combined: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(nav.len() + actions.len())
+            for i in 0..nav.len() {
+                let h: tui.kit.KeyHint = nav[i]
+                combined.push(tui.kit.KeyHint { key: h.key.clone(), label: h.label.clone() })
+            }
+            for i in 0..actions.len() {
+                let h: tui.kit.KeyHint = actions[i]
+                combined.push(tui.kit.KeyHint { key: h.key.clone(), label: h.label.clone() })
+            }
+            draw_hint_rows(mut v, combined, inner, 1u64, "diff-footer", gap, false, t.overlay)
+        }
     }
 }
 
@@ -787,10 +917,13 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                     v.text_untrusted(a.message, .{ foreground: ink.foreground, attributes: ink.attributes, width: .Fill, height: .fixed(1) })
                 }
             } else {
-                let hints: Vec<tui.kit.KeyHint> = [
-                    tui.kit.KeyHint { key: "Ctrl+T", label: "Leave panel" },
-                ]
-                footer_hints(a, mut v, hints)
+                let shortcut: str = keymap_shortcut(a.keys, 24u32)
+                if shortcut.len() > 0u64 {
+                    let hints: Vec<tui.kit.KeyHint> = [
+                        tui.kit.KeyHint { key: shortcut, label: "Leave panel" },
+                    ]
+                    footer_hints(a, mut v, hints)
+                }
             }
         } else if a.mode is .Help {
             let hints: Vec<tui.kit.KeyHint> = [
@@ -882,22 +1015,7 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 v.text_untrusted(a.message, .{ foreground: ink.foreground, attributes: ink.attributes, width: .Fill, height: .fixed(1) })
             }
         } else if a.mode is .Edit {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "Ctrl+S", label: "Save" },
-                tui.kit.KeyHint { key: "Ctrl+P", label: "Palette" },
-                tui.kit.KeyHint { key: "Ctrl+Q", label: "Quit" },
-                tui.kit.KeyHint { key: "Ctrl+F", label: "Find" },
-                tui.kit.KeyHint { key: "Ctrl+Z", label: "Undo" },
-                tui.kit.KeyHint { key: "Ctrl+Y", label: "Redo" },
-                tui.kit.KeyHint { key: "Ctrl+C", label: "Copy" },
-                tui.kit.KeyHint { key: "Ctrl+X", label: "Cut" },
-                tui.kit.KeyHint { key: "Ctrl+V", label: "Paste" },
-                tui.kit.KeyHint { key: "Ctrl+A", label: "Select all" },
-                tui.kit.KeyHint { key: "Ctrl+L", label: "Go to line" },
-                tui.kit.KeyHint { key: "Ctrl+G", label: "Themes" },
-                tui.kit.KeyHint { key: "Alt+S", label: "Save as" },
-                tui.kit.KeyHint { key: "Ctrl+R", label: "Reload colors" },
-            ]
+            let hints: Vec<tui.kit.KeyHint> = edit_footer_hints(a)
             footer_hints(a, mut v, hints)
         } else {
             let hints: Vec<tui.kit.KeyHint> = [
@@ -908,6 +1026,11 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             footer_hints(a, mut v, hints)
         }
     }
+    draw_overlays(a, mut v)
+}
+
+fn draw_overlays(a: App, mut v: tui.View<Msg>) {
+    let t = v.theme()
     if a.mode is .Themes {
         let vw: u64 = a.width
         let vh: u64 = a.height
@@ -1083,6 +1206,128 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
                 v.text_untrusted(a.message, .{ foreground: t.quiet.foreground, width: .Fill })
             }
             v.text("↑↓ Select   R Restore   D Discard   Esc Keep", .{ foreground: t.accent.foreground, width: .Fill })
+        }
+    }
+    if a.mode is .Settings {
+        let g: ListGeom = App.settings_geom(a)
+        let dlg_w: u16 = g.w.to_u16()
+        v.overlay("settings", tui.Overlay {
+            anchor: .Center,
+            width: .fixed(dlg_w),
+            height: .Hug,
+            background: t.overlay,
+            border: .Rounded,
+            border_color: t.border_focus,
+            padding: .xy(1, 1),
+            gap: 0,
+            backdrop: false,
+            trap_focus: false,
+        }) { mut v =>
+            let inner: u64 = g.inner_w
+            v.text("Settings", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true, width: .Fill, height: .fixed(1) })
+            let zone: u64 = if inner >= 3u64 { inner / 3u64 } else { 1u64 }
+            let w2: u64 = if inner > zone * 2u64 { inner - zone * 2u64 } else { 1u64 }
+            let labels: [str; 3] = ["Appearance", "Behavior", "Keyboard"]
+            v.row_keyed("settings-tabs", width: .Fill, height: .fixed(1), background: t.overlay, gap: 0) { mut v =>
+                v.rich { mut v =>
+                    for i in 0..3u64 {
+                        let zw: u64 = if i < 2u64 { zone } else { w2 }
+                        let selected: bool = i.to_u8() == a.settings_section
+                        let txt: str = clip_pad(labels[i], zw)
+                        let base_st: tui.Style = if selected {
+                            tui.Style { foreground: t.accent.foreground, attributes: t.accent.attributes, bold: true }
+                        } else {
+                            tui.Style { foreground: t.quiet.foreground, attributes: t.quiet.attributes }
+                        }
+                        let st: tui.Style = if selected { style_with_bg(base_st, t.selected) } else { base_st }
+                        v.span(terminal.sanitize(txt), st)
+                    }
+                }
+            }
+            let total: u64 = App.settings_item_count(a)
+            if a.settings_section == 0u8 {
+                let label_w: u64 = if inner > 44u64 { 24u64 } else if inner > 28u64 { 17u64 } else { 11u64 }
+                let cur_theme: str = App.active_theme_name(a).clone()
+                let depth_text: str = "${a.depth_setting} (${depth_label(a.depth)})"
+                let custom_text: str = if App.has_custom_colors(a) { "colors.toml loaded - reload" } else { "colors.toml not loaded - reload" }
+                let labels0: [str; 3] = ["Theme", "Color depth", "Custom colors"]
+                let values0: [str; 3] = [cur_theme, depth_text, custom_text]
+                for i in 0..3u64 {
+                    let selected: bool = i == a.settings_index
+                    let bg = if selected { t.selected } else { t.overlay }
+                    let mark: str = if selected { "› " } else { "  " }
+                    let line: str = clip_cells("${mark}${clip_pad(labels0[i], label_w)} ${values0[i]}", inner)
+                    v.row_keyed("settings-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
+                        v.text_untrusted(line, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                    }
+                }
+            } else if a.settings_section == 1u8 {
+                let label_w: u64 = if inner > 44u64 { 24u64 } else if inner > 28u64 { 17u64 } else { 11u64 }
+                let labels1: [str; 3] = ["Mouse", "Wrap long lines", "Review before save"]
+                let values1: [str; 3] = [
+                    if a.mouse { "On" } else { "Off" },
+                    if a.wrap { "On" } else { "Off" },
+                    if a.review_before_save { "On" } else { "Off" },
+                ]
+                for i in 0..3u64 {
+                    let selected: bool = i == a.settings_index
+                    let bg = if selected { t.selected } else { t.overlay }
+                    let mark: str = if selected { "› " } else { "  " }
+                    let line: str = clip_cells("${mark}${clip_pad(labels1[i], label_w)} ${values1[i]}", inner)
+                    v.row_keyed("settings-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
+                        v.text_untrusted(line, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                    }
+                }
+            } else {
+                let defs: Vec<CommandDef> = command_defs()
+                let start: u64 = g.start
+                let rows_visible: u64 = g.rows_visible
+                for i in 0..rows_visible {
+                    let pos: u64 = start + i
+                    if pos >= total {
+                        break
+                    }
+                    let selected: bool = pos == a.settings_index
+                    let bg = if selected { t.selected } else { t.overlay }
+                    let mark: str = if selected { "› " } else { "  " }
+                    let line: str = if pos < defs.len() {
+                        let def: CommandDef = defs[pos]
+                        let cur: str = keymap_shortcut(a.keys, def.id)
+                        let cur_text: str = if cur.len() > 0u64 { cur } else { "unbound" }
+                        let def_text: str = if def.default_shortcut.len() > 0u64 { def.default_shortcut } else { "unbound" }
+                        if inner >= 58u64 {
+                            let t_w: u64 = if inner >= 76u64 { 24u64 } else { 19u64 }
+                            let s_w: u64 = 12u64
+                            clip_cells("${mark}${clip_pad(def.title, t_w)} ${clip_pad(cur_text, s_w)} default ${def_text}", inner)
+                        } else if inner >= 40u64 {
+                            let t_w: u64 = 14u64
+                            clip_cells("${mark}${clip_pad(def.title, t_w)} ${cur_text} (${def_text})", inner)
+                        } else {
+                            clip_cells("${mark}${def.title} ${cur_text}", inner)
+                        }
+                    } else {
+                        clip_cells("${mark}Restore default shortcuts", inner)
+                    }
+                    v.row_keyed("settings-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
+                        v.text_untrusted(line, .{ foreground: t.text.foreground, width: .Fill, height: .fixed(1) })
+                    }
+                }
+            }
+            let note_text: str = if a.settings_note.len() > 0u64 { a.settings_note } else { " " }
+            let note_style = if a.settings_note_error { t.danger } else { t.accent }
+            v.text_untrusted(clip_cells(terminal.sanitize(note_text), inner), .{ foreground: note_style.foreground, attributes: note_style.attributes, width: .Fill, height: .fixed(1) })
+            let footer_text: str = if a.settings_conflict != 0u32 {
+                "U Unbind other   S Swap   Esc Cancel"
+            } else if a.settings_capture != 0u32 {
+                "Press a shortcut   Esc Cancel"
+            } else if a.settings_section == 0u8 {
+                "Left/Right Change   Enter Cycle   Tab Section   Esc Close"
+            } else if a.settings_section == 1u8 {
+                "Left/Right/Enter Toggle   Tab Section   Esc Close"
+            } else {
+                "Enter Assign   Del Unbind   R Default   Tab Section   Esc Close"
+            }
+            v.text_untrusted(clip_cells(footer_text, inner), .{ foreground: t.accent.foreground, width: .Fill, height: .fixed(1) })
         }
     }
     if a.mode is .Help {
