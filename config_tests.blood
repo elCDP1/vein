@@ -218,12 +218,53 @@ test "settings mouse defaults true, parses boolean and is preserved on save" {
     }
     let text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.toml"))?
     assert text.contains("mouse = false")
+    assert text.contains("review_before_save = true")
+
     match load_config_in(dir) {
         Result.Ok { value: cfg } => {
             assert !cfg.mouse
             assert cfg.depth == "c256"
+            assert cfg.review_before_save
+            assert !cfg.wrap
         }
         Result.Err { .. } => assert false,
+    }
+    }
+}
+
+test "review_before_save and wrap load and survive theme save" {
+    provide { std.sys.Host, std.os.Libc } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-review-wrap")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "config")
+    std.os.mkdir_all(dir)?
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Blood Dark\"\ndepth = \"auto\"\nreview_before_save = false\nwrap = true\n")
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => {
+            assert !cfg.review_before_save
+            assert cfg.wrap
+        }
+        Result.Err { .. } => assert false,
+    }
+    match save_theme_in(dir, "Paper Light") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.toml"))?
+    assert text.contains("review_before_save = false")
+    assert text.contains("wrap = true")
+    assert text.contains("theme = \"Paper Light\"")
+    assert default_settings().review_before_save
+    assert !default_settings().wrap
+    let bad_review: Result<Settings, str> = parse_settings("review_before_save = \"no\"\n")
+    match bad_review {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => (),
+    }
+    let bad_wrap: Result<Settings, str> = parse_settings("wrap = 1\n")
+    match bad_wrap {
+        Result.Ok { .. } => assert false,
+        Result.Err { .. } => (),
     }
     }
 }
