@@ -781,10 +781,17 @@ fn draw_editor(a: App, mut v: tui.View<Msg>) {
             ]
             footer_hints(a, mut v, hints)
         } else if a.mode is .Edit && a.terminal_open && a.terminal_focus {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "Ctrl+T", label: "Leave panel" },
-            ]
-            footer_hints(a, mut v, hints)
+            if a.message.len() > 0u64 {
+                let ink = if a.message_is_error { t.danger } else { t.ok }
+                v.row_keyed("footer", width: .Fill, height: .fixed(1), background: t.raised, padding: .x(1)) { mut v =>
+                    v.text_untrusted(a.message, .{ foreground: ink.foreground, attributes: ink.attributes, width: .Fill, height: .fixed(1) })
+                }
+            } else {
+                let hints: Vec<tui.kit.KeyHint> = [
+                    tui.kit.KeyHint { key: "Ctrl+T", label: "Leave panel" },
+                ]
+                footer_hints(a, mut v, hints)
+            }
         } else if a.mode is .SaveReview {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "Y", label: "Save" },

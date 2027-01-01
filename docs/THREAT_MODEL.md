@@ -52,14 +52,18 @@ Status labels used in this document:
   external-change handling, journal recovery, or a race with another writer.
   Where: S2, S5.
 - W2 Escape sequences or control characters from file names, file content,
-  paste, or configuration messages reaching the terminal. Where: S1, S4.
+  paste, configuration messages, or integrated-terminal shell output reaching the
+  real terminal. Where: S1, S4, S7.
 - W3 A configuration or state file read, written, or cleared through a
   symlink, non-regular file, or path traversal outside the intended directory.
   Where: S3, S5.
-- W4 Unbounded parsing or memory use from a large configuration file or a
-  pathological lexer input that makes the editor unusable. Where: S3, S4, S6.
+- W4 Unbounded parsing or memory use from a large configuration file, a
+  pathological lexer input, or untrusted terminal output that makes the editor
+  unusable. Where: S3, S4, S6, S7.
 - W5 Incorrect color or theme data applied partially when the TOML is invalid,
   leaving the editor in an inconsistent state. Where: S3, S4.
+- W6 A terminal child process left running or unreaped (zombie) after the
+  panel closes or Vein exits. Where: S7.
 
 ## Not wanted
 
@@ -76,8 +80,9 @@ Status labels used in this document:
   inputs Vein passes.
   Reason: dependency code; Vein applies its own input limits. Status:
   `assumption`.
-- N5 v0.4 items (integrated terminal panel, Hyprland theme import, Windows
-  layer). Status: `planned`; no code or claims exist in this revision.
+- N5 v0.5 items outside the analyzed scope (Hyprland theme import, Windows
+  layer, shell integration beyond the Linux PTY panel). Status: `planned`; no
+  code or claims exist in this revision.
 
 ## Validation
 
@@ -284,11 +289,21 @@ Status labels used in this document:
   drawing, including syntax spans. Enforced: `ui.blood` `rich_segment`,
   `text_untrusted`, `app.blood` messages.
 - G3 `[implemented]` Vein never executes content from edited or configuration
-  files. There is no process-spawn path in editor code; `pkg/pty` is not used
-  until v0.4.
+  files. The only process-spawn path is the explicit integrated-terminal action
+  on Linux (`Ctrl+T` or palette `Terminal`), which runs `$SHELL` (fallback
+  `/bin/sh`) through `pkg/pty` in the Linux layer. Core `main` has no OS paths,
+  no FFI and no spawn path; `pkg/pty` is not used until v0.5 on `linux`.
 - G4 `[implemented]` Configuration files are read as data and never rewritten
   except `settings.toml` when the operator applies a theme. Enforced:
   `main.blood` `Effect.SaveTheme`, `config.blood` `save_theme_in`.
+- G5 `[implemented]` Integrated-terminal output is untrusted input. Raw PTY
+  bytes are fed only into the pure `pkg/vt` emulator; only plain-text rows and
+  the plain-text title are drawn through `text_untrusted` and
+  `terminal.sanitize`. Shell escape sequences (OSC 52, titles, malformed CSI)
+  are consumed by `pkg/vt` and never forwarded to the real terminal. Enforced:
+  `main.blood` terminal pump, `terminal_panel.blood`, `ui.blood`
+  `draw_terminal_panel`; tests `terminal_tests.blood` and
+  `tests/pty_e2e.py` (OSC 52, title, malformed sequences).
 
 ## Dependency pins and build inputs
 
@@ -313,3 +328,28 @@ Status labels used in this document:
 - Terminal mouse sequences are ignored outside Edit mode and when disabled;
   wide glyph and tab mapping uses the display byte mapper.
 - No integrated terminal or shell execution exists in v0.4.
+
+## v0.5 updates
+
+- S7 `[implemented]` Integrated Linux terminal panel. Launched only by the
+  operator with `Ctrl+T` or palette `Terminal`; runs `$SHELL` (fallback
+  `/bin/sh`) with `pkg/pty` in the Linux layer and parses bytes with pure
+  `pkg/vt` (both pinned to Blood v0.0.28 commit `c3b7430d145e`).
+  - While the panel has focus, all keys except `Ctrl+T` are forwarded to the
+    shell; `Ctrl+C` reaches the shell as `0x03`. Mouse wheel scrolls local
+    scrollback and window resize updates the PTY size (`TIOCSWINSZ`).
+  - Shell output, including OSC 52, title changes and malformed escape
+    sequences, is never copied to the host terminal or clipboard. Only
+    `terminal.sanitize`-cleaned plain lines and title are rendered.
+  - Closing a running terminal or quitting with a running process asks for
+    confirmation; `Pty.close`/`Pty.kill_and_close` reap the child and its
+    session (no zombies; tested in `tests/pty_e2e.py`).
+  - If a command in the terminal changes the open file on disk, the editor
+    shows a warning message while the panel is open (tested in
+    `tests/pty_e2e.py`).
+  - `limitation`: the shell runs with the operator's full privileges and can
+    modify any file the operator can, including the open file; the warning
+    does not prevent the change. `$SHELL` is read from the environment
+    (`assumption`, trusted operator environment). `pkg/vt` bounds OSC and
+    scrollback memory; heavy shell output can still consume CPU and the
+    per-frame pump cap.
