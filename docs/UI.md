@@ -380,7 +380,13 @@ $ █
   rejected.
 - Accent color in Appearance: presets plus strict `#RRGGBB`, Esc cancels,
   applying saves, theme fallback when absent, and startup application. Theme
-  changes do not clear the preference.
+  changes do not clear the preference. Each preset has a dark and a light
+  variant (the dark values keep `#FF6E87` first for Blood Dark) and follows
+  theme changes; Paper Light uses `#B3264A` when no preference is stored. A
+  custom color must keep 4.5:1 WCAG contrast on the active background and
+  selection or it is rejected with a message. A stored custom color that is
+  not readable on the new theme falls back to that theme accent while the
+  preference remains stored.
 - Transient messages last 1.5 s (errors 5 s); the boundary is tested, new
   messages reset the deadline and expiry restores the footer shortcuts.
 - Diff review adds horizontal scrolling (`Left`/`Right`, `Home`/`End`),
@@ -388,4 +394,4 @@ $ █
   lines, including tabs, CJK, emoji and external changes.
 - Keyboard capture accepts `Enter` and `Tab` and still rejects printable keys.
   Startup applies the persisted accent; a missing accent falls back to the
-  active theme accent. The Linux PTY suite passes 420 checks.
+  active theme accent. The Linux PTY suite passes 426 checks.

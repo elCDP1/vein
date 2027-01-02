@@ -16,6 +16,7 @@ test "missing config files use built-in defaults" {
         Result.Ok { value: cfg } => {
             assert cfg.theme == "Blood Dark"
             assert cfg.depth == "auto"
+            assert cfg.accent == ""
             match cfg.custom {
                 Option.Some { .. } => assert false,
                 Option.None => assert true,
@@ -293,6 +294,63 @@ test "review_before_save and wrap load and survive theme save" {
     match bad_wrap {
         Result.Ok { .. } => assert false,
         Result.Err { .. } => (),
+    }
+    }
+}
+
+test "missing accent stays unset and unrelated saves do not add an override" {
+    provide { std.sys.Host, std.os.Libc } {
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-accent-fallback")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "config")
+    // First run without settings.toml: no accent override.
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => assert cfg.accent == "",
+        Result.Err { .. } => assert false,
+    }
+    match save_theme_in(dir, "Paper Light") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let created: str = std.sys.Fs.read_text(std.path.join(dir, "settings.toml"))?
+    assert created.contains("theme = \"Paper Light\"")
+    assert !created.contains("accent")
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => {
+            assert cfg.theme == "Paper Light"
+            assert cfg.accent == ""
+        },
+        Result.Err { .. } => assert false,
+    }
+    // An old config without accent keeps it absent after an unrelated save.
+    cfg_write(std.path.join(dir, "settings.toml"), "# keep\ntheme = \"Blood Dark\"\ndepth = \"c256\"\n")
+    match save_theme_in(dir, "Paper Light") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let old_text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.toml"))?
+    assert old_text.contains("# keep")
+    assert old_text.contains("depth = \"c256\"")
+    assert old_text.contains("theme = \"Paper Light\"")
+    assert !old_text.contains("accent")
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => assert cfg.accent == "",
+        Result.Err { .. } => assert false,
+    }
+    // An explicit accent persists and survives a theme change.
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Blood Dark\"\naccent = \"#33CCFF\"\n")
+    match save_theme_in(dir, "Paper Light") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let custom_text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.toml"))?
+    assert custom_text.contains("accent = \"#33CCFF\"")
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => {
+            assert cfg.theme == "Paper Light"
+            assert cfg.accent == "#33CCFF"
+        },
+        Result.Err { .. } => assert false,
     }
     }
 }

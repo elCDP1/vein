@@ -328,7 +328,7 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         settings_conflict_shortcut: "",
         settings_note: "",
         settings_note_error: false,
-        accent: "#FF6E87",
+        accent: "",
         settings_accent_edit: false,
         settings_accent_buffer: "",
         themes_from_settings: false,
@@ -556,28 +556,57 @@ pub fn App.configure_themes(mut a: App, custom: Option<ThemeDef>, active: str) -
     }
 }
 
+/// Effective theme definition. The stored accent preference is resolved against
+/// the active theme: an empty value uses the theme native accent, a preset maps
+/// to the variant for the active theme mode, and a custom color is used only
+/// when it keeps WCAG contrast; otherwise the theme native accent is kept.
 pub fn App.active_theme_def(a: App) -> ThemeDef {
     let idx: u64 = if a.mode is Mode.Themes { a.theme_selection } else { a.theme_index }
     let safe: u64 = if idx < a.themes.len() { idx } else { 0u64 }
     let def: ThemeDef = a.themes[safe].clone()
     if a.accent.len() > 0u64 {
-        match parse_hex_color(a.accent) {
-            Option.Some { value: c } => {
-                def.interface.accent = c
-                def.interface.border_focus = c
+        let chosen: Rgb = def.interface.accent
+        match accent_preset_slot(a.accent) {
+            Option.Some { value: slot } => {
+                let presets: [str; 6] = accent_presets(def.mode)
+                match parse_hex_color(presets[slot]) {
+                    Option.Some { value: c } => chosen = c,
+                    Option.None => (),
+                }
+            }
+            Option.None => match parse_hex_color(a.accent) {
+                Option.Some { value: c } => {
+                    if accent_readable(c, def) {
+                        chosen = c
+                    }
+                }
+                Option.None => (),
             },
-            Option.None => (),
         }
+        def.interface.accent = chosen
+        def.interface.border_focus = chosen
     }
     def
 }
 
-/// Effective accent: the user preference, or the theme accent when unset.
+/// Effective accent: the resolved preference, or the active theme accent when
+/// unset or when a stored custom color is not readable on the active theme.
 pub fn App.accent_value(a: App) -> str {
-    if a.accent.len() > 0u64 {
-        a.accent.clone()
-    } else {
-        rgb_hex(App.active_theme_def(a).interface.accent)
+    rgb_hex(App.active_theme_def(a).interface.accent)
+}
+
+/// True when a stored custom accent is ignored on the active theme because it
+/// does not meet the contrast target.
+pub fn App.accent_falling_back(a: App) -> bool {
+    if a.accent.len() == 0u64 {
+        return false
+    }
+    match accent_preset_slot(a.accent) {
+        Option.Some { .. } => false,
+        Option.None => match parse_hex_color(a.accent) {
+            Option.Some { value: c } => !accent_readable(c, App.active_theme_def(a)),
+            Option.None => false,
+        },
     }
 }
 
@@ -1260,7 +1289,11 @@ priv fn App.cycle_theme(mut a: App, delta: i64) -> str {
 
 priv fn App.settings_change_theme(mut a: App, delta: i64) -> Effect {
     let name: str = App.cycle_theme(mut a, delta)
-    App.settings_set_note(mut a, "Theme: ${name}", false)
+    if App.accent_falling_back(a) {
+        App.settings_set_note(mut a, "Theme: ${name}; accent falls back to theme default", false)
+    } else {
+        App.settings_set_note(mut a, "Theme: ${name}", false)
+    }
     Effect.SaveSettings
 }
 
@@ -1272,24 +1305,17 @@ priv fn App.settings_change_depth(mut a: App) -> Effect {
     Effect.SaveSettings
 }
 
-priv fn accent_presets() -> [str; 6] {
-    ["#FF6E87", "#56A8FF", "#7EE787", "#BC8CFF", "#39C5CF", "#F0883E"]
-}
-
-priv fn accent_preset_index(hex: str) -> i64 {
-    let presets: [str; 6] = accent_presets()
-    for i in 0..presets.len() {
-        if presets[i] == hex {
-            return i.to_i64()
-        }
-    }
-    0
+priv fn App.theme_mode(a: App) -> ui.tokens.Theme {
+    App.active_theme_def(a).mode
 }
 
 pub fn App.cycle_accent(mut a: App, delta: i64) -> Effect {
-    let presets: [str; 6] = accent_presets()
-    let current: str = if a.accent.len() > 0u64 { a.accent.clone() } else { App.accent_value(a) }
-    let idx: i64 = accent_preset_index(current)
+    let presets: [str; 6] = accent_presets(App.theme_mode(a))
+    let current: str = App.accent_value(a)
+    let idx: i64 = match accent_preset_slot(current) {
+        Option.Some { value: slot } => slot.to_i64(),
+        Option.None => 0,
+    }
     let n: i64 = presets.len().to_i64()
     let ni: i64 = idx + delta
     while ni < 0i64 {
@@ -1313,7 +1339,12 @@ pub fn App.start_accent_edit(mut a: App) -> Effect {
 pub fn App.apply_accent_edit(mut a: App) -> Effect {
     let value: str = std.text.trim(a.settings_accent_buffer)
     match parse_hex_color(value) {
-        Option.Some { .. } => {
+        Option.Some { value: c } => {
+            let def: ThemeDef = App.active_theme_def(a)
+            if !accent_readable(c, def) {
+                App.settings_set_note(mut a, "Accent contrast is too low (needs 4.5:1)", true)
+                return Effect.Redraw
+            }
             a.accent = value.clone()
             a.settings_accent_edit = false
             a.settings_accent_buffer = ""

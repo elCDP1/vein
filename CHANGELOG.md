@@ -27,8 +27,9 @@ release has been published for this version.
   with tabs, CJK, emoji and external changes.
 - Keyboard capture accepts `Enter` and `Tab` while rejecting printable keys;
   individual and all default shortcuts can be restored.
-- Startup applies the persisted accent; an old config without `accent` uses
-  the theme accent. The Linux PTY suite covers this end to end.
+- Startup applies the persisted accent; an old config without `accent` uses the
+  theme accent. The Linux PTY suite covers this end to end (426 checks,
+  including unset and low-contrast fallback).
 
 ### Changed
 
@@ -42,6 +43,15 @@ release has been published for this version.
 
 ### Fixed
 
+- Accent fallback: an absent `accent` now uses the active theme accent (`Blood
+  Dark` keeps `#FF6E87`, `Paper Light` keeps `#B3264A`) instead of defaulting
+  to the dark theme rose. Saving an unrelated setting does not add an accent
+  override when the user has not chosen one.
+- Accent contrast: presets have dark and light variants that meet 4.5:1 WCAG
+  contrast on both theme backgrounds and follow theme changes. Custom
+  `#RRGGBB` values with insufficient contrast are rejected with a message, and
+  a stored custom color that becomes unreadable on another theme falls back to
+  that theme accent while the preference stays stored.
 - PTY harness drained with a non-blocking descriptor and a monotonic deadline,
   eliminating the multi-second waits that hid transient messages and stalled
   the suite.

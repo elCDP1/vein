@@ -173,15 +173,15 @@ test "Options accent presets custom validation and theme fallback" {
         assert v7_press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
     }
     assert a.settings_accent_buffer == ""
-    for ch in "#123456".chars() {
+    for ch in "#33CCFF".chars() {
         let code: u32 = ch
         assert v7_press(mut a, code, 0u8) == Effect.Redraw
     }
-    assert a.settings_accent_buffer == "#123456"
+    assert a.settings_accent_buffer == "#33CCFF"
     let applied: Effect = v7_press(mut a, terminal.KEY_ENTER, 0u8)
     assert applied == Effect.SaveSettings || applied == Effect.Redraw
     assert !a.settings_accent_edit
-    assert a.accent == "#123456"
+    assert a.accent == "#33CCFF"
 
     assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
     for _ in 0..7u64 {
@@ -196,23 +196,135 @@ test "Options accent presets custom validation and theme fallback" {
     assert std.text.contains(a.settings_note, "must be #RRGGBB")
     assert v7_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
     assert !a.settings_accent_edit
-    assert a.accent == "#123456"
+    assert a.accent == "#33CCFF"
 
     a.accent = ""
     assert App.accent_value(a) == "#FF6E87"
     a.accent = "#000000"
-    assert App.active_theme_def(a).interface.accent == Rgb.new(0u8, 0u8, 0u8)
+    assert App.active_theme_def(a).interface.accent == Rgb.new(255u8, 110u8, 135u8)
     a.accent = "#123456"
     a.theme_index = 1u64
     assert a.accent == "#123456"
     assert App.active_theme_def(a).interface.accent == Rgb.new(0x12u8, 0x34u8, 0x56u8)
 }
 
-test "set_accent empty falls back to the active theme accent" {
+test "accent fallback uses the active theme and preserves explicit choices" {
+    assert default_settings().accent == ""
     let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert a.accent == ""
+    assert App.accent_value(a) == "#FF6E87"
+    assert !App.accent_falling_back(a)
+    a.theme_index = 1u64
+    assert App.accent_value(a) == "#B3264A"
+    assert !App.accent_falling_back(a)
+
+    // A custom accent readable on Paper Light stays stored across a theme
+    // change and falls back to the active theme accent on Blood Dark.
     App.set_accent(mut a, "#123456")
     assert a.accent == "#123456"
     assert App.accent_value(a) == "#123456"
+    assert !App.accent_falling_back(a)
+    a.theme_index = 0u64
+    assert a.accent == "#123456"
+    assert App.accent_value(a) == "#FF6E87"
+    assert App.accent_falling_back(a)
+    a.theme_index = 1u64
+    assert App.accent_value(a) == "#123456"
+    assert !App.accent_falling_back(a)
+
+    // A custom accent readable on Blood Dark follows the same rule.
+    App.set_accent(mut a, "#33CCFF")
+    a.theme_index = 0u64
+    assert App.accent_value(a) == "#33CCFF"
+    assert !App.accent_falling_back(a)
+    a.theme_index = 1u64
+    assert a.accent == "#33CCFF"
+    assert App.accent_value(a) == "#B3264A"
+    assert App.accent_falling_back(a)
+}
+
+test "accent presets are readable in both themes and follow theme changes" {
+    let themes: Vec<ThemeDef> = builtin_themes()
+    let dark: [str; 6] = accent_presets(.Dark)
+    let light: [str; 6] = accent_presets(.Light)
+    for i in 0..6u64 {
+        let dc: Rgb = parse_hex_color(dark[i]) ?? Rgb.new(0u8, 0u8, 0u8)
+        let lc: Rgb = parse_hex_color(light[i]) ?? Rgb.new(0u8, 0u8, 0u8)
+        assert accent_readable(dc, themes[0])
+        assert accent_readable(lc, themes[1])
+        assert accent_preset_slot(dark[i]) == Option<u64>.Some { value: i }
+        assert accent_preset_slot(light[i]) == Option<u64>.Some { value: i }
+    }
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    for i in 0..6u64 {
+        a.theme_index = 0u64
+        a.accent = dark[i].clone()
+        assert App.accent_value(a) == dark[i]
+        a.theme_index = 1u64
+        assert App.accent_value(a) == light[i]
+        a.theme_index = 0u64
+        assert App.accent_value(a) == dark[i]
+    }
+    a.accent = light[1].clone()
+    a.theme_index = 0u64
+    assert App.accent_value(a) == dark[1]
+    // The default Blood Dark rose is unchanged.
+    assert accent_presets(.Dark)[0] == "#FF6E87"
+    assert rgb_hex(themes[0].interface.accent) == "#FF6E87"
+    assert rgb_hex(themes[1].interface.accent) == "#B3264A"
+}
+
+test "custom accent contrast is validated before applying" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut a)
+    a.settings_section = 0u8
+    a.settings_index = 2u64
+    assert App.start_accent_edit(mut a) == Effect.Redraw
+    a.settings_accent_buffer = "#000000"
+    assert App.apply_accent_edit(mut a) == Effect.Redraw
+    assert a.settings_accent_edit
+    assert a.accent == ""
+    assert std.text.contains(a.settings_note, "contrast")
+    a.settings_accent_buffer = "#33CCFF"
+    assert App.apply_accent_edit(mut a) == Effect.SaveSettings
+    assert !a.settings_accent_edit
+    assert a.accent == "#33CCFF"
+    // Valid syntax is still rejected when contrast is too low.
+    App.cancel_accent_edit(mut a)
+    a.theme_index = 1u64
+    App.start_accent_edit(mut a)
+    a.settings_accent_buffer = "#FFFFFF"
+    assert App.apply_accent_edit(mut a) == Effect.Redraw
+    assert std.text.contains(a.settings_note, "contrast")
+    a.settings_accent_buffer = "#123456"
+    assert App.apply_accent_edit(mut a) == Effect.SaveSettings
+    assert a.accent == "#123456"
+}
+
+test "accent resolves under truecolor, c256, c16 and mono depths" {
+    let c: Rgb = parse_hex_color("#33CCFF") ?? Rgb.new(0u8, 0u8, 0u8)
+    assert resolve_color(c, .Truecolor) == ui.tokens.PackedColor.rgb(51u8, 204u8, 255u8)
+    assert resolve_color(c, .C256) == ui.tokens.PackedColor.indexed(terminal.rgb_to_ansi256_euclidean(51u8, 204u8, 255u8))
+    assert resolve_color(c, .C16) == ui.tokens.PackedColor.ansi(nearest_ansi16(c))
+    assert resolve_color(c, .Mono) == ui.tokens.PackedColor.default()
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    a.accent = "#33CCFF"
+    let depths: [std.sys.ColorDepth; 4] = [.Truecolor, .C256, .C16, .Mono]
+    for i in 0..depths.len() {
+        let d: std.sys.ColorDepth = depths[i]
+        a.depth = d
+        let t: tui.Theme = App.active_tui_theme(a)
+        assert t.accent.foreground == resolve_color(c, d)
+        assert t.title.foreground == resolve_color(c, d)
+        assert t.border_focus == resolve_color(c, d)
+    }
+}
+
+test "set_accent empty falls back to the active theme accent" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.set_accent(mut a, "#33CCFF")
+    assert a.accent == "#33CCFF"
+    assert App.accent_value(a) == "#33CCFF"
     App.set_accent(mut a, "")
     assert a.accent == ""
     assert App.accent_value(a) == rgb_hex(App.active_theme_def(a).interface.accent)

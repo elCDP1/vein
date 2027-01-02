@@ -3,7 +3,7 @@
 ## Supported versions
 
 Only the latest state of the `linux` branch (and the `main` core it builds on)
-is supported. v0.2 through v0.6 are implemented and unreleased; `0.6.0-alpha`
+is supported. v0.2 through v0.7 are implemented and unreleased; `0.7.0-alpha`
 is the package version in `package.blood`, and no tag or release has been
 published.
 
@@ -76,6 +76,35 @@ should be reported to the Blood project.
   whose target does not exist yet. This applies to documents and to the
   validated settings file path, which is additionally rejected when it is a
   symlink.
+
+## v0.7 controls and tests
+
+- Accent values from `settings.toml` and from the Options editor are accepted
+  only as strict `#RRGGBB` or an empty value; invalid input is rejected before
+  any write. Custom accents must also keep 4.5:1 WCAG contrast on the active
+  theme background and selection; otherwise the edit is rejected with a
+  message. A stored custom accent that is unreadable on another theme is not
+  applied: it falls back to the native theme accent while the stored
+  preference is preserved. Presets use explicit dark and light values, and
+  theme changes re-evaluate the effective accent. Tests: `theme_tests.blood`,
+  `v07_tests.blood`, `config_tests.blood` and `tests/pty_e2e.py`.
+- `settings.toml` saves merge the complete snapshot into the existing document
+  and preserve comments, unknown top-level keys, unknown command slugs and
+  custom shortcuts. Only known keys are replaced; the resulting document is
+  validated by `parse_settings` before any write, and invalid TOML is never
+  overwritten. The atomic writer, private modes (0700 directory, 0600 file),
+  descriptor-based rename/directory sync and symlink rejection are unchanged.
+  Saving an unrelated setting does not add an `accent` override when none was
+  chosen. Tests: `config_tests.blood`.
+- Keyboard capture accepts `Enter` and `Tab` in addition to the supported
+  modified chords and special keys; printable keys are still rejected and
+  conflicts are resolved explicitly. No new command, FFI, syscall, path or
+  environment input was added. Transient messages now expire after 1.5 s
+  (recoverable errors 5 s) using the same monotonic event-loop deadline.
+- Security review of the v0.7 changes and the `main`/`linux` sync found no
+  unresolved high findings. Residual risks remain the trusted environment and
+  parent directories, the recheck-to-rename save window without
+  compare-and-swap, and operator-privileged terminal access from v0.5.
 
 ## v0.6 controls and tests
 

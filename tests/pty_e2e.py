@@ -2123,11 +2123,11 @@ os.makedirs(v7accent_cfg, mode=0o700)
 v7accent_file = os.path.join(TMP, 'v7-accent.txt')
 open(v7accent_file, 'wb').write(b'alpha\n')
 with open(os.path.join(v7accent_cfg, 'settings.toml'), 'w') as f:
-    f.write('theme = "Blood Dark"\naccent = "#123456"\n')
+    f.write('theme = "Blood Dark"\naccent = "#33CCFF"\n')
 s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7accent_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-accent-state')})
 sc = s.drain(1.0)
 raw = s.raw()
-check('v7: startup applies custom accent from settings', b'38;2;18;52;86' in raw and b'38;2;255;110;135' not in raw, (b'38;2;18;52;86' in raw, b'38;2;255;110;135' in raw))
+check('v7: startup applies custom accent from settings', b'38;2;51;204;255' in raw and b'38;2;255;110;135' not in raw, (b'38;2;51;204;255' in raw, b'38;2;255;110;135' in raw))
 sc = s.send(b'\x11', 0.4)
 code = s.finish()
 check('v7: accent session exits clean', code == 0, code)
@@ -2139,10 +2139,49 @@ with open(os.path.join(v7default_cfg, 'settings.toml'), 'w') as f:
 s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7default_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-default-accent-state')})
 sc = s.drain(1.0)
 raw = s.raw()
-check('v7: missing accent falls back to the default accent', b'38;2;255;110;135' in raw and b'38;2;18;52;86' not in raw, (b'38;2;255;110;135' in raw, b'38;2;18;52;86' in raw))
+check('v7: missing accent falls back to the default accent', b'38;2;255;110;135' in raw and b'38;2;51;204;255' not in raw, (b'38;2;255;110;135' in raw, b'38;2;51;204;255' in raw))
 sc = s.send(b'\x11', 0.4)
 code = s.finish()
 check('v7: default accent session exits clean', code == 0, code)
+
+# Low-contrast custom accents are ignored at startup in favor of the theme accent.
+v7low_cfg = os.path.join(TMP, 'v7-low-accent-config')
+os.makedirs(v7low_cfg, mode=0o700)
+with open(os.path.join(v7low_cfg, 'settings.toml'), 'w') as f:
+    f.write('theme = "Blood Dark"\naccent = "#123456"\n')
+s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7low_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-low-accent-state')})
+sc = s.drain(1.0)
+raw = s.raw()
+check('v7: low-contrast stored accent falls back at startup', b'38;2;255;110;135' in raw and b'38;2;18;52;86' not in raw, (b'38;2;255;110;135' in raw, b'38;2;18;52;86' in raw))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('v7: low-contrast accent session exits clean', code == 0, code)
+
+# Paper Light without an accent uses its own native accent, not Blood Dark rose.
+v7paper_cfg = os.path.join(TMP, 'v7-paper-accent-config')
+os.makedirs(v7paper_cfg, mode=0o700)
+with open(os.path.join(v7paper_cfg, 'settings.toml'), 'w') as f:
+    f.write('theme = "Paper Light"\n')
+s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7paper_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-paper-accent-state')})
+sc = s.drain(1.0)
+raw = s.raw()
+check('v7: Paper Light unset accent uses its native accent', b'38;2;179;38;74' in raw and b'38;2;255;110;135' not in raw, (b'38;2;179;38;74' in raw, b'38;2;255;110;135' in raw))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('v7: Paper Light accent session exits clean', code == 0, code)
+
+# A custom accent readable on Paper Light is applied there.
+v7light_custom_cfg = os.path.join(TMP, 'v7-light-custom-config')
+os.makedirs(v7light_custom_cfg, mode=0o700)
+with open(os.path.join(v7light_custom_cfg, 'settings.toml'), 'w') as f:
+    f.write('theme = "Paper Light"\naccent = "#123456"\n')
+s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7light_custom_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-light-custom-state')})
+sc = s.drain(1.0)
+raw = s.raw()
+check('v7: Paper Light applies a readable custom accent', b'38;2;18;52;86' in raw and b'38;2;179;38;74' not in raw, (b'38;2;18;52;86' in raw, b'38;2;179;38;74' in raw))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('v7: Paper Light custom session exits clean', code == 0, code)
 
 # CLI flags
 ver_out = subprocess.check_output([BIN, '--version'], text=True).strip()

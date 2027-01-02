@@ -152,8 +152,8 @@ binary is built from the `linux` branch.
 
 ### Implemented (v0.6, unreleased: 0.6.0-alpha)
 
-- Centralized `Options` screen (called `Settings` in v0.6) reachable from
-  `Ctrl+P` or `Ctrl+O`: Appearance (theme, color depth, custom colors),
+- Centralized `Settings` screen reachable from `Ctrl+P` (renamed `Options` and
+  bound to `Ctrl+O` in v0.7): Appearance (theme, color depth, custom colors),
   Behavior (mouse, visual wrap, review before save) and Keyboard
   (view, assign, unbind, restore one default or all defaults). Changes are
   validated and persisted to `settings.toml` atomically with mode 0600;
@@ -202,7 +202,13 @@ binary is built from the `linux` branch.
   and symlinks are rejected.
 - Accent color: presets plus `#RRGGBB`, strict validation, Esc cancellation,
   theme fallback when absent, and startup application of the stored accent.
-  The preference survives theme changes and is written atomically.
+  The preference survives theme changes and is written atomically. An absent
+  accent uses the active theme accent (`#FF6E87` in Blood Dark, `#B3264A` in
+  Paper Light); each preset has a dark and a light variant, and a preset
+  follows theme changes. A custom color must reach 4.5:1 WCAG contrast on the
+  active theme background and selection, or it is rejected with a message; a
+  stored custom color that becomes unreadable on another theme falls back to
+  that theme accent while the preference stays stored for the original theme.
 - Transient messages last 1.5 s (errors 5 s); the boundary is tested, new
   messages reset the deadline, and expiry restores the footer shortcuts.
 - Diff review supports horizontal scrolling (`Left`/`Right`, `Home`/`End`),
@@ -211,7 +217,10 @@ binary is built from the `linux` branch.
 - Keyboard capture accepts `Enter` and `Tab`; printable keys are rejected.
   Individual defaults and all defaults can be restored.
 - Startup applies the persisted accent; a missing accent falls back to the
-  active theme accent. The Linux PTY suite covers this and passes 420 checks.
+  active theme accent. The Linux PTY suite covers this and passes 426 checks,
+  including startup fallback for unset and low-contrast stored accents.
+- Saving an unrelated setting never writes an accent override when the user
+  has not chosen one.
 
 ### Planned (not implemented yet)
 
@@ -281,7 +290,9 @@ Vein reads two optional TOML files from `$VEIN_CONFIG_DIR`, else
   setting changes): `theme` selects a built-in or `Custom` theme; `depth` is
   `auto`, `mono`, `c16`, `c256` or `truecolor`; `mouse` (default `true`),
   `review_before_save` (default `true`) and `wrap` (default `false`) control
-  mouse input, the save-review dialog and visual wrapping. A `[keys]` table
+  mouse input, the save-review dialog and visual wrapping; the optional
+  `accent` is a `#RRGGBB` custom accent (absent or empty uses the active theme
+  accent). A `[keys]` table
   overrides global command shortcuts (for example `save = "Ctrl+G"`); empty
   values unbind an action, defaults are restored with `R`, and all defaults
   with the final Keyboard row. Unknown keys, invalid shortcuts, duplicate
@@ -387,7 +398,7 @@ python3 tests/pty_e2e.py ./vein
 sequences and random text round-trips).
 
 `tests/pty_e2e.py ./vein` runs the real binary in a pseudoterminal with a
-built-in screen reconstruction (416 checks). It covers empty and missing files,
+built-in screen reconstruction (426 checks). It covers empty and missing files,
 UTF-8, CRLF, no final newline, long lines and horizontal scroll, a 20000-line
 file, unreadable and read-only directories, binary and invalid UTF-8 files,
 small terminals, resizing, `Ctrl+Q`, the quit dialog, save as, find, symlinks,

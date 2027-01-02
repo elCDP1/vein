@@ -368,6 +368,61 @@ pub fn parse_colors(text: str) -> Result<ThemeDef, str> {
     Result.Ok { value: ThemeDef { name: THEME_CUSTOM, mode: .Dark, interface: iface, tones } }
 }
 
+/// Minimum WCAG AA contrast ratio for accent text on editor backgrounds.
+pub const ACCENT_MIN_CONTRAST: f64 = 4.5
+
+fn linear_channel(v: u8) -> f64 {
+    let x: f64 = v.to_u64().to_f64() / 255.0
+    if x <= 0.03928 {
+        x / 12.92
+    } else {
+        std.f64.pow((x + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// WCAG 2 relative luminance of an RGB color.
+pub fn relative_luminance(c: Rgb) -> f64 {
+    0.2126 * linear_channel(c.r) + 0.7152 * linear_channel(c.g) + 0.0722 * linear_channel(c.b)
+}
+
+/// WCAG contrast ratio between two colors, from 1.0 to 21.0.
+pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
+    let la: f64 = relative_luminance(a)
+    let lb: f64 = relative_luminance(b)
+    let hi: f64 = if la > lb { la } else { lb }
+    let lo: f64 = if la > lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// True when an accent stays readable as text on the theme background and
+/// selection rows.
+pub fn accent_readable(c: Rgb, def: ThemeDef) -> bool {
+    contrast_ratio(c, def.interface.background) >= ACCENT_MIN_CONTRAST && contrast_ratio(c, def.interface.selection) >= ACCENT_MIN_CONTRAST
+}
+
+/// Accent presets per theme mode. Dark presets keep the original v0.7 values;
+/// light presets are darker variants of the same hues so every preset keeps
+/// at least 4.5:1 contrast on Paper Light.
+pub fn accent_presets(mode: ui.tokens.Theme) -> [str; 6] {
+    match mode {
+        .Light => ["#B3264A", "#1565C0", "#1B6E32", "#6A1B9A", "#006B75", "#733500"],
+        _ => ["#FF6E87", "#56A8FF", "#7EE787", "#BC8CFF", "#39C5CF", "#F0883E"],
+    }
+}
+
+/// Preset slot for a stored accent value, accepting either the dark or the
+/// light variant so a selected preset follows theme changes.
+pub fn accent_preset_slot(hex: str) -> Option<u64> {
+    let dark: [str; 6] = accent_presets(.Dark)
+    let light: [str; 6] = accent_presets(.Light)
+    for i in 0..6u64 {
+        if dark[i] == hex || light[i] == hex {
+            return Option<u64>.Some { value: i }
+        }
+    }
+    Option<u64>.None
+}
+
 pub struct Settings {
     pub theme: str,
     pub depth: str,
@@ -378,8 +433,10 @@ pub struct Settings {
     pub keys: Vec<KeyBinding>,
 }
 
+/// Empty `accent` means "use the active theme accent"; only an explicit
+/// user choice stores a `#RRGGBB` value.
 pub fn default_settings() -> Settings {
-    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false, accent: "#FF6E87", keys: default_keymap() }
+    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false, accent: "", keys: default_keymap() }
 }
 
 pub fn parse_settings(text: str) -> Result<Settings, str> {
@@ -390,6 +447,8 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
     }
     let result: Settings = default_settings()
     result.accent = ""
+    // Missing `accent` stays empty so the active theme provides its native
+    // accent; an explicit value in the file is kept.
     match parsed {
         toml.Value.Table { entries } => {
             for i in 0..entries.len() {
