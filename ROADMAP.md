@@ -164,8 +164,8 @@ per-hunk save selection, side-by-side diff. No tag or release is published yet.
   external changes.
 - Keyboard capture accepts `Enter`/`Tab`, rejects printable keys, and supports
   restoring individual or all defaults.
-- Startup applies the persisted accent; the Linux PTY suite passes 420 checks
-  after fixing the harness drain timing.
+- Startup applies the persisted accent; the Linux PTY suite passes 426 checks
+  after fixing the harness drain timing and adding accent fallback coverage.
 - Accent fallback uses the active theme accent when unset (Blood Dark keeps
   `#FF6E87`, Paper Light keeps `#B3264A`) and never writes an accidental
   override. Dark and light preset variants meet 4.5:1 WCAG contrast, follow
