@@ -201,9 +201,14 @@ priv fn settings_text(theme: str, depth: str, mouse: bool, review_before_save: b
     out.push(if review_before_save { "true" } else { "false" })
     out.push("\nwrap = ")
     out.push(if wrap { "true" } else { "false" })
-    out.push("\naccent = \"")
-    out.push(accent)
-    out.push("\"\n\n[keys]\n")
+    // Only an explicit user choice writes an accent; an empty preference stays
+    // absent so the active theme provides its native accent.
+    if accent.len() > 0u64 {
+        out.push("\naccent = \"")
+        out.push(accent)
+        out.push("\"")
+    }
+    out.push("\n\n[keys]\n")
     let defs: Vec<CommandDef> = command_defs()
     for i in 0..defs.len() {
         out.push(defs[i].slug)
@@ -365,7 +370,7 @@ fn missing_top_lines(snapshot: Settings, present: Vec<bool>) -> Vec<str> {
     if present.len() < 6u64 || !present[4] {
         out.push(if snapshot.wrap { "wrap = true" } else { "wrap = false" })
     }
-    if present.len() < 6u64 || !present[5] {
+    if (present.len() < 6u64 || !present[5]) && snapshot.accent.len() > 0u64 {
         out.push("accent = \"${snapshot.accent}\"")
     }
     out
