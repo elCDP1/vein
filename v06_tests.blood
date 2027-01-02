@@ -402,7 +402,7 @@ test "wider diff dialog keeps actions and adapts to width, height and resize" {
     App.set_disk_state(mut narrow, true, long_old)
     App.show_save_review(mut narrow)
     let narrow_app = v6_draw(narrow, 80u64, 24u64)
-    assert !narrow_app.contains("NEW")
+    assert narrow_app.contains("NEW")
 
     // Low height stays inside the screen and still shows the actions.
     let low: App = App.new("f.txt", "old\n", 50u64, 10u64)

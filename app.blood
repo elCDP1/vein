@@ -141,6 +141,9 @@ pub struct App {
     pub diff_computations: u64,
     pub diff_scroll: u64,
     pub diff_hunk_index: u64,
+    pub diff_left: u64,
+    pub diff_wrap: bool,
+    pub diff_max_width: u64,
     pub terminal_open: bool,
     pub terminal_focus: bool,
     pub terminal_running: bool,
@@ -390,6 +393,9 @@ pub fn App.new(path: str, content: str, cols: u64, rows: u64) -> App {
         diff_computations: 0u64,
         diff_scroll: 0u64,
         diff_hunk_index: 0u64,
+        diff_left: 0u64,
+        diff_wrap: false,
+        diff_max_width: 0u64,
         terminal_open: false,
         terminal_focus: false,
         terminal_running: false,
@@ -1686,11 +1692,26 @@ priv fn hints_total_width(hints: Vec<tui.kit.KeyHint>, gap: u64) -> u64 {
 
 /// Navigation hints available for the current diff.
 pub fn App.diff_nav_hints(a: App) -> Vec<tui.kit.KeyHint> {
-    let out: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(3u64)
+    let out: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(6u64)
     let d: DiffResult = a.diff_cache
     if !d.exceeded && d.rows.len() > 0u64 {
         out.push(tui.kit.KeyHint { key: "↑↓", label: "Scroll" })
         out.push(tui.kit.KeyHint { key: "PgUp/PgDn", label: "Page" })
+        let num_w: u64 = diff_num_width(d)
+        let inner: u64 = App.diff_inner_width(a)
+        let prefix: u64 = num_w * 2u64 + 4u64
+        let room: u64 = if inner > prefix { inner - prefix } else { 1u64 }
+        if a.diff_max_width > room {
+            out.push(tui.kit.KeyHint { key: "←→", label: "HScroll" })
+            out.push(tui.kit.KeyHint { key: "Home/End", label: "Ends" })
+            if a.diff_wrap {
+                out.push(tui.kit.KeyHint { key: "Alt+Z", label: "Unwrap" })
+            } else {
+                out.push(tui.kit.KeyHint { key: "Alt+Z", label: "Wrap" })
+            }
+        } else if a.diff_wrap {
+            out.push(tui.kit.KeyHint { key: "Alt+Z", label: "Unwrap" })
+        }
         if d.hunks.len() > 1u64 {
             out.push(tui.kit.KeyHint { key: "Tab", label: "Hunk" })
         }
@@ -1759,6 +1780,111 @@ pub fn App.diff_visible_rows(a: App) -> u64 {
     if avail > 10u64 { 10u64 } else { avail }
 }
 
+/// Maximum horizontal scroll for the widest diff line, in cells.
+pub fn App.diff_max_left(a: App) -> u64 {
+    let d: DiffResult = a.diff_cache
+    let num_w: u64 = diff_num_width(d)
+    let inner: u64 = App.diff_inner_width(a)
+    let prefix: u64 = num_w * 2u64 + 4u64
+    let room: u64 = if inner > prefix { inner - prefix } else { 1u64 }
+    let total: u64 = a.diff_max_width
+    if total > room + 1u64 { total - room + 1u64 } else { 0u64 }
+}
+
+pub fn App.diff_left_delta(mut a: App, delta: i64) {
+    if a.diff_wrap {
+        return
+    }
+    let max: i64 = App.diff_max_left(a).to_i64()
+    let next: i64 = a.diff_left.to_i64() + delta
+    if next < 0i64 {
+        a.diff_left = 0u64
+    } else if next > max {
+        a.diff_left = max.to_u64()
+    } else {
+        a.diff_left = next.to_u64()
+    }
+}
+
+pub fn App.diff_left_to(mut a: App, target: i64) {
+    if a.diff_wrap {
+        a.diff_left = 0u64
+        return
+    }
+    let max: i64 = App.diff_max_left(a).to_i64()
+    if target < 0i64 {
+        a.diff_left = 0u64
+    } else if target > max {
+        a.diff_left = max.to_u64()
+    } else {
+        a.diff_left = target.to_u64()
+    }
+}
+
+/// Width of the widest row in the hunk containing `row`.
+priv fn diff_hunk_max_width(d: DiffResult, row: u64) -> u64 {
+    let start: u64 = row
+    let end: u64 = d.rows.len()
+    for h in 0..d.hunks.len() {
+        if d.hunks[h].header_row <= row {
+            start = d.hunks[h].header_row
+        } else {
+            end = d.hunks[h].header_row
+            break
+        }
+    }
+    let max: u64 = 0u64
+    for i in start..end {
+        let w: u64 = diff_row_width(d.rows[i])
+        if w > max {
+            max = w
+        }
+    }
+    max
+}
+
+/// Scrolls horizontally so the first change at or after `from_row` is visible.
+pub fn App.diff_auto_left_from(mut a: App, from_row: u64) {
+    if a.diff_wrap {
+        a.diff_left = 0u64
+        return
+    }
+    let d: DiffResult = a.diff_cache
+    let idx: u64 = from_row
+    while idx < d.rows.len() {
+        let row: DiffRow = d.rows[idx]
+        if row.kind == 1u8 || row.kind == 2u8 {
+            break
+        }
+        idx += 1u64
+    }
+    if idx >= d.rows.len() {
+        a.diff_left = 0u64
+        return
+    }
+    let cell: u64 = diff_row_change_cell(d.rows[idx])
+    let num_w: u64 = diff_num_width(d)
+    let inner: u64 = App.diff_inner_width(a)
+    let prefix: u64 = num_w * 2u64 + 4u64
+    let room: u64 = if inner > prefix { inner - prefix } else { 1u64 }
+    let total: u64 = diff_hunk_max_width(d, idx)
+    let min_no_right: i64 = if total > room + 1u64 { (total - room + 1u64).to_i64() } else { 0i64 }
+    let max: i64 = App.diff_max_left(a).to_i64()
+    let target: i64 = if cell > room / 2u64 { cell.saturating_sub(4u64).to_i64() } else { 0i64 }
+    let left: i64 = if target > min_no_right { min_no_right } else { target }
+    if left < 0i64 {
+        a.diff_left = 0u64
+    } else if left > max {
+        a.diff_left = max.to_u64()
+    } else {
+        a.diff_left = left.to_u64()
+    }
+}
+
+pub fn App.diff_auto_left(mut a: App) {
+    App.diff_auto_left_from(mut a, 0u64)
+}
+
 priv fn App.diff_max_scroll(a: App) -> u64 {
     let total: u64 = a.diff_cache.rows.len()
     let vis: u64 = App.diff_visible_rows(a)
@@ -1788,6 +1914,11 @@ priv fn App.diff_scroll_to(mut a: App, target: i64) {
 }
 
 priv fn App.diff_nav(mut a: App, ev: terminal.Event) -> bool {
+    if tui.matches_chord(tui.chord('z', terminal.MOD_ALT), ev) {
+        a.diff_wrap = !a.diff_wrap
+        a.diff_left = 0u64
+        return true
+    }
     let cur: i64 = a.diff_scroll.to_i64()
     let page: i64 = App.diff_visible_rows(a).to_i64()
     if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) {
@@ -1806,12 +1937,28 @@ priv fn App.diff_nav(mut a: App, ev: terminal.Event) -> bool {
         App.diff_scroll_to(mut a, cur + page)
         return true
     }
-    if tui.matches_chord(tui.chord(terminal.KEY_HOME, 0u8), ev) {
+    if tui.matches_chord(tui.chord(terminal.KEY_HOME, terminal.MOD_CTRL), ev) {
         App.diff_scroll_to(mut a, 0i64)
         return true
     }
-    if tui.matches_chord(tui.chord(terminal.KEY_END, 0u8), ev) {
+    if tui.matches_chord(tui.chord(terminal.KEY_END, terminal.MOD_CTRL), ev) {
         App.diff_scroll_to(mut a, App.diff_max_scroll(a).to_i64())
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_LEFT, 0u8), ev) {
+        App.diff_left_delta(mut a, -4i64)
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_RIGHT, 0u8), ev) {
+        App.diff_left_delta(mut a, 4i64)
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_HOME, 0u8), ev) {
+        App.diff_left_to(mut a, 0i64)
+        return true
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_END, 0u8), ev) {
+        App.diff_left_to(mut a, App.diff_max_left(a).to_i64())
         return true
     }
     let total: u64 = a.diff_cache.hunks.len()
@@ -1821,6 +1968,7 @@ priv fn App.diff_nav(mut a: App, ev: terminal.Event) -> bool {
             let target: u64 = a.diff_cache.hunks[next].header_row
             App.diff_scroll_to(mut a, target.to_i64())
             a.diff_hunk_index = next
+            App.diff_auto_left_from(mut a, target)
             return true
         }
         if tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_SHIFT), ev) {
@@ -1828,6 +1976,7 @@ priv fn App.diff_nav(mut a: App, ev: terminal.Event) -> bool {
             let target: u64 = a.diff_cache.hunks[next].header_row
             App.diff_scroll_to(mut a, target.to_i64())
             a.diff_hunk_index = next
+            App.diff_auto_left_from(mut a, target)
             return true
         }
     }
@@ -1846,9 +1995,18 @@ pub fn App.refresh_review_diff(mut a: App) {
     a.diff_cache_new = new_text
     a.diff_cache_valid = true
     a.diff_computations = a.diff_computations + 1u64
+    let max_width: u64 = 0u64
+    for i in 0..a.diff_cache.rows.len() {
+        let w: u64 = diff_row_width(a.diff_cache.rows[i])
+        if w > max_width {
+            max_width = w
+        }
+    }
+    a.diff_max_width = max_width
     let first: u64 = diff_first_change(a.diff_cache)
     a.diff_scroll = if first > 0u64 { first - 1u64 } else { 0u64 }
     a.diff_hunk_index = 0u64
+    App.diff_auto_left(mut a)
 }
 
 pub fn App.show_save_review(mut a: App) {
