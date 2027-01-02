@@ -217,7 +217,8 @@ binary is built from the `linux` branch.
 - Keyboard capture accepts `Enter` and `Tab`; printable keys are rejected.
   Individual defaults and all defaults can be restored.
 - Startup applies the persisted accent; a missing accent falls back to the
-  active theme accent. The Linux PTY suite covers this and passes 420 checks.
+  active theme accent. The Linux PTY suite covers this and passes 426 checks,
+  including startup fallback for unset and low-contrast stored accents.
 - Saving an unrelated setting never writes an accent override when the user
   has not chosen one.
 
@@ -397,7 +398,7 @@ python3 tests/pty_e2e.py ./vein
 sequences and random text round-trips).
 
 `tests/pty_e2e.py ./vein` runs the real binary in a pseudoterminal with a
-built-in screen reconstruction (416 checks). It covers empty and missing files,
+built-in screen reconstruction (426 checks). It covers empty and missing files,
 UTF-8, CRLF, no final newline, long lines and horizontal scroll, a 20000-line
 file, unreadable and read-only directories, binary and invalid UTF-8 files,
 small terminals, resizing, `Ctrl+Q`, the quit dialog, save as, find, symlinks,

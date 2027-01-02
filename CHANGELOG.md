@@ -27,8 +27,9 @@ release has been published for this version.
   with tabs, CJK, emoji and external changes.
 - Keyboard capture accepts `Enter` and `Tab` while rejecting printable keys;
   individual and all default shortcuts can be restored.
-- Startup applies the persisted accent; an old config without `accent` uses
-  the theme accent. The Linux PTY suite covers this end to end.
+- Startup applies the persisted accent; an old config without `accent` uses the
+  theme accent. The Linux PTY suite covers this end to end (426 checks,
+  including unset and low-contrast fallback).
 
 ### Changed
 

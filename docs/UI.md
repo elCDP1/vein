@@ -394,4 +394,4 @@ $ █
   lines, including tabs, CJK, emoji and external changes.
 - Keyboard capture accepts `Enter` and `Tab` and still rejects printable keys.
   Startup applies the persisted accent; a missing accent falls back to the
-  active theme accent. The Linux PTY suite passes 420 checks.
+  active theme accent. The Linux PTY suite passes 426 checks.

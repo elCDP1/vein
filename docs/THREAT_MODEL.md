@@ -376,6 +376,35 @@ Status labels used in this document:
     executed or passed to a shell.
 - sinks: standard output, file loading through the normal path.
 
+## v0.7 updates
+
+- Accent input is validated as strict `#RRGGBB` and checked for 4.5:1 WCAG
+  contrast against the active theme background and selection before it is
+  stored; invalid or unreadable values never reach rendering silently. A
+  stored custom accent that does not meet the target on another theme falls
+  back to that theme accent while the preference remains stored. Presets use
+  per-mode values. Enforced: `theme.blood` `parse_hex_color`,
+  `contrast_ratio`, `accent_readable`, `accent_presets`; `app.blood`
+  `active_theme_def`, `apply_accent_edit`, `accent_falling_back`. Tests:
+  `theme_tests.blood`, `v07_tests.blood`, `tests/pty_e2e.py`.
+- `settings.toml` saves merge only known keys into the existing document and
+  preserve comments, unknown keys and unknown command slugs; the merged text
+  is validated before the existing atomic writer (`O_CREAT | O_EXCL |
+  O_NOFOLLOW`, `fchmod 0600`, fsync, rename via directory descriptor, directory
+  sync) runs. Symlinked config paths remain rejected and invalid TOML is not
+  overwritten. An unset accent is not written. Enforced: `config.blood`
+  `merge_settings_text`, `save_settings_in`; `theme.blood` `parse_settings`.
+  Tests: `config_tests.blood`.
+- Keyboard capture accepts `Enter` and `Tab` through the existing keymap
+  validation and conflict checks; no new command or execution path was added.
+  Transient message deadlines (1.5 s normal, 5 s errors) use the same
+  monotonic event-loop timer. No FFI, syscall, network or new configuration
+  path was added by v0.7 or by the `main`/`linux` sync.
+- Residual risks are unchanged: trusted environment and parent directories,
+  the recheck-to-rename window without compare-and-swap, hard-link journals and
+  operator-privileged shell access from v0.5. The v0.7 review found no
+  unresolved high findings.
+
 ## v0.6 updates
 
 - Settings and keybindings are parsed with the existing strict TOML limits and
