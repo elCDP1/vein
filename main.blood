@@ -93,7 +93,7 @@ fn apply_config(mut app: App, terminal_depth: std.sys.ColorDepth) -> Result<(), 
             App.set_mouse(mut app, cfg.mouse)
             App.set_review_before_save(mut app, cfg.review_before_save)
             App.set_wrap(mut app, cfg.wrap)
-            App.set_accent(mut app, cfg.accent.clone())
+            App.set_accent(mut app, cfg.accent)
             Result.Ok { value: () }
         },
         Result.Err { error } => Result.Err { error },
