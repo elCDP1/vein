@@ -49,7 +49,7 @@ pub fn command_defs() -> Vec<CommandDef> {
         CommandDef { id: 23u32, slug: "move_line_down", title: "Move line down", hint: "move the current line or selection down", group: "Edit", default_shortcut: "Alt+Down" },
         CommandDef { id: 24u32, slug: "terminal", title: "Terminal", hint: "open or focus the terminal panel", group: "View", default_shortcut: "Ctrl+T" },
         CommandDef { id: 25u32, slug: "commands", title: "Commands", hint: "search and run commands", group: "View", default_shortcut: "Ctrl+P" },
-        CommandDef { id: 26u32, slug: "settings", title: "Settings", hint: "appearance, behavior and keybindings", group: "View", default_shortcut: "" },
+        CommandDef { id: 26u32, slug: "settings", title: "Options", hint: "appearance, behavior and keybindings", group: "View", default_shortcut: "Ctrl+O" },
     ]
     defs
 }

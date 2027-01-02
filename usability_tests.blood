@@ -200,7 +200,7 @@ test "terminal panel command, focus, resize and confirmations stay in core" {
     assert App.commands().len() == 26u64
     assert App.commands()[23].title == "Terminal"
     assert App.commands()[24].title == "Commands"
-    assert App.commands()[25].title == "Settings"
+    assert App.commands()[25].title == "Options"
     assert u_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
     assert a.palette_matches.len() == 26u64
     assert u_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw

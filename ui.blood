@@ -406,32 +406,10 @@ priv fn draw_message_footer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 }
 
 priv fn edit_footer_hints(a: App) -> Vec<tui.kit.KeyHint> {
-    let hints: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(16u64)
-    let narrow: bool = a.width < 45u64
-    let ids: [u32; 15] = if narrow {
-        [1u32, 6u32, 25u32, 3u32, 4u32, 5u32, 15u32, 16u32, 17u32, 11u32, 9u32, 7u32, 2u32, 8u32, 18u32]
-    } else {
-        [1u32, 25u32, 6u32, 3u32, 4u32, 5u32, 15u32, 16u32, 17u32, 11u32, 9u32, 7u32, 2u32, 8u32, 18u32]
-    }
-    let labels: [str; 15] = [
-        "Save", "Commands", "Quit", "Find", "Undo", "Redo", "Copy", "Cut",
-        "Paste", "Select all", "Go to line", "Themes", "Save as",
-        "Reload colors", "Help",
-    ]
-    if narrow {
-        // Narrow terminals prioritize Save and Quit; Commands remains in Help
-        // and via its configurable shortcut.
-        let short_ids: [u32; 2] = [1u32, 6u32]
-        let short_labels: [str; 2] = ["Save", "Quit"]
-        for i in 0..2u64 {
-            let shortcut: str = keymap_shortcut(a.keys, short_ids[i])
-            if shortcut.len() > 0u64 {
-                hints.push(tui.kit.KeyHint { key: shortcut, label: short_labels[i].clone() })
-            }
-        }
-        return hints
-    }
-    for i in 0..ids.len() {
+    let hints: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(5u64)
+    let ids: [u32; 5] = [1u32, 3u32, 6u32, 25u32, 26u32]
+    let labels: [str; 5] = ["Save", "Find", "Quit", "Commands", "Options"]
+    for i in 0..5u64 {
         let shortcut: str = keymap_shortcut(a.keys, ids[i])
         if shortcut.len() > 0u64 {
             hints.push(tui.kit.KeyHint { key: shortcut, label: labels[i].clone() })
@@ -1215,7 +1193,7 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
         let dlg_w: u16 = if vw > 76u64 { 76u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
         let inner: u64 = if dlg_w > 4u16 { dlg_w.to_u64() - 4u64 } else { 1u64 }
         let base_rows: u64 = if vh > 6u64 { vh - 6u64 } else { 1u64 }
-        let cmds: Vec<tui.CommandSpec> = App.commands()
+        let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
         let total: u64 = a.palette_matches.len()
         let max_rows: u64 = if total <= base_rows {
             base_rows
@@ -1258,14 +1236,16 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
                     let mark: str = if selected { "› " } else { "  " }
                     let row_text: str = if inner >= 46u64 {
                         let title: str = clip_cells(terminal.sanitize(item.title), 18u64)
-                        let short: str = clip_cells(terminal.sanitize(item.shortcut), 9u64)
+                        let raw_short: str = if item.shortcut.len() > 0u64 { item.shortcut.clone() } else { "unbound" }
+                        let short: str = clip_cells(terminal.sanitize(raw_short), 12u64)
                         let title_pad: u64 = if 18u64 > cells(title) { 18u64 - cells(title) } else { 0u64 }
-                        let short_pad: u64 = if 9u64 > cells(short) { 9u64 - cells(short) } else { 0u64 }
+                        let short_pad: u64 = if 12u64 > cells(short) { 12u64 - cells(short) } else { 0u64 }
                         let hint_room: u64 = if inner > 32u64 { inner - 32u64 } else { 1u64 }
                         let hint: str = clip_cells(terminal.sanitize(item.hint), hint_room)
                         "${mark}${title}${spaces(title_pad)} ${short}${spaces(short_pad)} ${hint}"
                     } else {
-                        let compact: str = "${mark}${item.title} ${item.shortcut} ${item.hint}"
+                        let shown_short: str = if item.shortcut.len() > 0u64 { item.shortcut.clone() } else { "unbound" }
+                        let compact: str = "${mark}${item.title} ${shown_short} ${item.hint}"
                         clip_cells(terminal.sanitize(compact), inner)
                     }
                     v.row_keyed("palette-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
@@ -1345,7 +1325,7 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
             trap_focus: false,
         }) { mut v =>
             let inner: u64 = g.inner_w
-            v.text("Settings", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true, width: .Fill, height: .fixed(1) })
+            v.text("Options", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true, width: .Fill, height: .fixed(1) })
             let zone: u64 = if inner >= 3u64 { inner / 3u64 } else { 1u64 }
             let w2: u64 = if inner > zone * 2u64 { inner - zone * 2u64 } else { 1u64 }
             let labels: [str; 3] = ["Appearance", "Behavior", "Keyboard"]
