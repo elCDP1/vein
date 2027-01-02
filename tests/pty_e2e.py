@@ -209,20 +209,27 @@ class Session:
             os.execv(BIN, [BIN] + args)
         self.status = None
         self.exit_code = None
+        os.set_blocking(self.fd, False)
 
     def drain(self, seconds):
-        end = time.time() + seconds
-        while time.time() < end:
-            r, _, _ = select.select([self.fd], [], [], 0.03)
-            if r:
-                try:
-                    data = os.read(self.fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                self.out.extend(data)
-                self.screen.feed(data)
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            r, _, _ = select.select([self.fd], [], [], min(remaining, 0.05))
+            if not r:
+                continue
+            try:
+                data = os.read(self.fd, 65536)
+            except BlockingIOError:
+                continue
+            except OSError:
+                break
+            if not data:
+                break
+            self.out.extend(data)
+            self.screen.feed(data)
         return self.screen
 
     def send(self, data, wait=0.25):
@@ -241,8 +248,8 @@ class Session:
         return self.drain(wait)
 
     def finish(self, timeout=4.0):
-        end = time.time() + timeout
-        while time.time() < end:
+        limit = int(timeout / 0.05) + 100
+        for _ in range(limit):
             self.drain(0.05)
             try:
                 pid, status = os.waitpid(self.pid, os.WNOHANG)
@@ -1317,8 +1324,8 @@ def state_files(state, kind):
     return sorted(glob.glob(os.path.join(state, 'lock-*.lock')))
 
 def wait_journals(state, n, timeout=2.0):
-    end = time.time() + timeout
-    while time.time() < end:
+    limit = int(timeout / 0.05) + 100
+    for _ in range(limit):
         j = state_files(state, 'journal')
         if len(j) >= n:
             time.sleep(0.35)
