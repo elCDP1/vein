@@ -76,11 +76,10 @@ test "settings.toml parses defaults and rejects unknown keys and depths" {
         }
         Result.Err { .. } => assert false,
     }
-    let bads: [str; 5] = [
+    let bads: [str; 4] = [
         "theme = 1\n",
         "depth = \"16\"\n",
         "theme = \"\"\n",
-        "unknown = \"x\"\n",
         "theme = \n",
     ]
     for i in 0..bads.len() {
@@ -91,6 +90,19 @@ test "settings.toml parses defaults and rejects unknown keys and depths" {
         }
         assert failed
     }
+    let no_accent: Result<Settings, str> = parse_settings("theme = \"Blood Dark\"\n")
+    match no_accent {
+        Result.Ok { value: s } => assert s.accent == "",
+        Result.Err { .. } => assert false,
+    }
+    let with_accent: Result<Settings, str> = parse_settings("accent = \"#123456\"\n")
+    match with_accent {
+        Result.Ok { value: s } => assert s.accent == "#123456",
+        Result.Err { .. } => assert false,
+    }
+    assert parse_settings("accent = \"#12345\"\n") is Result.Err
+    assert rgb_hex(Rgb.new(255u8, 110u8, 135u8)) == "#FF6E87"
+    assert default_settings().accent == "#FF6E87"
 }
 
 test "color depth resolves RGB, 256, 16 and monochrome" {

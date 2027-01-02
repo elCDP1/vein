@@ -203,7 +203,7 @@ test "palette shows descriptions, scrolls dynamically and preserves selection" {
     app3.draw { mut v => draw(small, mut v) }
     assert app3.contains("more above")
     assert app3.contains("more below") == false
-    let cmds: Vec<tui.CommandSpec> = App.commands()
+    let cmds: Vec<tui.CommandSpec> = App.command_specs(small)
     let sel_idx: u64 = small.palette_matches[small.palette_index]
     assert app3.contains(cmds[sel_idx].title)
     // Filtering keeps the same command selected when it still matches.
@@ -211,7 +211,7 @@ test "palette shows descriptions, scrolls dynamically and preserves selection" {
     let _ = dt_press(mut keep, 'p', terminal.MOD_CTRL)
     let _ = dt_press(mut keep, terminal.KEY_DOWN, 0u8)
     let _ = dt_press(mut keep, terminal.KEY_DOWN, 0u8)
-    let cmds2: Vec<tui.CommandSpec> = App.commands()
+    let cmds2: Vec<tui.CommandSpec> = App.command_specs(keep)
     let id_before: u32 = cmds2[keep.palette_matches[keep.palette_index]].id
     let title: str = cmds2[(id_before - 1u32).to_u64()].title
     let first_char: u32 = title.byte(0u64).to_u32()

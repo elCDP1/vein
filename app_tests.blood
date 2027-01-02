@@ -338,7 +338,7 @@ test "command palette filters, navigates and runs commands" {
     assert press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
     assert a.mode is Mode.Palette
     assert a.palette_matches.len() == 26u64
-    let cmds: Vec<tui.CommandSpec> = App.commands()
+    let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
     assert cmds[0].shortcut == "Ctrl+S"
     assert cmds[1].shortcut == "Alt+S"
     assert press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
@@ -396,7 +396,8 @@ test "command palette runs save as, quit and works from find" {
 }
 
 test "palette filter returns unique in-range indices" (seed: u64, mut t: std.Tape) {
-    let cmds: Vec<tui.CommandSpec> = App.commands()
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
     let alphabet: [str; 5] = ["s", "a", "e", "u", "q"]
     let query: str = std.text.with_capacity(8u64)
     let n: u64 = t.pick(7u64)

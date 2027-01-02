@@ -406,32 +406,10 @@ priv fn draw_message_footer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 }
 
 priv fn edit_footer_hints(a: App) -> Vec<tui.kit.KeyHint> {
-    let hints: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(16u64)
-    let narrow: bool = a.width < 45u64
-    let ids: [u32; 15] = if narrow {
-        [1u32, 6u32, 25u32, 3u32, 4u32, 5u32, 15u32, 16u32, 17u32, 11u32, 9u32, 7u32, 2u32, 8u32, 18u32]
-    } else {
-        [1u32, 25u32, 6u32, 3u32, 4u32, 5u32, 15u32, 16u32, 17u32, 11u32, 9u32, 7u32, 2u32, 8u32, 18u32]
-    }
-    let labels: [str; 15] = [
-        "Save", "Commands", "Quit", "Find", "Undo", "Redo", "Copy", "Cut",
-        "Paste", "Select all", "Go to line", "Themes", "Save as",
-        "Reload colors", "Help",
-    ]
-    if narrow {
-        // Narrow terminals prioritize Save and Quit; Commands remains in Help
-        // and via its configurable shortcut.
-        let short_ids: [u32; 2] = [1u32, 6u32]
-        let short_labels: [str; 2] = ["Save", "Quit"]
-        for i in 0..2u64 {
-            let shortcut: str = keymap_shortcut(a.keys, short_ids[i])
-            if shortcut.len() > 0u64 {
-                hints.push(tui.kit.KeyHint { key: shortcut, label: short_labels[i].clone() })
-            }
-        }
-        return hints
-    }
-    for i in 0..ids.len() {
+    let hints: Vec<tui.kit.KeyHint> = Vec.with_capacity<tui.kit.KeyHint>(5u64)
+    let ids: [u32; 5] = [1u32, 3u32, 6u32, 25u32, 26u32]
+    let labels: [str; 5] = ["Save", "Find", "Quit", "Commands", "Options"]
+    for i in 0..5u64 {
         let shortcut: str = keymap_shortcut(a.keys, ids[i])
         if shortcut.len() > 0u64 {
             hints.push(tui.kit.KeyHint { key: shortcut, label: labels[i].clone() })
@@ -620,7 +598,7 @@ priv fn diff_meta_line(d: DiffResult) -> str {
     out
 }
 
-priv fn diff_num_width(d: DiffResult) -> u64 {
+pub fn diff_num_width(d: DiffResult) -> u64 {
     let max_n = 1u64
     for i in 0..d.rows.len() {
         let r: DiffRow = d.rows[i]
@@ -643,35 +621,128 @@ priv fn trailing_start(s: str) -> u64 {
     i
 }
 
-priv fn visible_diff_text(s: str) -> (str, bool) {
-    let ts: u64 = trailing_start(s)
-    if ts == s.len() {
-        let same: str = s.clone()
-        return (same, false)
-    }
-    let out: str = std.text.with_capacity(s.len + 8u64)
-    let i = 0u64
-    while i < s.len() {
-        if i >= ts {
-            let b: u8 = s.byte(i)
-            if b == 32u8 {
-                out.push("·")
-            } else if b == 9u8 {
-                out.push("→")
-            } else {
-                out.push(s[i..i + 1u64])
-            }
-            i += 1u64
-        } else {
-            let ce: u64 = cluster_end_at(s, i)
-            out.push(s[i..ce])
-            i = if ce > i { ce } else { i + 1u64 }
-        }
-    }
-    (out, true)
+
+priv struct DiffChunk {
+    text: str,
+    intra: bool,
+    width: u64,
+    start: u64,
 }
 
-priv fn draw_diff_row(a: App, row: DiffRow, num_w: u64, inner: u64, mut v: tui.View<Msg>) {
+priv struct DiffWindow {
+    chunks: Vec<DiffChunk>,
+    left_hidden: bool,
+    right_hidden: bool,
+}
+
+/// Expands a diff line into display cells: tabs use tab stops, trailing spaces
+/// and tabs become visible markers, and wide characters keep one chunk.
+priv fn diff_chunks(row: DiffRow) -> Vec<DiffChunk> {
+    let sanitized: str = terminal.sanitize(row.text)
+    let ts: u64 = trailing_start(sanitized)
+    let chunks: Vec<DiffChunk> = Vec.new<DiffChunk>()
+    let i: u64 = 0u64
+    let cell: u64 = 0u64
+    while i < sanitized.len() {
+        let end: u64 = cluster_end_at(sanitized, i)
+        let b: u8 = sanitized.byte(i)
+        let intra: bool = row.kind != 0u8 && i >= row.intra_start && i < row.intra_end
+        if b == 9u8 {
+            if i >= ts {
+                chunks.push(DiffChunk { text: "→", intra: intra, width: 1u64, start: i })
+                cell += 1u64
+            } else {
+                let advance: u64 = TAB_WIDTH - (cell % TAB_WIDTH)
+                let spaces: str = std.text.with_capacity(advance)
+                for _ in 0..advance {
+                    spaces.push(" ")
+                }
+                chunks.push(DiffChunk { text: spaces, intra: intra, width: advance, start: i })
+                cell += advance
+            }
+        } else if i >= ts && b == 32u8 {
+            chunks.push(DiffChunk { text: "·", intra: false, width: 1u64, start: i })
+            cell += 1u64
+        } else {
+            let w: u64 = cluster_width_at(sanitized, i)
+            chunks.push(DiffChunk { text: sanitized[i..end].clone(), intra: intra, width: w, start: i })
+            cell += w
+        }
+        if end <= i {
+            break
+        }
+        i = end
+    }
+    chunks
+}
+
+/// Total display width of a diff line, including expanded tabs.
+pub fn diff_row_width(row: DiffRow) -> u64 {
+    let chunks: Vec<DiffChunk> = diff_chunks(row)
+    let w: u64 = 0u64
+    for i in 0..chunks.len() {
+        w += chunks[i].width
+    }
+    w
+}
+
+/// Visual column of the first changed byte, used to open a hunk at the change.
+pub fn diff_row_change_cell(row: DiffRow) -> u64 {
+    if row.kind != 1u8 && row.kind != 2u8 {
+        return 0u64
+    }
+    let chunks: Vec<DiffChunk> = diff_chunks(row)
+    let cell: u64 = 0u64
+    for i in 0..chunks.len() {
+        if chunks[i].start >= row.intra_start {
+            break
+        }
+        cell += chunks[i].width
+    }
+    cell
+}
+
+priv fn diff_window(row: DiffRow, left: u64, room: u64, markers: bool) -> DiffWindow {
+    let chunks: Vec<DiffChunk> = diff_chunks(row)
+    let total: u64 = diff_row_width(row)
+    let left_hidden: bool = markers && left > 0u64
+    let right_hidden: bool = markers && left + room < total
+    let content: u64 = room - (if left_hidden { 1u64 } else { 0u64 }) - (if right_hidden { 1u64 } else { 0u64 })
+    let start: u64 = if left > total { total } else if left_hidden { if left + 1u64 > total { total } else { left + 1u64 } } else { left }
+    let end: u64 = if start + content > total { total } else { start + content }
+    let out: Vec<DiffChunk> = Vec.new<DiffChunk>()
+    let cell: u64 = 0u64
+    for i in 0..chunks.len() {
+        let c: DiffChunk = chunks[i].clone()
+        let cend: u64 = cell + c.width
+        if cend <= start {
+            cell = cend
+            continue
+        }
+        if cell >= end {
+            break
+        }
+        out.push(c)
+        cell = cend
+        if cell >= end {
+            break
+        }
+    }
+    DiffWindow { chunks: out, left_hidden: left_hidden, right_hidden: right_hidden }
+}
+
+pub fn diff_row_segments(row: DiffRow, width: u64) -> u64 {
+    let total: u64 = diff_row_width(row)
+    if width == 0u64 {
+        return 1u64
+    }
+    if total == 0u64 {
+        return 1u64
+    }
+    (total + width - 1u64) / width
+}
+
+priv fn draw_diff_row(a: App, row: DiffRow, num_w: u64, inner: u64, left: u64, mut v: tui.View<Msg>) {
     let t = v.theme()
     let nums: str = "${pad_num(row.old_line, num_w)} ${pad_num(row.new_line, num_w)} "
     if row.kind == 3u8 {
@@ -688,26 +759,66 @@ priv fn draw_diff_row(a: App, row: DiffRow, num_w: u64, inner: u64, mut v: tui.V
     } else {
         tui.Style { foreground: t.quiet.foreground, attributes: t.quiet.attributes }
     }
-    let sanitized: str = terminal.sanitize(row.text)
-    let (visible, replaced) = visible_diff_text(sanitized)
     let prefix_cells: u64 = cells(nums) + 2u64
     let room: u64 = if inner > prefix_cells { inner - prefix_cells } else { 1u64 }
-    let clipped: str = clip_cells(visible, room)
-    let ds0: u64 = if row.kind == 0u8 || replaced { 0u64 } else { row.intra_start }
-    let de0: u64 = if row.kind == 0u8 || replaced { 0u64 } else { row.intra_end }
-    let ds: u64 = if ds0 > clipped.len() { clipped.len() } else { ds0 }
-    let de: u64 = if de0 > clipped.len() { clipped.len() } else { de0 }
-    let has_intra: bool = de > ds
+    let win: DiffWindow = diff_window(row, left, room, true)
+    let hl: tui.Style = style_with_bg(row_st, t.selected)
     v.rich(.{ foreground: row_st.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
         v.span(nums, tui.Style { foreground: t.quiet.foreground })
         v.span(sign, row_st)
-        if has_intra {
-            v.span(clipped[0..ds].clone(), row_st)
-            let hl: tui.Style = style_with_bg(row_st, t.selected)
-            v.span(clipped[ds..de].clone(), hl)
-            v.span(clipped[de..clipped.len()].clone(), row_st)
+        if win.left_hidden {
+            v.span("‹", row_st)
+        }
+        for i in 0..win.chunks.len() {
+            let c: DiffChunk = win.chunks[i]
+            if c.intra {
+                v.span(c.text, hl)
+            } else {
+                v.span(c.text, row_st)
+            }
+        }
+        if win.right_hidden {
+            v.span("›", row_st)
+        }
+    }
+}
+
+priv fn draw_diff_row_segment(
+    row: DiffRow,
+    num_w: u64,
+    inner: u64,
+    seg: u64,
+    seg_left: u64,
+    mut v: tui.View<Msg>,
+) {
+    let t = v.theme()
+    let nums: str = "${pad_num(row.old_line, num_w)} ${pad_num(row.new_line, num_w)} "
+    let prefix_cells: u64 = cells(nums) + 2u64
+    let room: u64 = if inner > prefix_cells { inner - prefix_cells } else { 1u64 }
+    let win: DiffWindow = diff_window(row, seg_left, room, false)
+    let row_st: tui.Style = if row.kind == 1u8 {
+        tui.Style { foreground: t.danger.foreground, attributes: t.danger.attributes }
+    } else if row.kind == 2u8 {
+        tui.Style { foreground: t.ok.foreground, attributes: t.ok.attributes }
+    } else {
+        tui.Style { foreground: t.quiet.foreground, attributes: t.quiet.attributes }
+    }
+    let hl: tui.Style = style_with_bg(row_st, t.selected)
+    v.rich(.{ foreground: row_st.foreground, background: t.overlay, width: .Fill, height: .fixed(1) }) { mut v =>
+        if seg == 0u64 {
+            let sign: str = if row.kind == 1u8 { "- " } else if row.kind == 2u8 { "+ " } else { "  " }
+            v.span(nums, tui.Style { foreground: t.quiet.foreground })
+            v.span(sign, row_st)
         } else {
-            v.span(clipped, row_st)
+            v.span(spaces(prefix_cells), tui.Style { foreground: t.quiet.foreground })
+        }
+        for i in 0..win.chunks.len() {
+            let c: DiffChunk = win.chunks[i]
+            if c.intra {
+                v.span(c.text, hl)
+            } else {
+                v.span(c.text, row_st)
+            }
         }
     }
 }
@@ -755,12 +866,28 @@ fn draw_diff_dialog(a: App, mut v: tui.View<Msg>, title: str, external: bool) {
             if d.rows.len() == 0u64 {
                 v.text("No line differences", .{ foreground: t.quiet.foreground, width: .Fill, height: .fixed(1) })
             } else {
-                for i in 0..max_rows {
-                    let idx: u64 = a.diff_scroll + i
-                    if idx >= d.rows.len() {
-                        break
+                let max_left: u64 = App.diff_max_left(a)
+                let left: u64 = if a.diff_wrap { 0u64 } else if a.diff_left > max_left { max_left } else { a.diff_left }
+                let content_width: u64 = if inner > num_w * 2u64 + 4u64 { inner - (num_w * 2u64 + 4u64) } else { 1u64 }
+                let idx: u64 = a.diff_scroll
+                let remaining: u64 = max_rows
+                while remaining > 0u64 && idx < d.rows.len() {
+                    let row: DiffRow = d.rows[idx]
+                    if row.kind == 3u8 || !a.diff_wrap {
+                        draw_diff_row(a, row, num_w, inner, if row.kind == 3u8 { 0u64 } else { left }, mut v)
+                        idx += 1u64
+                        remaining -= 1u64
+                    } else {
+                        let segs: u64 = diff_row_segments(row, content_width)
+                        let take: u64 = if segs < remaining { segs } else { remaining }
+                        let s: u64 = 0u64
+                        while s < take {
+                            draw_diff_row_segment(row, num_w, inner, s, s * content_width, mut v)
+                            s += 1u64
+                        }
+                        idx += 1u64
+                        remaining -= take
                     }
-                    draw_diff_row(a, d.rows[idx], num_w, inner, mut v)
                 }
             }
         }
@@ -1066,7 +1193,7 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
         let dlg_w: u16 = if vw > 76u64 { 76u16 } else if vw > 4u64 { (vw - 4u64).to_u16() } else { vw.to_u16() }
         let inner: u64 = if dlg_w > 4u16 { dlg_w.to_u64() - 4u64 } else { 1u64 }
         let base_rows: u64 = if vh > 6u64 { vh - 6u64 } else { 1u64 }
-        let cmds: Vec<tui.CommandSpec> = App.commands()
+        let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
         let total: u64 = a.palette_matches.len()
         let max_rows: u64 = if total <= base_rows {
             base_rows
@@ -1109,14 +1236,16 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
                     let mark: str = if selected { "› " } else { "  " }
                     let row_text: str = if inner >= 46u64 {
                         let title: str = clip_cells(terminal.sanitize(item.title), 18u64)
-                        let short: str = clip_cells(terminal.sanitize(item.shortcut), 9u64)
+                        let raw_short: str = if item.shortcut.len() > 0u64 { item.shortcut.clone() } else { "unbound" }
+                        let short: str = clip_cells(terminal.sanitize(raw_short), 12u64)
                         let title_pad: u64 = if 18u64 > cells(title) { 18u64 - cells(title) } else { 0u64 }
-                        let short_pad: u64 = if 9u64 > cells(short) { 9u64 - cells(short) } else { 0u64 }
+                        let short_pad: u64 = if 12u64 > cells(short) { 12u64 - cells(short) } else { 0u64 }
                         let hint_room: u64 = if inner > 32u64 { inner - 32u64 } else { 1u64 }
                         let hint: str = clip_cells(terminal.sanitize(item.hint), hint_room)
                         "${mark}${title}${spaces(title_pad)} ${short}${spaces(short_pad)} ${hint}"
                     } else {
-                        let compact: str = "${mark}${item.title} ${item.shortcut} ${item.hint}"
+                        let shown_short: str = if item.shortcut.len() > 0u64 { item.shortcut.clone() } else { "unbound" }
+                        let compact: str = "${mark}${item.title} ${shown_short} ${item.hint}"
                         clip_cells(terminal.sanitize(compact), inner)
                     }
                     v.row_keyed("palette-row", width: .Fill, height: .fixed(1), background: bg) { mut v =>
@@ -1196,7 +1325,7 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
             trap_focus: false,
         }) { mut v =>
             let inner: u64 = g.inner_w
-            v.text("Settings", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true, width: .Fill, height: .fixed(1) })
+            v.text("Options", .{ foreground: t.title.foreground, attributes: t.title.attributes, bold: true, width: .Fill, height: .fixed(1) })
             let zone: u64 = if inner >= 3u64 { inner / 3u64 } else { 1u64 }
             let w2: u64 = if inner > zone * 2u64 { inner - zone * 2u64 } else { 1u64 }
             let labels: [str; 3] = ["Appearance", "Behavior", "Keyboard"]
@@ -1222,9 +1351,10 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
                 let cur_theme: str = App.active_theme_name(a).clone()
                 let depth_text: str = "${a.depth_setting} (${depth_label(a.depth)})"
                 let custom_text: str = if App.has_custom_colors(a) { "colors.toml loaded - reload" } else { "colors.toml not loaded - reload" }
-                let labels0: [str; 3] = ["Theme", "Color depth", "Custom colors"]
-                let values0: [str; 3] = [cur_theme, depth_text, custom_text]
-                for i in 0..3u64 {
+                let accent_text: str = if a.settings_accent_edit { a.settings_accent_buffer.clone() } else { App.accent_value(a) }
+                let labels0: [str; 4] = ["Theme", "Color depth", "Accent", "Custom colors"]
+                let values0: [str; 4] = [cur_theme, depth_text, accent_text, custom_text]
+                for i in 0..4u64 {
                     let selected: bool = i == a.settings_index
                     let bg = if selected { t.selected } else { t.overlay }
                     let mark: str = if selected { "› " } else { "  " }
@@ -1293,7 +1423,11 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
             } else if a.settings_capture != 0u32 {
                 "Press a shortcut   Esc Cancel"
             } else if a.settings_section == 0u8 {
-                "Left/Right Change   Enter Cycle   Tab Section   Esc Close"
+                if a.settings_accent_edit {
+                    "Type #RRGGBB   Enter Apply   Esc Cancel"
+                } else {
+                    "Left/Right Change   Enter Edit/Cycle   Tab Section   Esc Close"
+                }
             } else if a.settings_section == 1u8 {
                 "Left/Right/Enter Toggle   Tab Section   Esc Close"
             } else {

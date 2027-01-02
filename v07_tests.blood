@@ -1,0 +1,219 @@
+// Tests for v0.7: the five-action edit footer, Options/Ctrl+O, effective
+// command shortcuts and the keyboard customisation surface.
+namespace vein
+
+priv fn v7_key(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn v7_press(mut a: App, code: u32, mods: u8) -> Effect {
+    App.handle_event(mut a, v7_key(code, mods), [])
+}
+
+priv fn v7_draw(a: App, w: u64, h: u64) -> tui.TestApp<Msg> {
+    let app = tui.TestApp.new<Msg>(w.to_u16(), h.to_u16())
+    app.draw { mut v => draw(a, mut v) }
+    app
+}
+
+priv fn v7_index(app: tui.TestApp<Msg>, needle: str, h: u64) -> i64 {
+    for r in 0..h {
+        let line: str = app.row(r)
+        if line.contains(needle) {
+            return r.to_i64()
+        }
+    }
+    -1i64
+}
+
+test "edit footer shows exactly the five essential actions in priority order" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    let app = v7_draw(a, 80u64, 24u64)
+    assert app.row(23u64) == " Ctrl+S Save  Ctrl+F Find  Ctrl+Q Quit  Ctrl+P Commands  Ctrl+O Options"
+    for bad in ["Undo", "Redo", "Copy", "Cut", "Paste", "Select all", "Go to line", "Themes", "Save as", "Reload colors", "Help"] {
+        assert !app.contains(bad)
+    }
+}
+
+test "edit footer keeps the first actions complete when narrow" {
+    let a: App = App.new("f.txt", "hello", 40u64, 24u64)
+    let app = v7_draw(a, 40u64, 24u64)
+    assert app.row(23u64) == " Ctrl+S Save Ctrl+F Find Ctrl+Q Quit"
+    assert !app.contains("Ctrl+P")
+    assert !app.contains("Ctrl+O")
+}
+
+test "Ctrl+O opens Options and Commands exposes the effective shortcut" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    assert v7_press(mut a, 'o', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.Settings
+    let app = v7_draw(a, 80u64, 24u64)
+    assert app.contains("Options")
+    assert app.contains("Appearance")
+    assert v7_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert v7_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    assert a.mode is Mode.Palette
+    for ch in "options".chars() {
+        let code: u32 = ch
+        assert v7_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    let pal = v7_draw(a, 80u64, 24u64)
+    assert pal.contains("Options")
+    assert pal.contains("Ctrl+O")
+    assert !pal.contains("Settings")
+}
+
+test "Commands shows rebound and unbound shortcuts and still runs Options" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    match keymap_set(mut a.keys, 26u32, "Ctrl+Alt+O") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    assert v7_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "options".chars() {
+        let code: u32 = ch
+        assert v7_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    let pal = v7_draw(a, 80u64, 24u64)
+    assert pal.contains("Ctrl+Alt+O")
+    assert !pal.contains("Ctrl+O Options")
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Settings
+    assert v7_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Edit
+
+    // Unbinding keeps the command reachable from Commands.
+    match keymap_set(mut a.keys, 26u32, "") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    assert v7_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
+    for ch in "options".chars() {
+        let code: u32 = ch
+        assert v7_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    let pal2 = v7_draw(a, 80u64, 24u64)
+    assert pal2.contains("unbound")
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.mode is Mode.Settings
+}
+
+test "Keyboard captures Enter, rejects printable and restores defaults" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut a)
+    a.settings_section = 2u8
+    a.settings_index = 0u64
+    let first: CommandDef = command_defs()[0]
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_capture == first.id
+    let assigned: Effect = v7_press(mut a, terminal.KEY_ENTER, 0u8)
+    assert assigned == Effect.SaveSettings || assigned == Effect.Redraw
+    assert keymap_shortcut(a.keys, first.id) == "Enter"
+    a.mouse = false
+    a.wrap = true
+
+    a.settings_index = 1u64
+    let second: CommandDef = command_defs()[1]
+    let before: str = keymap_shortcut(a.keys, second.id)
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_capture == second.id
+    assert v7_press(mut a, 'x', 0u8) == Effect.Redraw
+    assert a.settings_capture == second.id
+    assert keymap_shortcut(a.keys, second.id) == before
+    assert std.text.contains(a.settings_note, "Shortcut needs")
+    assert v7_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+
+    a.settings_index = command_count()
+    let restored: Effect = v7_press(mut a, terminal.KEY_ENTER, 0u8)
+    assert restored == Effect.SaveSettings || restored == Effect.Redraw
+    let defs: Vec<CommandDef> = command_defs()
+    let defaults: Vec<KeyBinding> = default_keymap()
+    let same: bool = a.keys.len() == defaults.len()
+    for i in 0..defs.len() {
+        if keymap_shortcut(a.keys, defs[i].id) != keymap_shortcut(defaults, defs[i].id) {
+            same = false
+        }
+    }
+    assert same
+    assert !a.mouse
+    assert a.wrap
+}
+
+test "Keyboard unbind and restore individual default" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut a)
+    a.settings_section = 2u8
+    a.settings_index = 0u64
+    let first: CommandDef = command_defs()[0]
+    match keymap_set(mut a.keys, first.id, "Ctrl+Alt+X") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    assert keymap_shortcut(a.keys, first.id) == "Ctrl+Alt+X"
+    let deleted: Effect = v7_press(mut a, terminal.KEY_DELETE, 0u8)
+    assert deleted == Effect.SaveSettings || deleted == Effect.Redraw
+    assert keymap_shortcut(a.keys, first.id) == ""
+    assert std.text.contains(a.settings_note, "Shortcut removed")
+    let restored: Effect = v7_press(mut a, 'r', 0u8)
+    assert restored == Effect.SaveSettings || restored == Effect.Redraw
+    assert keymap_shortcut(a.keys, first.id) == first.default_shortcut
+}
+
+test "Options accent presets custom validation and theme fallback" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut a)
+    a.settings_section = 0u8
+    a.settings_index = 2u64
+    assert v7_press(mut a, terminal.KEY_RIGHT, 0u8) == Effect.SaveSettings
+    assert a.accent == "#56A8FF"
+    assert App.export_settings(a).accent == "#56A8FF"
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_accent_edit
+    for _ in 0..7u64 {
+        assert v7_press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    }
+    assert a.settings_accent_buffer == ""
+    for ch in "#123456".chars() {
+        let code: u32 = ch
+        assert v7_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert a.settings_accent_buffer == "#123456"
+    let applied: Effect = v7_press(mut a, terminal.KEY_ENTER, 0u8)
+    assert applied == Effect.SaveSettings || applied == Effect.Redraw
+    assert !a.settings_accent_edit
+    assert a.accent == "#123456"
+
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    for _ in 0..7u64 {
+        assert v7_press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    }
+    for ch in "#12345".chars() {
+        let code: u32 = ch
+        assert v7_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_accent_edit
+    assert std.text.contains(a.settings_note, "must be #RRGGBB")
+    assert v7_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert !a.settings_accent_edit
+    assert a.accent == "#123456"
+
+    a.accent = ""
+    assert App.accent_value(a) == "#FF6E87"
+    a.accent = "#000000"
+    assert App.active_theme_def(a).interface.accent == Rgb.new(0u8, 0u8, 0u8)
+    a.accent = "#123456"
+    a.theme_index = 1u64
+    assert a.accent == "#123456"
+    assert App.active_theme_def(a).interface.accent == Rgb.new(0x12u8, 0x34u8, 0x56u8)
+}
+
+test "set_accent empty falls back to the active theme accent" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.set_accent(mut a, "#123456")
+    assert a.accent == "#123456"
+    assert App.accent_value(a) == "#123456"
+    App.set_accent(mut a, "")
+    assert a.accent == ""
+    assert App.accent_value(a) == rgb_hex(App.active_theme_def(a).interface.accent)
+}
