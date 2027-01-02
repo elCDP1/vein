@@ -9,12 +9,13 @@
 8 print(greet("world"))
     ╭──────────────────────────────────────────────────────────────────────────────────────────╮
     │                                                                                          │
-    │ Settings                                                                                 │
+    │ Options                                                                                  │
     │ Appearance                   Behavior                     Keyboard                       │
     │ › Theme                    Blood Dark                                                    │
     │   Color depth              auto (truecolor)                                              │
+    │   Accent                   #FF6E87                                                       │
     │   Custom colors            colors.toml not loaded - reload                               │
     │                                                                                          │
-    │ Left/Right Change   Enter Cycle   Tab Section   Esc Close                                │
+    │ Left/Right Change   Enter Edit/Cycle   Tab Section   Esc Close                           │
     │                                                                                          │
     ╰──────────────────────────────────────────────────────────────────────────────────────────╯

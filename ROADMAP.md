@@ -144,6 +144,35 @@ per-hunk save selection, side-by-side diff. No tag or release is published yet.
   keybinding conflicts/swap/unbind/restore, adaptive dimensions, modal mouse
   and footer deduplication; PTY coverage and regenerated real captures.
 
+## v0.7 - footer, Options, preserved config, accent, messages and long diff (implemented, 0.7.0-alpha)
+
+- Fixed five-action editor footer using effective shortcuts, omitting unbound
+  actions, without cutting labels or adding a second row at 40-120 columns.
+  Modal footers remain intact.
+- `Options` replaces `Settings` (command 26 keeps the `settings` slug);
+  `Ctrl+O` opens it from the editor and palette and it is rebindable.
+- `settings.toml` saves preserve comments, unknown keys, unknown command slugs
+  and customized shortcuts; invalid TOML is not overwritten without
+  confirmation; replacement files are private and symlinks rejected.
+- Accent presets plus strict `#RRGGBB`, Esc cancellation, theme fallback,
+  atomic persistence and startup application; a missing accent uses the theme
+  accent and theme changes do not clear the preference.
+- Transient messages last 1.5 s (errors 5 s) with a tested expiry boundary,
+  reset-on-new-message and footer restoration on expiry.
+- Diff review adds horizontal scrolling, hidden-text indicators, fixed line
+  numbers and optional wrapping for long lines, including tabs, CJK, emoji and
+  external changes.
+- Keyboard capture accepts `Enter`/`Tab`, rejects printable keys, and supports
+  restoring individual or all defaults.
+- Startup applies the persisted accent; the Linux PTY suite passes 420 checks
+  after fixing the harness drain timing.
+
+Not in 0.7.0-alpha: the full Appearance > Customize colors editor with
+per-element overrides and `theme-overrides.toml`; `colors.toml` remains the
+read-only Custom theme source. Hyprland theme import, bracket closing, Windows
+layer, per-hunk save selection, side-by-side diff and cross-platform packaging
+remain out of scope. No tag or release is published yet.
+
 Out of 0.6.0-alpha: Hyprland theme import, bracket closing, Windows layer,
 per-hunk save selection, side-by-side diff and cross-platform packaging. No tag
 or release is published yet.
