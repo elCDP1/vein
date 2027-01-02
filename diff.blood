@@ -90,11 +90,9 @@ priv fn intra_range(old_line: str, new_line: str) -> (u64, u64, u64) {
     while suffix < min_len - prefix && old_line.byte(a - 1u64 - suffix) == new_line.byte(b - 1u64 - suffix) {
         suffix += 1u64
     }
-    let start_limit: u64 = if prefix == 0u64 { 0u64 } else { prefix - 1u64 }
-    let p = if prefix == 0u64 { 0u64 } else { start_limit }
-    let mut_p = p
-    while mut_p > 0u64 && (!old_line.is_char_boundary(mut_p) || !new_line.is_char_boundary(mut_p)) {
-        mut_p -= 1u64
+    let start: u64 = prefix
+    while start > 0u64 && (!old_line.is_char_boundary(start) || !new_line.is_char_boundary(start)) {
+        start -= 1u64
     }
     let mut_s = a - suffix
     while mut_s < a && !old_line.is_char_boundary(mut_s) {
@@ -104,9 +102,9 @@ priv fn intra_range(old_line: str, new_line: str) -> (u64, u64, u64) {
     while mut_s2 < b && !new_line.is_char_boundary(mut_s2) {
         mut_s2 += 1u64
     }
-    let old_end = if mut_s < mut_p { mut_p } else { mut_s }
-    let new_end = if mut_s2 < mut_p { mut_p } else { mut_s2 }
-    (mut_p, old_end, new_end)
+    let old_end = if mut_s < start { start } else { mut_s }
+    let new_end = if mut_s2 < start { start } else { mut_s2 }
+    (start, old_end, new_end)
 }
 
 /// Builds a minimal line diff with Myers O(ND). Diffs above the edit or

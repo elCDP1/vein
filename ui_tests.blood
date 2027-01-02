@@ -212,12 +212,23 @@ test "review view shows minimal hunks, scrolls and jumps between hunks" {
     let pgdn: terminal.Event = terminal.Event.Key { code: terminal.KEY_PAGE_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
     let _ = App.handle_event(mut a, pgdn, [])
     assert a.diff_scroll > 0u64
-    let home: terminal.Event = terminal.Event.Key { code: terminal.KEY_HOME, mods: 0u8, kind: terminal.KEY_PRESS }
+    let home: terminal.Event = terminal.Event.Key { code: terminal.KEY_HOME, mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
     let _ = App.handle_event(mut a, home, [])
     assert a.diff_scroll == 0u64
-    let last: terminal.Event = terminal.Event.Key { code: terminal.KEY_END, mods: 0u8, kind: terminal.KEY_PRESS }
+    let last: terminal.Event = terminal.Event.Key { code: terminal.KEY_END, mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
     let _ = App.handle_event(mut a, last, [])
     assert a.diff_scroll > 0u64
+    let left: terminal.Event = terminal.Event.Key { code: terminal.KEY_LEFT, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, left, [])
+    assert a.diff_left == 0u64
+    let right: terminal.Event = terminal.Event.Key { code: terminal.KEY_RIGHT, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, right, [])
+    assert a.diff_left == 0u64
+    let wrap: terminal.Event = terminal.Event.Key { code: 'z', mods: terminal.MOD_ALT, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, wrap, [])
+    assert a.diff_wrap
+    let _ = App.handle_event(mut a, left, [])
+    assert a.diff_left == 0u64
 }
 
 test "review view shows line ending, final newline and trailing space changes" {
@@ -267,4 +278,65 @@ test "warning banner shows counts and reduces text rows" {
     let app2 = tui.TestApp.new<Msg>(80u16, 24u16)
     app2.draw { mut v => draw(clean, mut v) }
     assert !app2.contains("Warning:")
+}
+
+test "long diff opens at the first change and supports horizontal and wrap" {
+    let old: str = "${std.text.repeat("A", 150u64)}\n"
+    let new: str = "${std.text.repeat("A", 150u64)}CHANGED\n"
+    let a: App = App.new("f.txt", new, 100u64, 30u64)
+    App.set_disk_state(mut a, true, old)
+    App.show_save_review(mut a)
+    assert a.diff_max_width == 157u64
+    let change_row: u64 = 0u64
+    let found_change: bool = false
+    for i in 0..a.diff_cache.rows.len() {
+        if a.diff_cache.rows[i].kind == 2u8 {
+            change_row = i
+            found_change = true
+            break
+        }
+    }
+    assert found_change
+    assert a.diff_cache.rows[change_row].intra_start == 150u64
+    assert App.diff_inner_width(a) == 92u64
+    assert diff_num_width(a.diff_cache) == 1u64
+    assert App.diff_max_left(a) == 72u64
+    assert diff_row_change_cell(a.diff_cache.rows[change_row]) == 150u64
+    let inner: u64 = App.diff_inner_width(a)
+    let prefix: u64 = diff_num_width(a.diff_cache) * 2u64 + 4u64
+    let room: u64 = if inner > prefix { inner - prefix } else { 1u64 }
+    assert a.diff_left == 157u64 - room + 1u64
+    assert a.diff_left > 0u64
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    app.draw { mut v => draw(a, mut v) }
+    assert app.contains("CHANGED")
+    let home: terminal.Event = terminal.Event.Key { code: terminal.KEY_HOME, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, home, [])
+    assert a.diff_left == 0u64
+    let app0 = tui.TestApp.new<Msg>(100u16, 30u16)
+    app0.draw { mut v => draw(a, mut v) }
+    assert !app0.contains("CHANGED")
+    let right: terminal.Event = terminal.Event.Key { code: terminal.KEY_RIGHT, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, right, [])
+    assert a.diff_left == 4u64
+    let appr = tui.TestApp.new<Msg>(100u16, 30u16)
+    appr.draw { mut v => draw(a, mut v) }
+    assert !appr.contains("CHANGED")
+    let end: terminal.Event = terminal.Event.Key { code: terminal.KEY_END, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, end, [])
+    assert a.diff_left == 72u64
+    let appe = tui.TestApp.new<Msg>(100u16, 30u16)
+    appe.draw { mut v => draw(a, mut v) }
+    assert appe.contains("CHANGED")
+    App.diff_left_to(mut a, 71i64)
+    assert a.diff_left == 71u64
+    let appl = tui.TestApp.new<Msg>(100u16, 30u16)
+    appl.draw { mut v => draw(a, mut v) }
+    assert appl.contains("CHANGED")
+    let wrap: terminal.Event = terminal.Event.Key { code: 'z', mods: terminal.MOD_ALT, kind: terminal.KEY_PRESS }
+    let _ = App.handle_event(mut a, wrap, [])
+    assert a.diff_wrap
+    let appw = tui.TestApp.new<Msg>(100u16, 30u16)
+    appw.draw { mut v => draw(a, mut v) }
+    assert appw.contains("CHANGED")
 }

@@ -8,9 +8,11 @@ import os, pty, select, fcntl, termios, struct, time, sys, signal, tempfile, shu
 
 BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else './vein')
 OUT = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else 'docs/reports/screens')
-TMP = tempfile.mkdtemp(prefix='vein-capture-')
-# Fixed-length placeholders keep the captures reproducible without hiding layout.
-NORMALIZED_TMP = '/tmp/vein-capture-00000000'
+TMP = '/tmp/vein-capture-00000000'
+shutil.rmtree(TMP, ignore_errors=True)
+os.makedirs(TMP, exist_ok=True)
+# Fixed path keeps the captures reproducible without hiding layout.
+NORMALIZED_TMP = TMP
 
 class Screen:
     def __init__(self, cols, rows):
@@ -285,7 +287,7 @@ def normalize(text):
 def save(name, screen):
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, name), 'w', encoding='utf-8') as f:
-        f.write(normalize(screen.text()) + '\n')
+        f.write(normalize(screen.text()).rstrip('\n') + '\n')
     print('wrote', name)
 
 def make_env(tag, extra=None):
@@ -464,6 +466,49 @@ s.finish()
 s = Session([sample], cols=40, rows=10, env=make_env('basic'))
 s.drain(0.7)
 save('15-basic-mode.txt', s.screen)
+cleanup(s)
+
+# 16-19 Options: appearance, behavior, keyboard and a keybinding conflict
+s = Session([sample], env=make_env('settings'))
+s.drain(0.7)
+s.send(b'\x10options\r', 0.6)
+save('16-options-appearance.txt', s.screen)
+s.send(b'\t', 0.4)
+save('17-options-behavior.txt', s.screen)
+s.send(b'\t', 0.4)
+save('18-options-keyboard.txt', s.screen)
+s.send(b'\r', 0.4)
+s.send(b'\x07', 0.4)
+save('19-keybinding-conflict.txt', s.screen)
+s.send(b'\x1b', 0.2)
+s.send(b'\x1b', 0.2)
+cleanup(s)
+
+# 20 temporary footer message after saving
+msg = os.path.join(TMP, 'message.txt')
+open(msg, 'w').write('alpha\n')
+s = Session([msg], env=make_env('message'))
+s.drain(0.7)
+s.send('X', 0.2)
+s.send(b'\x13', 0.5)
+s.send(b'Y', 0.5)
+save('20-footer-message.txt', s.screen)
+time.sleep(3.6)
+s.drain(0.3)
+save('22-footer-restored.txt', s.screen)
+s.send(b'\x11', 0.2)
+cleanup(s)
+
+# 21 narrow save review with two footer rows
+narrow = os.path.join(TMP, 'narrow.txt')
+open(narrow, 'w').write('alpha\nbeta\ngamma\n')
+s = Session([narrow], cols=48, rows=16, env=make_env('narrow'))
+s.drain(0.7)
+s.send('X', 0.2)
+s.send(b'\x13', 0.5)
+save('21-save-review-narrow.txt', s.screen)
+s.send(b'N', 0.2)
+s.send(b'\x1b', 0.2)
 cleanup(s)
 
 shutil.rmtree(TMP, ignore_errors=True)

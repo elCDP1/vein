@@ -49,7 +49,7 @@ pub fn command_defs() -> Vec<CommandDef> {
         CommandDef { id: 23u32, slug: "move_line_down", title: "Move line down", hint: "move the current line or selection down", group: "Edit", default_shortcut: "Alt+Down" },
         CommandDef { id: 24u32, slug: "terminal", title: "Terminal", hint: "open or focus the terminal panel", group: "View", default_shortcut: "Ctrl+T" },
         CommandDef { id: 25u32, slug: "commands", title: "Commands", hint: "search and run commands", group: "View", default_shortcut: "Ctrl+P" },
-        CommandDef { id: 26u32, slug: "settings", title: "Settings", hint: "appearance, behavior and keybindings", group: "View", default_shortcut: "" },
+        CommandDef { id: 26u32, slug: "settings", title: "Options", hint: "appearance, behavior and keybindings", group: "View", default_shortcut: "Ctrl+O" },
     ]
     defs
 }
@@ -252,7 +252,7 @@ pub fn parse_chord(text: str) -> Result<tui.KeyChord, str> {
             if printable {
                 return Result.Err { error: "printable shortcuts need Ctrl, Alt or Shift" }
             }
-            if !fkey && code != terminal.KEY_TAB {
+            if !fkey && code != terminal.KEY_TAB && code != terminal.KEY_ENTER {
                 return Result.Err { error: "navigation shortcuts need Ctrl, Alt or Shift" }
             }
         }
@@ -385,7 +385,7 @@ pub fn shortcut_from_event(ev: terminal.Event) -> Option<str> {
         if base == 0u8 && printable {
             return Option<str>.None
         }
-        if base == 0u8 && !fkey {
+        if base == 0u8 && !fkey && kc != terminal.KEY_ENTER {
             return Option<str>.None
         }
         match key_name(kc) {
