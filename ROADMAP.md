@@ -166,6 +166,12 @@ per-hunk save selection, side-by-side diff. No tag or release is published yet.
   restoring individual or all defaults.
 - Startup applies the persisted accent; the Linux PTY suite passes 420 checks
   after fixing the harness drain timing.
+- Accent fallback uses the active theme accent when unset (Blood Dark keeps
+  `#FF6E87`, Paper Light keeps `#B3264A`) and never writes an accidental
+  override. Dark and light preset variants meet 4.5:1 WCAG contrast, follow
+  theme changes, and custom colors with insufficient contrast are rejected;
+  stored custom colors that become unreadable fall back without losing the
+  preference.
 
 Not in 0.7.0-alpha: the full Appearance > Customize colors editor with
 per-element overrides and `theme-overrides.toml`; `colors.toml` remains the

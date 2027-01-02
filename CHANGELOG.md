@@ -42,6 +42,15 @@ release has been published for this version.
 
 ### Fixed
 
+- Accent fallback: an absent `accent` now uses the active theme accent (`Blood
+  Dark` keeps `#FF6E87`, `Paper Light` keeps `#B3264A`) instead of defaulting
+  to the dark theme rose. Saving an unrelated setting does not add an accent
+  override when the user has not chosen one.
+- Accent contrast: presets have dark and light variants that meet 4.5:1 WCAG
+  contrast on both theme backgrounds and follow theme changes. Custom
+  `#RRGGBB` values with insufficient contrast are rejected with a message, and
+  a stored custom color that becomes unreadable on another theme falls back to
+  that theme accent while the preference stays stored.
 - PTY harness drained with a non-blocking descriptor and a monotonic deadline,
   eliminating the multi-second waits that hid transient messages and stalled
   the suite.
