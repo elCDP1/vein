@@ -295,3 +295,33 @@ test "review_before_save and wrap load and survive theme save" {
     }
     }
 }
+
+test "keyboard bindings and legacy settings slug persist" {
+    provide { std.sys.Host, std.os.Libc } {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    let id: u32 = command_defs()[0].id
+    match keymap_set(mut a.keys, id, "Enter") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-config-keys")?
+    defer td.close_quiet()
+    let dir: str = std.path.join(td.path(), "config")
+    std.os.mkdir_all(dir)?
+    match save_settings_in(dir, App.export_settings(a)) {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.toml"))?
+    assert text.contains("= \"Enter\"")
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => assert keymap_shortcut(cfg.keys, id) == "Enter",
+        Result.Err { .. } => assert false,
+    }
+    cfg_write(std.path.join(dir, "settings.toml"), "[keys]\nsettings = \"Ctrl+Alt+O\"\n")
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => assert keymap_shortcut(cfg.keys, 26u32) == "Ctrl+Alt+O",
+        Result.Err { .. } => assert false,
+    }
+    }
+}

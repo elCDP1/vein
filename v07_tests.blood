@@ -97,3 +97,64 @@ test "Commands shows rebound and unbound shortcuts and still runs Options" {
     assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
     assert a.mode is Mode.Settings
 }
+
+test "Keyboard captures Enter, rejects printable and restores defaults" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut a)
+    a.settings_section = 2u8
+    a.settings_index = 0u64
+    let first: CommandDef = command_defs()[0]
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_capture == first.id
+    let assigned: Effect = v7_press(mut a, terminal.KEY_ENTER, 0u8)
+    assert assigned == Effect.SaveSettings || assigned == Effect.Redraw
+    assert keymap_shortcut(a.keys, first.id) == "Enter"
+    a.mouse = false
+    a.wrap = true
+
+    a.settings_index = 1u64
+    let second: CommandDef = command_defs()[1]
+    let before: str = keymap_shortcut(a.keys, second.id)
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_capture == second.id
+    assert v7_press(mut a, 'x', 0u8) == Effect.Redraw
+    assert a.settings_capture == second.id
+    assert keymap_shortcut(a.keys, second.id) == before
+    assert std.text.contains(a.settings_note, "Shortcut needs")
+    assert v7_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+
+    a.settings_index = command_count()
+    let restored: Effect = v7_press(mut a, terminal.KEY_ENTER, 0u8)
+    assert restored == Effect.SaveSettings || restored == Effect.Redraw
+    let defs: Vec<CommandDef> = command_defs()
+    let defaults: Vec<KeyBinding> = default_keymap()
+    let same: bool = a.keys.len() == defaults.len()
+    for i in 0..defs.len() {
+        if keymap_shortcut(a.keys, defs[i].id) != keymap_shortcut(defaults, defs[i].id) {
+            same = false
+        }
+    }
+    assert same
+    assert !a.mouse
+    assert a.wrap
+}
+
+test "Keyboard unbind and restore individual default" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut a)
+    a.settings_section = 2u8
+    a.settings_index = 0u64
+    let first: CommandDef = command_defs()[0]
+    match keymap_set(mut a.keys, first.id, "Ctrl+Alt+X") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    assert keymap_shortcut(a.keys, first.id) == "Ctrl+Alt+X"
+    let deleted: Effect = v7_press(mut a, terminal.KEY_DELETE, 0u8)
+    assert deleted == Effect.SaveSettings || deleted == Effect.Redraw
+    assert keymap_shortcut(a.keys, first.id) == ""
+    assert std.text.contains(a.settings_note, "Shortcut removed")
+    let restored: Effect = v7_press(mut a, 'r', 0u8)
+    assert restored == Effect.SaveSettings || restored == Effect.Redraw
+    assert keymap_shortcut(a.keys, first.id) == first.default_shortcut
+}

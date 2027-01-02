@@ -969,20 +969,6 @@ pub fn App.find_status(a: App) -> str {
 }
 
 
-pub fn App.commands() -> Vec<tui.CommandSpec> {
-    let defs: Vec<CommandDef> = command_defs()
-    let specs: Vec<tui.CommandSpec> = Vec.with_capacity<tui.CommandSpec>(defs.len())
-    for i in 0..defs.len() {
-        specs.push(tui.CommandSpec {
-            id: defs[i].id,
-            title: defs[i].title.clone(),
-            hint: defs[i].hint.clone(),
-            shortcut: defs[i].default_shortcut.clone(),
-            group: defs[i].group.clone(),
-        })
-    }
-    specs
-}
 
 priv fn App.palette_filter(mut a: App, keep_id: u32) {
     let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
