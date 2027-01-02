@@ -207,3 +207,13 @@ test "Options accent presets custom validation and theme fallback" {
     assert a.accent == "#123456"
     assert App.active_theme_def(a).interface.accent == Rgb.new(0x12u8, 0x34u8, 0x56u8)
 }
+
+test "set_accent empty falls back to the active theme accent" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.set_accent(mut a, "#123456")
+    assert a.accent == "#123456"
+    assert App.accent_value(a) == "#123456"
+    App.set_accent(mut a, "")
+    assert a.accent == ""
+    assert App.accent_value(a) == rgb_hex(App.active_theme_def(a).interface.accent)
+}

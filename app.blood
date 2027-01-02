@@ -691,6 +691,13 @@ pub fn App.set_wrap(mut a: App, on: bool) {
     }
 }
 
+/// Applies the persisted accent preference. An empty string means "use the
+/// active theme accent", which is also how configs written before accent
+/// existed are interpreted.
+pub fn App.set_accent(mut a: App, value: str) {
+    a.accent = value.clone()
+}
+
 priv fn App.open_themes(mut a: App) {
     a.mode = Mode.Themes
     a.theme_selection = a.theme_index

@@ -2117,6 +2117,33 @@ sc = s.send(b'\x11', 0.4)
 code = s.finish()
 check('v6: modal mouse session exits clean', code == 0, code)
 
+# v0.7: startup applies the persisted accent, and absent accent falls back.
+v7accent_cfg = os.path.join(TMP, 'v7-accent-config')
+os.makedirs(v7accent_cfg, mode=0o700)
+v7accent_file = os.path.join(TMP, 'v7-accent.txt')
+open(v7accent_file, 'wb').write(b'alpha\n')
+with open(os.path.join(v7accent_cfg, 'settings.toml'), 'w') as f:
+    f.write('theme = "Blood Dark"\naccent = "#123456"\n')
+s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7accent_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-accent-state')})
+sc = s.drain(1.0)
+raw = s.raw()
+check('v7: startup applies custom accent from settings', b'38;2;18;52;86' in raw and b'38;2;255;110;135' not in raw, (b'38;2;18;52;86' in raw, b'38;2;255;110;135' in raw))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('v7: accent session exits clean', code == 0, code)
+
+v7default_cfg = os.path.join(TMP, 'v7-default-accent-config')
+os.makedirs(v7default_cfg, mode=0o700)
+with open(os.path.join(v7default_cfg, 'settings.toml'), 'w') as f:
+    f.write('theme = "Blood Dark"\n')
+s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7default_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-default-accent-state')})
+sc = s.drain(1.0)
+raw = s.raw()
+check('v7: missing accent falls back to the default accent', b'38;2;255;110;135' in raw and b'38;2;18;52;86' not in raw, (b'38;2;255;110;135' in raw, b'38;2;18;52;86' in raw))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('v7: default accent session exits clean', code == 0, code)
+
 # CLI flags
 ver_out = subprocess.check_output([BIN, '--version'], text=True).strip()
 check('cli: --version prints 0.6.0-alpha', ver_out == 'vein 0.6.0-alpha', ver_out)
