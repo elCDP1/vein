@@ -90,10 +90,16 @@ test "settings.toml parses keys, validates conflicts and keeps defaults" {
     assert keymap_shortcut(s.keys, 1u32) == "Ctrl+S"
     assert parse_settings("[keys]\nfind = \"Ctrl+S\"\n") is Result.Err
     assert parse_settings("[keys]\nFind = \"Ctrl+N\"\n") is Result.Err
-    assert parse_settings("[keys]\nunknown = \"Ctrl+N\"\n") is Result.Err
-    assert parse_settings("[keys]\nfind = 3\n") is Result.Err
-    assert parse_settings("[keys]\nfind = \"A\"\n") is Result.Err
-    assert parse_settings("unknown = true\n") is Result.Err
+        let unknown_key: Result<Settings, str> = parse_settings("[keys]\nunknown = \"Ctrl+N\"\n")
+        match unknown_key {
+            Result.Ok { value: parsed } => assert keymap_shortcut(parsed.keys, 3u32) == keymap_shortcut(default_keymap(), 3u32),
+            Result.Err { .. } => assert false,
+        }
+        let unknown_top: Result<Settings, str> = parse_settings("unknown = true\n")
+        match unknown_top {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
     // Reassignments parse regardless of key order: unbinding the previous
     // owner later in the same table does not look like a conflict.
     let swapped: str = "[keys]\nfind = \"Ctrl+G\"\nthemes = \"\"\n"

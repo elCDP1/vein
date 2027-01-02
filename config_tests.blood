@@ -65,6 +65,11 @@ test "invalid config returns an error and does not fall back silently" {
     }
     cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Blood Dark\"\nunknown = 1\n")
     match load_config_in(dir) {
+        Result.Ok { value: cfg } => assert cfg.theme == "Blood Dark",
+        Result.Err { .. } => assert false,
+    }
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Blood Dark\"\nbroken = \n")
+    match load_config_in(dir) {
         Result.Ok { .. } => assert false,
         Result.Err { .. } => assert true,
     }
@@ -152,12 +157,24 @@ test "save_theme writes atomically with private modes and keeps depth" {
     assert text.contains("depth = \"auto\"")
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
     assert entries.len() == 1u64
-    // Invalid existing settings must not be overwritten.
-    cfg_write(path, "theme = \"Blood Dark\"\nunknown = 2\n")
+    // Unknown keys and comments are preserved; only valid TOML is rewritten.
+    cfg_write(path, "# keep this comment\ntheme = \"Blood Dark\"\nunknown = 2\nfuture_option = 1\n\n[keys]\nsave = \"Ctrl+W\"\nunknown_cmd = \"Ctrl+X\"\n")
     match save_theme_in(dir, "Blood Dark") {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
+    let preserved: str = std.sys.Fs.read_text(path)?
+    assert preserved.contains("# keep this comment")
+    assert preserved.contains("unknown = 2")
+    assert preserved.contains("future_option = 1")
+    assert preserved.contains("save = \"Ctrl+W\"")
+    assert preserved.contains("unknown_cmd = \"Ctrl+X\"")
+    cfg_write(path, "theme = \"Blood Dark\"\nbroken = \n")
+    match save_theme_in(dir, "Paper Light") {
         Result.Ok { .. } => assert false,
         Result.Err { .. } => assert true,
     }
+    assert std.sys.Fs.read_text(path)? == "theme = \"Blood Dark\"\nbroken = \n"
     cfg_write(path, "theme = \"Blood Dark\"\ndepth = \"c16\"\n")
     match save_theme_in(dir, "Paper Light") {
         Result.Ok { .. } => (),

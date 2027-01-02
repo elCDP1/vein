@@ -218,6 +218,328 @@ priv fn validate_theme_name(name: str) -> Result<(), str> {
     Result.Ok { value: () }
 }
 
+fn is_table_header_line(line: str) -> bool {
+    let t: str = std.text.trim(line)
+    if t.len() == 0u64 {
+        return false
+    }
+    t.byte(0u64) == 91u8
+}
+
+fn assignment_key(line: str) -> Option<str> {
+    let t: str = std.text.trim(line)
+    if t.len() == 0u64 {
+        return Option<str>.None
+    }
+    let first: u8 = t.byte(0u64)
+    if first == 35u8 || first == 91u8 {
+        return Option<str>.None
+    }
+    let parts: Vec<str> = std.text.splitn(line, "=", 2u64)
+    if parts.len() < 2u64 {
+        return Option<str>.None
+    }
+    let key: str = std.text.trim(parts[0])
+    if key.len() == 0u64 {
+        return Option<str>.None
+    }
+    Option<str>.Some { value: key }
+}
+
+fn split_inline_comment(line: str) -> (str, str) {
+    let bytes: [u8] = line
+    let code: std.text.Builder = std.text.Builder.new()
+    let comment: std.text.Builder = std.text.Builder.new()
+    let i: u64 = 0u64
+    let quote: u8 = 0u8
+    let escape: bool = false
+    let stopped: bool = false
+    while i < bytes.len && !stopped {
+        let c: u8 = bytes[i]
+        if escape {
+            code.push_byte(c)
+            escape = false
+            i += 1u64
+            continue
+        }
+        if quote == 34u8 && c == 92u8 {
+            code.push_byte(c)
+            escape = true
+            i += 1u64
+            continue
+        }
+        if c == 34u8 || c == 39u8 {
+            if quote == 0u8 {
+                quote = c
+            } else if quote == c {
+                quote = 0u8
+            }
+            code.push_byte(c)
+            i += 1u64
+            continue
+        }
+        if c == 35u8 && quote == 0u8 {
+            comment.push_byte(c)
+            i += 1u64
+            while i < bytes.len {
+                comment.push_byte(bytes[i])
+                i += 1u64
+            }
+            stopped = true
+            continue
+        }
+        code.push_byte(c)
+        i += 1u64
+    }
+    (code.to_str(), comment.to_str())
+}
+
+fn replace_assignment_value(line: str, value: str) -> str {
+    let (code, comment) = split_inline_comment(line)
+    let parts: Vec<str> = std.text.splitn(code, "=", 2u64)
+    if parts.len() < 2u64 {
+        return line.clone()
+    }
+    let left: str = std.text.trim_end(parts[0])
+    let suffix: str = if comment.len() > 0u64 { " ${comment}" } else { "" }
+    "${left} = ${value}${suffix}"
+}
+
+fn is_known_top_key(key: str) -> bool {
+    key == "theme" || key == "depth" || key == "mouse" || key == "review_before_save" || key == "wrap"
+}
+
+fn is_known_slug(slug: str) -> bool {
+    match command_id_for_slug(slug) {
+        Option.Some { .. } => true,
+        Option.None => false,
+    }
+}
+
+fn command_index_for_slug(slug: str) -> Option<u64> {
+    let defs: Vec<CommandDef> = command_defs()
+    for i in 0..defs.len() {
+        if defs[i].slug == slug {
+            return Option<u64>.Some { value: i }
+        }
+    }
+    Option<u64>.None
+}
+
+fn snapshot_shortcut(snapshot: Settings, slug: str) -> str {
+    match command_id_for_slug(slug) {
+        Option.Some { value: id } => keymap_shortcut(snapshot.keys, id),
+        Option.None => "",
+    }
+}
+
+fn top_value(snapshot: Settings, key: str) -> str {
+    match key {
+        "theme" => "\"${snapshot.theme}\"",
+        "depth" => "\"${snapshot.depth}\"",
+        "mouse" => if snapshot.mouse { "true" } else { "false" },
+        "review_before_save" => if snapshot.review_before_save { "true" } else { "false" },
+        "wrap" => if snapshot.wrap { "true" } else { "false" },
+        _ => "\"\"",
+    }
+}
+
+fn missing_top_lines(snapshot: Settings, present: Vec<bool>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity<str>(5)
+    if present.len() < 5u64 || !present[0] {
+        out.push("theme = \"${snapshot.theme}\"")
+    }
+    if present.len() < 5u64 || !present[1] {
+        out.push("depth = \"${snapshot.depth}\"")
+    }
+    if present.len() < 5u64 || !present[2] {
+        out.push(if snapshot.mouse { "mouse = true" } else { "mouse = false" })
+    }
+    if present.len() < 5u64 || !present[3] {
+        out.push(if snapshot.review_before_save { "review_before_save = true" } else { "review_before_save = false" })
+    }
+    if present.len() < 5u64 || !present[4] {
+        out.push(if snapshot.wrap { "wrap = true" } else { "wrap = false" })
+    }
+    out
+}
+
+fn missing_key_lines(snapshot: Settings, added: Vec<bool>) -> Vec<str> {
+    let defs: Vec<CommandDef> = command_defs()
+    let out: Vec<str> = Vec.with_capacity<str>(defs.len())
+    for k in 0..defs.len() {
+        if k < added.len() && !added[k] {
+            let shortcut: str = snapshot_shortcut(snapshot, defs[k].slug)
+            out.push("${defs[k].slug} = \"${shortcut}\"")
+        }
+    }
+    out
+}
+
+fn merge_settings_text(current: str, snapshot: Settings) -> Result<str, str> {
+    let lines: Vec<str> = std.text.lines(current)
+    let defs: Vec<CommandDef> = command_defs()
+    let added: Vec<bool> = Vec.with_capacity<bool>(defs.len())
+    for _ in 0..defs.len() {
+        added.push(false)
+    }
+    let first_table: i64 = -1i64
+    let idx: u64 = 0u64
+    while idx < lines.len() {
+        if is_table_header_line(lines[idx]) {
+            first_table = idx.to_i64()
+            break
+        }
+        idx += 1u64
+    }
+    let present: Vec<bool> = Vec.with_capacity<bool>(5)
+    for _ in 0..5u64 {
+        present.push(false)
+    }
+    let scan: u64 = 0u64
+    while scan < lines.len() && (first_table < 0i64 || scan.to_i64() < first_table) {
+        match assignment_key(lines[scan]) {
+            Option.Some { value: key } => {
+                if key == "theme" {
+                    present[0] = true
+                } else if key == "depth" {
+                    present[1] = true
+                } else if key == "mouse" {
+                    present[2] = true
+                } else if key == "review_before_save" {
+                    present[3] = true
+                } else if key == "wrap" {
+                    present[4] = true
+                }
+            },
+            Option.None => (),
+        }
+        scan += 1u64
+    }
+    let missing_top: Vec<str> = missing_top_lines(snapshot, present)
+    let out: Vec<str> = Vec.with_capacity<str>(lines.len() + missing_top.len() + 32u64)
+    let inserted_top: bool = false
+    let in_keys: bool = false
+    let keys_header: bool = false
+    let saw_keys: bool = false
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line: str = lines[i].clone()
+        if is_table_header_line(line) {
+            let t: str = std.text.trim(line)
+            if t == "[keys]" {
+                in_keys = true
+                keys_header = true
+                saw_keys = true
+            } else {
+                if in_keys {
+                    let missing: Vec<str> = missing_key_lines(snapshot, added)
+                    if missing.len() > 0u64 {
+                        if keys_header {
+                            for k in 0..missing.len() {
+                                out.push(missing[k].clone())
+                            }
+                        } else {
+                            out.push("[keys]")
+                            for k in 0..missing.len() {
+                                out.push(missing[k].clone())
+                            }
+                        }
+                    }
+                    keys_header = false
+                }
+                in_keys = false
+            }
+            if !inserted_top && first_table >= 0i64 && i.to_i64() == first_table {
+                for k in 0..missing_top.len() {
+                    out.push(missing_top[k].clone())
+                }
+                inserted_top = true
+            }
+            out.push(line)
+            i += 1u64
+            continue
+        }
+        if in_keys {
+            let handled: bool = false
+            match assignment_key(line) {
+                Option.Some { value: slug } => {
+                    if is_known_slug(slug) {
+                        match command_index_for_slug(slug) {
+                            Option.Some { value: d } => {
+                                if d < added.len() {
+                                    added[d] = true
+                                }
+                            },
+                            Option.None => (),
+                        }
+                        let shortcut: str = snapshot_shortcut(snapshot, slug)
+                        out.push(replace_assignment_value(line, "\"${shortcut}\""))
+                        handled = true
+                    }
+                },
+                Option.None => (),
+            }
+            if !handled {
+                out.push(line)
+            }
+            i += 1u64
+            continue
+        }
+        let replaced_top: bool = false
+        match assignment_key(line) {
+            Option.Some { value: key } => {
+                if is_known_top_key(key) {
+                    out.push(replace_assignment_value(line, top_value(snapshot, key)))
+                    replaced_top = true
+                }
+            },
+            Option.None => (),
+        }
+        if replaced_top {
+            i += 1u64
+            continue
+        }
+        out.push(line)
+        i += 1u64
+    }
+    if in_keys {
+        let missing: Vec<str> = missing_key_lines(snapshot, added)
+        if missing.len() > 0u64 {
+            if keys_header {
+                for k in 0..missing.len() {
+                    out.push(missing[k].clone())
+                }
+            } else {
+                out.push("[keys]")
+                for k in 0..missing.len() {
+                    out.push(missing[k].clone())
+                }
+            }
+        }
+        keys_header = false
+    }
+    if !inserted_top {
+        for k in 0..missing_top.len() {
+            out.push(missing_top[k].clone())
+        }
+        inserted_top = true
+    }
+    if !saw_keys {
+        let missing: Vec<str> = missing_key_lines(snapshot, added)
+        if missing.len() > 0u64 {
+            out.push("[keys]")
+            for k in 0..missing.len() {
+                out.push(missing[k].clone())
+            }
+        }
+    }
+    let body: str = std.text.join(out, "\n")
+    let result: std.text.Builder = std.text.Builder.from_str(body)
+    result.push_str("\n")
+    Result.Ok { value: result.to_str() }
+}
+
 /// Persists a complete settings snapshot atomically with mode 0600 inside a
 /// 0700 directory. The generated document is validated before any write and
 /// symlinked config paths are rejected.
@@ -229,7 +551,21 @@ pub fn save_settings_in(dir: str, snapshot: Settings) -> Result<(), str> needs {
         Result.Ok { .. } => (),
         Result.Err { error } => return Result.Err { error },
     }
-    let data: str = settings_text(snapshot.theme, snapshot.depth, snapshot.mouse, snapshot.review_before_save, snapshot.wrap, snapshot.keys)
+    let settings_path: str = std.path.join(dir, "settings.toml")
+    let existing: Option<str> = match read_config_file(settings_path, SETTINGS_LIMIT, "settings.toml") {
+        Result.Ok { value } => value,
+        Result.Err { error } => return Result.Err { error },
+    }
+    let data: str = match existing {
+        Option.Some { value: text } => match parse_settings(text) {
+            Result.Ok { .. } => match merge_settings_text(text, snapshot) {
+                Result.Ok { value: merged } => merged,
+                Result.Err { error } => return Result.Err { error },
+            },
+            Result.Err { error } => return Result.Err { error },
+        },
+        Option.None => settings_text(snapshot.theme, snapshot.depth, snapshot.mouse, snapshot.review_before_save, snapshot.wrap, snapshot.keys),
+    }
     match parse_settings(data) {
         Result.Ok { .. } => (),
         Result.Err { error } => return Result.Err { error },
@@ -273,7 +609,7 @@ pub fn save_settings_in(dir: str, snapshot: Settings) -> Result<(), str> needs {
     }
     let target: str = "settings.toml"
     let target_raw: [u8] = target
-    let existing: bool = try {
+    let target_regular: bool = try {
         let st: std.sys.Stat = std.sys.Fs.lstat(settings_path)?
         if st.kind is std.sys.FileKind.Symlink {
             return Result.Err { error: "settings.toml: symlinks are not allowed" }
@@ -288,7 +624,7 @@ pub fn save_settings_in(dir: str, snapshot: Settings) -> Result<(), str> needs {
             }
         },
     }
-    let _ = existing
+    let _ = target_regular
     let bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len)
     bytes.push_str(data)
     let pid: u32 = std.os.current_pid()

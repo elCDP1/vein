@@ -431,7 +431,7 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                                     seen.push(slug.clone())
                                     let id: u32 = match command_id_for_slug(slug) {
                                         Option.Some { value: found } => found,
-                                        Option.None => return Result.Err { error: "settings.toml: unknown command `[keys].${slug}`" },
+                                        Option.None => continue,
                                     }
                                     match key_entries[j].value {
                                         toml.Value.Str { v } => {
@@ -471,7 +471,7 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                             _ => return Result.Err { error: "settings.toml: `keys` must be a table" },
                         }
                     }
-                    _ => return Result.Err { error: "settings.toml: unknown key `${key}`" },
+                    _ => (),
                 }
             }
         }

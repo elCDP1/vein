@@ -76,11 +76,10 @@ test "settings.toml parses defaults and rejects unknown keys and depths" {
         }
         Result.Err { .. } => assert false,
     }
-    let bads: [str; 5] = [
+    let bads: [str; 4] = [
         "theme = 1\n",
         "depth = \"16\"\n",
         "theme = \"\"\n",
-        "unknown = \"x\"\n",
         "theme = \n",
     ]
     for i in 0..bads.len() {
@@ -90,6 +89,11 @@ test "settings.toml parses defaults and rejects unknown keys and depths" {
             Result.Err { .. } => true,
         }
         assert failed
+    let unknown: Result<Settings, str> = parse_settings("unknown = \"x\"\n")
+    match unknown {
+        Result.Ok { .. } => (),
+        Result.Err { .. } => assert false,
+    }
     }
 }
 
