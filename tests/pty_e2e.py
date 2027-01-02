@@ -1702,7 +1702,7 @@ check('display: palette lists first page of commands at 80x24', all(c in sc.text
 check('display: palette shows descriptions and shortcuts', 'save file' in sc.text() and 'reload colors.toml and settings.toml' in sc.text() and 'Ctrl+S' in sc.text() and 'Ctrl+R' in sc.text(), repr(sc.text()[-800:]))
 check('display: palette reserves rows for scroll indicators', 'more above' not in sc.text() and 'more below' in sc.text(), repr(sc.text()[-500:]))
 sc = s.send(b'\x1b[A', 0.7)
-check('display: palette scrolls to new commands', 'Settings' in sc.text() and 'Commands' in sc.text() and 'Terminal' in sc.text() and 'more below' not in sc.text(), repr(sc.text()[-700:]))
+check('display: palette scrolls to new commands', 'Options' in sc.text() and 'Commands' in sc.text() and 'Terminal' in sc.text() and 'more below' not in sc.text(), repr(sc.text()[-700:]))
 s.send(b'\x1b', 0.3)
 s.send(b'\x11', 0.4)
 code = s.finish()
@@ -1894,6 +1894,12 @@ s.send(b'\x11', 0.3)
 code = s.finish()
 check('usability: session exits clean', code == 0, code)
 
+def _stat_fields(pid):
+    data = open(f'/proc/{pid}/stat').read()
+    rp = data.rfind(')')
+    rest = data[rp + 2:].split()
+    return int(data[:data.index(' ')]), rest[0], int(rest[1])
+
 def _children(pid):
     out = []
     for st in glob.glob('/proc/[0-9]*/stat'):
@@ -1901,7 +1907,11 @@ def _children(pid):
             parts = open(st).read().split()
         except OSError:
             continue
-        if len(parts) > 3 and int(parts[3]) == pid:
+        try:
+            ppid = int(_stat_fields(int(parts[0]))[2])
+        except (ValueError, IndexError, OSError):
+            continue
+        if ppid == pid:
             out.append(int(parts[0]))
     return out
 
@@ -1918,9 +1928,8 @@ def _descendants(pid):
 
 def _is_zombie(pid):
     try:
-        parts = open(f'/proc/{pid}/stat').read().split()
-        return len(parts) > 3 and parts[2] == 'Z'
-    except OSError:
+        return _stat_fields(pid)[1] == 'Z'
+    except (OSError, ValueError, IndexError):
         return False
 
 # Integrated terminal panel on Linux
@@ -1995,9 +2004,9 @@ sc = s.send(b'\x13', 0.4)
 check('v6: Ctrl+S opens Review changes', 'Review changes' in sc.text() and 'Y Save' in sc.text() and 'N Cancel' in sc.text(), repr(sc.text()[-500:]))
 sc = s.send('Y', 0.5)
 check('v6: save shows Saved in the footer', 'Saved' in sc.row(23) and 'Ctrl+S' not in sc.row(23), repr(sc.row(23)))
-sc = s.drain(1.2)
+sc = s.drain(0.7)
 check('v6: Saved stays before its deadline', 'Saved' in sc.row(23), repr(sc.row(23)))
-sc = s.drain(2.2)
+sc = s.drain(1.2)
 check('v6: Saved expires and restores the shortcuts', 'Saved' not in sc.row(23) and 'Ctrl+S' in sc.row(23) and 'Save' in sc.row(23), repr(sc.row(23)))
 sc = s.send('Y', 0.4)
 sc = s.send(b'\x13', 0.4)
@@ -2039,8 +2048,8 @@ v6f = os.path.join(TMP, 'v6-settings.txt')
 open(v6f, 'wb').write(b'hello\n')
 s = Session([v6f], env=v6env)
 sc = s.drain(0.7)
-sc = s.send(b'\x10settings\r', 0.6)
-check('v6: Commands menu opens Settings', 'Settings' in sc.text() and 'Appearance' in sc.text() and 'Behavior' in sc.text() and 'Keyboard' in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'\x10options\r', 0.6)
+check('v6: Commands menu opens Options', 'Options' in sc.text() and 'Appearance' in sc.text() and 'Behavior' in sc.text() and 'Keyboard' in sc.text(), repr(sc.text()[-700:]))
 sc = s.send(b'\t', 0.4)
 check('v6: Tab switches Settings section', 'Behavior' in sc.text() and 'Mouse' in sc.text(), repr(sc.text()[-500:]))
 sc = s.send(b'\r', 0.5)
@@ -2071,7 +2080,7 @@ sc = s.drain(0.7)
 sc = s.send(b'\x10', 0.5)
 check('v6: Commands menu shows the configured shortcut', 'Ctrl+G' in sc.text() and 'Save' in sc.text(), repr(sc.text()[-700:]))
 sc = s.send(b'\x1b', 0.3)
-sc = s.send(b'\x10settings\r', 0.5)
+sc = s.send(b'\x10options\r', 0.5)
 sc = s.send(b'\t\t', 0.5)
 sc = s.send(b'\x1b[F', 0.4)
 sc = s.send(b'\r', 0.5)
