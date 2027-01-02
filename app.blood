@@ -34,7 +34,7 @@ pub enum Mode {
 pub const VERSION: str = "0.6.0-alpha"
 
 /// Footer confirmations stay visible for three seconds.
-pub const MESSAGE_OK_NS: u64 = 3000000000u64
+pub const MESSAGE_OK_NS: u64 = 1500000000u64
 /// Recoverable errors and warnings stay visible for five seconds.
 pub const MESSAGE_ERROR_NS: u64 = 5000000000u64
 

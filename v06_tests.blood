@@ -144,6 +144,15 @@ test "transient footer messages expire and restore contextual hints" {
     assert App.message_deadline(a) == 0u64
     assert !App.expire_message(mut a, 999999999999u64)
     assert a.message.starts_with("Recovery unavailable")
+
+    App.clear_message(mut a)
+    App.set_clock(mut a, 0u64)
+    App.flash_message(mut a, "Boundary", false)
+    assert a.message_until == 1500000000u64
+    assert !App.expire_message(mut a, 1499999999u64)
+    assert a.message == "Boundary"
+    assert App.expire_message(mut a, 1500000000u64)
+    assert a.message == ""
 }
 
 test "save confirmation is transient and persistent warnings stay" {
