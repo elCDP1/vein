@@ -174,13 +174,13 @@ test "save confirmation is transient and persistent warnings stay" {
 test "settings command menu opens sections and changes persist as an effect" {
     let a: App = App.new("f.txt", "hello", 80u64, 24u64)
     assert v6_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
-    for ch in "settings".chars() {
+    for ch in "options".chars() {
         assert v6_press(mut a, ch, 0u8) == Effect.Redraw
     }
     assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
     assert a.mode is Mode.Settings
     let app = v6_draw(a, 80u64, 24u64)
-    assert app.contains("Settings")
+    assert app.contains("Options")
     assert app.contains("Appearance")
     assert app.contains("Behavior")
     assert app.contains("Keyboard")
@@ -408,7 +408,7 @@ test "wider diff dialog keeps actions and adapts to width, height and resize" {
     App.set_disk_state(mut narrow, true, long_old)
     App.show_save_review(mut narrow)
     let narrow_app = v6_draw(narrow, 80u64, 24u64)
-    assert !narrow_app.contains("NEW")
+    assert narrow_app.contains("NEW")
 
     // Low height stays inside the screen and still shows the actions.
     let low: App = App.new("f.txt", "old\n", 50u64, 10u64)
@@ -526,7 +526,7 @@ test "modal dialogs keep their own footer instead of duplicating the editor foot
     let s: App = App.new("f.txt", "hello", 80u64, 24u64)
     App.open_settings(mut s)
     let settings_app = v6_draw(s, 80u64, 24u64)
-    assert settings_app.contains("Settings")
+    assert settings_app.contains("Options")
     assert settings_app.contains("Esc Close")
     assert !settings_app.row(23).contains("Y Save and quit")
 
