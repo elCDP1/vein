@@ -51,7 +51,7 @@ jobs:
         if: github.ref == 'refs/heads/linux' || github.base_ref == 'linux'
         run: |
           blood build
-          test "$(./vein --version)" = "vein 0.6.0-alpha"
+          test "$(./vein --version)" = "vein 0.7.0-alpha"
           ./vein --help | grep -q "Usage: vein"
           python3 tests/pty_e2e.py ./vein
           python3 tests/capture_screens.py ./vein /tmp/vein-capture-check
