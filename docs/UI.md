@@ -69,7 +69,7 @@ Unsaved changes dialog:
 ## Contextual footer (v0.2)
 
 ```
- Edit           Ctrl+S Save   Ctrl+F Find   Ctrl+P Commands   Ctrl+Q Quit
+ Edit           Ctrl+S Save   Ctrl+F Find   Ctrl+Q Quit   Ctrl+P Commands   Ctrl+O Options
 ```
 
 In the palette:
@@ -254,9 +254,10 @@ $ █
 
 - Common editor base: `Ctrl+S` save, `Alt+S` save as, `Ctrl+Q` quit,
   `Ctrl+Z` undo, `Ctrl+Y` redo, `Ctrl+F` find, `Ctrl+P` palette (v0.2),
-  `Ctrl+G` theme panel, `Ctrl+R` reload colors (v0.3), `Ctrl+C`/`Ctrl+X`/
-  `Ctrl+V` copy/cut/paste and selection keys (v0.4), `F1` help and `Ctrl+T`
-  terminal panel (v0.5), arrows / `Home` / `End` / `Page Up` / `Page Down`.
+  `Ctrl+O` options (v0.7), `Ctrl+G` theme panel, `Ctrl+R` reload colors
+  (v0.3), `Ctrl+C`/`Ctrl+X`/`Ctrl+V` copy/cut/paste and selection keys
+  (v0.4), `F1` help and `Ctrl+T` terminal panel (v0.5), arrows / `Home` /
+  `End` / `Page Up` / `Page Down`.
 - `Ctrl+T` is used because it does not conflict with Vein's base shortcuts or
   the terminal flow control (`Ctrl+S`/`Ctrl+Q`). If tabs need it later, it
   changes and always stays in the palette. `Ctrl+C` never quits.
@@ -272,7 +273,8 @@ $ █
 
 - Minimum supported: 40 columns x 10 rows. Below that, show a warning and the
   editor in basic mode (no decorations), without losing data.
-- Below 60 columns: hide line numbers and shorten the footer (fewer hints).
+- Below 60 columns: hide line numbers; the five-action footer still fits and
+  omits unbound actions without cutting labels or adding a second row.
 - Below 30 rows: the layout does not change; only the text area shrinks.
 - Below 80 columns: the terminal panel goes below the editor (not beside it).
 - The palette and selector never exceed the available width or height; if the
@@ -316,15 +318,16 @@ $ █
   final newline and trailing spaces. Limits show `Cannot show accurate diff:`
   instead of a partial diff.
 - Dialogs have no extra blank lines (`gap: 0`); overlays stay compact.
-- Settings: `review_before_save = true` (default) and `wrap = false` besides
-  `theme`, `depth` and `mouse`; strict TOML validation remains.
+- Options: `review_before_save = true` (default) and `wrap = false` besides
+  `theme`, `depth`, `mouse` and `accent`; strict TOML validation remains.
+  Accent is optional and empty means the active theme accent.
 
 ## v0.6 interface additions
 
 - Footer messages are transient: normal messages (`Saved`, `Save cancelled`,
-  `Replace cancelled`) disappear after 3 s, while recoverable errors and
-  warnings (`Save failed`, `Settings not saved`, recovery problems) remain for
-  5 s. A new message replaces the previous text and restarts the timer. On
+  `Replace cancelled`) disappear after 1.5 s in v0.7 (3 s in v0.6), while
+  recoverable errors and warnings (`Save failed`, `Settings not saved`,
+  recovery problems) remain for 5 s. A new message replaces the previous text and restarts the timer. On
   expiry the contextual shortcuts return. Persistent integrity warnings
   (`message_until == 0`) never expire. Timing uses the monotonic clock and the
   existing event loop; the interface never blocks on a timer.
@@ -335,25 +338,60 @@ $ █
   60, 80 and 120 columns, and at low heights or after resize, content stays
   inside the screen and actions remain visible. Colors, borders, diff content,
   hunk navigation and the Myers algorithm are unchanged.
-- Modal dialogs draw their own footer: Help, Settings, Themes, Recovery, Palette,
-  review and external-change dialogs show their shortcuts inside the dialog.
+- Modal dialogs draw their own footer: Help, Options, Themes, Recovery,
+  Palette, review and external-change dialogs show their shortcuts inside the
+  dialog.
   The editor footer is suppressed for those modes so actions are not duplicated,
   while persistent messages still occupy the footer. Confirmations and text
   prompts keep their footer because their dialogs do not render one.
-- `Ctrl+P` opens the Commands menu; `Settings` is a first-class command with
-  three tabs: Appearance, Behavior and Keyboard. Appearance lists theme,
-  color depth and custom colors; Behavior lists mouse, wrap and review-before
-  save; Keyboard lists every command with its effective shortcut, default and
-  `unbound` state. `Enter` assigns, `Del` unbinds, `R` restores one default and
-  the final row restores all defaults. Tab switches sections and the dialog
-  footer shows the current action keys.
-- Shortcut capture accepts chords with Ctrl/Alt/Shift and function/special
-  keys, rejects bare printable keys and unsupported modifiers, and reports
+- `Ctrl+P` opens the Commands menu; `Options` is a first-class command and
+  `Ctrl+O` opens it directly. It has three tabs: Appearance, Behavior and
+  Keyboard. Appearance lists theme, color depth, accent and custom colors;
+  Behavior lists mouse, wrap and review-before save; Keyboard lists every
+  command with its effective shortcut, default and `unbound` state. `Enter`
+  assigns, `Del` unbinds, `R` restores one default and the final row restores
+  all defaults. Tab switches sections and the dialog footer shows the current
+  action keys.
+- Shortcut capture accepts chords with Ctrl/Alt/Shift, function/special keys,
+  `Enter` and `Tab`, rejects bare printable keys and unsupported modifiers,
+  and reports
   conflicts with `U Unbind other`, `S Swap` and `Esc Cancel`. Swapping or
   unbinding applies immediately and persists; an unbound action remains in
   Commands and Help.
 - Mouse wheel scrolls diff content and modal lists; clicks/hovers still work.
   With `mouse = false`, mouse events are ignored, including in dialogs.
-- Captures `16`–`22` in `docs/reports/screens/` show the Settings tabs, a
+- Captures `16`–`22` in `docs/reports/screens/` show the Options tabs, a
   keybinding conflict, a temporary footer message, a narrow save review with
   two footer rows and the restored shortcuts after expiry.
+
+## v0.7 interface additions
+
+- The editor footer is a fixed five-action bar: `Ctrl+S Save`, `Ctrl+F Find`,
+  `Ctrl+Q Quit`, `Ctrl+P Commands` and `Ctrl+O Options`. It uses effective
+  shortcuts, omits unbound actions and fits 40, 60, 80 and 120 columns without
+  cutting labels or adding an unnecessary second row. Modal footers are
+  unchanged.
+- `Options` replaces `Settings`; command 26 keeps the `settings` slug for
+  compatibility. `Ctrl+O` opens it from the editor and the palette, and it can
+  be rebound from Keyboard without collisions.
+- `settings.toml` saves preserve comments, unknown top-level keys, unknown
+  command slugs and customized shortcuts; invalid TOML is not overwritten
+  without confirmation. Replacement files are private (0600) and symlinks are
+  rejected.
+- Accent color in Appearance: presets plus strict `#RRGGBB`, Esc cancels,
+  applying saves, theme fallback when absent, and startup application. Theme
+  changes do not clear the preference. Each preset has a dark and a light
+  variant (the dark values keep `#FF6E87` first for Blood Dark) and follows
+  theme changes; Paper Light uses `#B3264A` when no preference is stored. A
+  custom color must keep 4.5:1 WCAG contrast on the active background and
+  selection or it is rejected with a message. A stored custom color that is
+  not readable on the new theme falls back to that theme accent while the
+  preference remains stored.
+- Transient messages last 1.5 s (errors 5 s); the boundary is tested, new
+  messages reset the deadline and expiry restores the footer shortcuts.
+- Diff review adds horizontal scrolling (`Left`/`Right`, `Home`/`End`),
+  hidden-text indicators, fixed line numbers and optional wrapping for long
+  lines, including tabs, CJK, emoji and external changes.
+- Keyboard capture accepts `Enter` and `Tab` and still rejects printable keys.
+  Startup applies the persisted accent; a missing accent falls back to the
+  active theme accent. The Linux PTY suite passes 420 checks.

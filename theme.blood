@@ -64,6 +64,29 @@ fn hex_byte(hi: i32, lo: i32) -> u8 {
     (hi * 16i32 + lo).to_u8()
 }
 
+/// Formats an RGB triple as `#RRGGBB`.
+pub fn rgb_hex(c: Rgb) -> str {
+    let digits: str = "0123456789ABCDEF"
+    let r: u64 = c.r.to_u64()
+    let g: u64 = c.g.to_u64()
+    let b: u64 = c.b.to_u64()
+    let rh: u64 = r / 16u64
+    let rl: u64 = r % 16u64
+    let gh: u64 = g / 16u64
+    let gl: u64 = g % 16u64
+    let bh: u64 = b / 16u64
+    let bl: u64 = b % 16u64
+    let out: str = std.text.with_capacity(7u64)
+    out.push("#")
+    out.push(std.text.from_scalar(digits.byte(rh).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(rl).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(gh).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(gl).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(bh).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(bl).to_u32()))
+    out
+}
+
 /// Parses exactly `#RRGGBB`.
 pub fn parse_hex_color(s: str) -> Option<Rgb> {
     if s.len() != 7u64 {
@@ -345,17 +368,75 @@ pub fn parse_colors(text: str) -> Result<ThemeDef, str> {
     Result.Ok { value: ThemeDef { name: THEME_CUSTOM, mode: .Dark, interface: iface, tones } }
 }
 
+/// Minimum WCAG AA contrast ratio for accent text on editor backgrounds.
+pub const ACCENT_MIN_CONTRAST: f64 = 4.5
+
+fn linear_channel(v: u8) -> f64 {
+    let x: f64 = v.to_u64().to_f64() / 255.0
+    if x <= 0.03928 {
+        x / 12.92
+    } else {
+        std.f64.pow((x + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// WCAG 2 relative luminance of an RGB color.
+pub fn relative_luminance(c: Rgb) -> f64 {
+    0.2126 * linear_channel(c.r) + 0.7152 * linear_channel(c.g) + 0.0722 * linear_channel(c.b)
+}
+
+/// WCAG contrast ratio between two colors, from 1.0 to 21.0.
+pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
+    let la: f64 = relative_luminance(a)
+    let lb: f64 = relative_luminance(b)
+    let hi: f64 = if la > lb { la } else { lb }
+    let lo: f64 = if la > lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// True when an accent stays readable as text on the theme background and
+/// selection rows.
+pub fn accent_readable(c: Rgb, def: ThemeDef) -> bool {
+    contrast_ratio(c, def.interface.background) >= ACCENT_MIN_CONTRAST && contrast_ratio(c, def.interface.selection) >= ACCENT_MIN_CONTRAST
+}
+
+/// Accent presets per theme mode. Dark presets keep the original v0.7 values;
+/// light presets are darker variants of the same hues so every preset keeps
+/// at least 4.5:1 contrast on Paper Light.
+pub fn accent_presets(mode: ui.tokens.Theme) -> [str; 6] {
+    match mode {
+        .Light => ["#B3264A", "#1565C0", "#1B6E32", "#6A1B9A", "#006B75", "#733500"],
+        _ => ["#FF6E87", "#56A8FF", "#7EE787", "#BC8CFF", "#39C5CF", "#F0883E"],
+    }
+}
+
+/// Preset slot for a stored accent value, accepting either the dark or the
+/// light variant so a selected preset follows theme changes.
+pub fn accent_preset_slot(hex: str) -> Option<u64> {
+    let dark: [str; 6] = accent_presets(.Dark)
+    let light: [str; 6] = accent_presets(.Light)
+    for i in 0..6u64 {
+        if dark[i] == hex || light[i] == hex {
+            return Option<u64>.Some { value: i }
+        }
+    }
+    Option<u64>.None
+}
+
 pub struct Settings {
     pub theme: str,
     pub depth: str,
     pub mouse: bool,
     pub review_before_save: bool,
     pub wrap: bool,
+    pub accent: str,
     pub keys: Vec<KeyBinding>,
 }
 
+/// Empty `accent` means "use the active theme accent"; only an explicit
+/// user choice stores a `#RRGGBB` value.
 pub fn default_settings() -> Settings {
-    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false, keys: default_keymap() }
+    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false, accent: "", keys: default_keymap() }
 }
 
 pub fn parse_settings(text: str) -> Result<Settings, str> {
@@ -365,6 +446,9 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
         error => return Result.Err { error: "settings.toml: line ${error.line}, column ${error.col}: ${error.msg}" },
     }
     let result: Settings = default_settings()
+    result.accent = ""
+    // Missing `accent` stays empty so the active theme provides its native
+    // accent; an explicit value in the file is kept.
     match parsed {
         toml.Value.Table { entries } => {
             for i in 0..entries.len() {
@@ -412,6 +496,22 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                             _ => return Result.Err { error: "settings.toml: `wrap` must be a boolean" },
                         }
                     }
+                    "accent" => {
+                        match entries[i].value {
+                            toml.Value.Str { v } => {
+                                let raw: str = std.text.trim(v)
+                                let parsed_accent: Option<Rgb> = parse_hex_color(raw)
+                                if raw.len() > 0u64 {
+                                    match parsed_accent {
+                                        Option.Some { .. } => (),
+                                        Option.None => return Result.Err { error: "settings.toml: `accent` must be #RRGGBB or empty" },
+                                    }
+                                }
+                                result.accent = raw
+                            },
+                            _ => return Result.Err { error: "settings.toml: `accent` must be a string" },
+                        }
+                    }
                     "keys" => {
                         match entries[i].value {
                             toml.Value.Table { entries: key_entries } => {
@@ -431,7 +531,7 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                                     seen.push(slug.clone())
                                     let id: u32 = match command_id_for_slug(slug) {
                                         Option.Some { value: found } => found,
-                                        Option.None => return Result.Err { error: "settings.toml: unknown command `[keys].${slug}`" },
+                                        Option.None => continue,
                                     }
                                     match key_entries[j].value {
                                         toml.Value.Str { v } => {
@@ -471,7 +571,7 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                             _ => return Result.Err { error: "settings.toml: `keys` must be a table" },
                         }
                     }
-                    _ => return Result.Err { error: "settings.toml: unknown key `${key}`" },
+                    _ => (),
                 }
             }
         }

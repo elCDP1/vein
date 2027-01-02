@@ -76,11 +76,10 @@ test "settings.toml parses defaults and rejects unknown keys and depths" {
         }
         Result.Err { .. } => assert false,
     }
-    let bads: [str; 5] = [
+    let bads: [str; 4] = [
         "theme = 1\n",
         "depth = \"16\"\n",
         "theme = \"\"\n",
-        "unknown = \"x\"\n",
         "theme = \n",
     ]
     for i in 0..bads.len() {
@@ -91,6 +90,21 @@ test "settings.toml parses defaults and rejects unknown keys and depths" {
         }
         assert failed
     }
+    let no_accent: Result<Settings, str> = parse_settings("theme = \"Blood Dark\"\n")
+    match no_accent {
+        Result.Ok { value: s } => assert s.accent == "",
+        Result.Err { .. } => assert false,
+    }
+    let with_accent: Result<Settings, str> = parse_settings("accent = \"#123456\"\n")
+    match with_accent {
+        Result.Ok { value: s } => assert s.accent == "#123456",
+        Result.Err { .. } => assert false,
+    }
+    assert parse_settings("accent = \"#12345\"\n") is Result.Err
+    assert rgb_hex(Rgb.new(255u8, 110u8, 135u8)) == "#FF6E87"
+    assert default_settings().accent == ""
+    assert rgb_hex(builtin_themes()[0].interface.accent) == "#FF6E87"
+    assert rgb_hex(builtin_themes()[1].interface.accent) == "#B3264A"
 }
 
 test "color depth resolves RGB, 256, 16 and monochrome" {
@@ -225,6 +239,30 @@ priv fn check_wcag(fg: Rgb, bg: Rgb, threshold: f64) {
     assert direct >= threshold
     let c256: f64 = wcag_ratio(nearest_xterm256(fg), nearest_xterm256(bg))
     assert c256 >= threshold
+}
+
+test "accent presets and readable custom colors meet WCAG contrast" {
+    let themes: Vec<ThemeDef> = builtin_themes()
+    for ti in 0..themes.len() {
+        let def: ThemeDef = themes[ti]
+        let presets: [str; 6] = accent_presets(def.mode)
+        for p in 0..presets.len() {
+            let c: Rgb = parse_hex_color(presets[p]) ?? Rgb.new(0u8, 0u8, 0u8)
+            assert accent_readable(c, def)
+            check_wcag(c, def.interface.background, 4.5)
+            check_wcag(c, def.interface.selection, 4.5)
+        }
+    }
+    let dark: ThemeDef = themes[0]
+    let light: ThemeDef = themes[1]
+    let good_dark: Rgb = Rgb.new(51u8, 204u8, 255u8)
+    let good_light: Rgb = Rgb.new(18u8, 52u8, 86u8)
+    assert accent_readable(good_dark, dark)
+    assert accent_readable(good_light, light)
+    assert !accent_readable(Rgb.new(0u8, 0u8, 0u8), dark)
+    assert !accent_readable(Rgb.new(255u8, 255u8, 255u8), light)
+    assert contrast_ratio(Rgb.new(0u8, 0u8, 0u8), Rgb.new(255u8, 255u8, 255u8)) > 20.0
+    assert contrast_ratio(Rgb.new(130u8, 130u8, 130u8), Rgb.new(130u8, 130u8, 130u8)) == 1.0
 }
 
 test "built-in themes meet WCAG contrast in truecolor and 256-color" {

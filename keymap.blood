@@ -252,7 +252,7 @@ pub fn parse_chord(text: str) -> Result<tui.KeyChord, str> {
             if printable {
                 return Result.Err { error: "printable shortcuts need Ctrl, Alt or Shift" }
             }
-            if !fkey && code != terminal.KEY_TAB {
+            if !fkey && code != terminal.KEY_TAB && code != terminal.KEY_ENTER {
                 return Result.Err { error: "navigation shortcuts need Ctrl, Alt or Shift" }
             }
         }
@@ -385,7 +385,7 @@ pub fn shortcut_from_event(ev: terminal.Event) -> Option<str> {
         if base == 0u8 && printable {
             return Option<str>.None
         }
-        if base == 0u8 && !fkey {
+        if base == 0u8 && !fkey && kc != terminal.KEY_ENTER {
             return Option<str>.None
         }
         match key_name(kc) {

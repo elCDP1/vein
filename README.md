@@ -11,10 +11,10 @@ it is hard to lose or break a file with Vein.
 
 ## Screenshot
 
-Real plain-text screen captures of the `vein 0.6.0-alpha` binary are in
+Real plain-text screen captures of the `vein 0.7.0-alpha` binary are in
 [`docs/reports/screens/`](docs/reports/screens/) (main editor, command palette,
 help, find, save-review hunks, external change, themes, integrated terminal,
-confirmations, replace, go-to-line, recovery, basic mode, Settings sections,
+confirmations, replace, go-to-line, recovery, basic mode, Options sections,
 a keybinding conflict, a temporary footer message, a narrow save review and
 the restored shortcuts after the message expires).
 They are produced from actual PTY output by
@@ -24,7 +24,7 @@ binary.
 ## Status
 
 No release has been published yet and no release tags exist. The package
-version in `package.blood` is `0.6.0-alpha`; v0.2 through v0.6 are implemented
+version in `package.blood` is `0.7.0-alpha`; v0.2 through v0.7 are implemented
 on `main` and `linux` and remain unreleased (see `CHANGELOG.md`). The alpha
 binary is built from the `linux` branch.
 
@@ -152,19 +152,20 @@ binary is built from the `linux` branch.
 
 ### Implemented (v0.6, unreleased: 0.6.0-alpha)
 
-- Centralized `Settings` screen reachable from `Ctrl+P`: Appearance (theme,
-  color depth, custom colors), Behavior (mouse, visual wrap, review before
-  save) and Keyboard (view, assign, unbind, restore one default or all
-  defaults). Changes are validated and persisted to `settings.toml` atomically
-  with mode 0600; invalid input keeps the previous values and shows an error.
+- Centralized `Settings` screen reachable from `Ctrl+P` (renamed `Options` and
+  bound to `Ctrl+O` in v0.7): Appearance (theme, color depth, custom colors),
+  Behavior (mouse, visual wrap, review before save) and Keyboard
+  (view, assign, unbind, restore one default or all defaults). Changes are
+  validated and persisted to `settings.toml` atomically with mode 0600;
+  invalid input keeps the previous values and shows an error.
 - Customizable global keybindings: rebind, swap on conflict, unbind an action
   (it stays available in Commands/Help), restore a single default or all
   defaults, and persist the full keymap between sessions. Defaults are kept;
   unsupported chords, invalid syntax and duplicate conflicts are rejected.
   The Commands menu, F1 help and footer show effective shortcuts.
-- Transient footer messages: normal messages expire after 3 s, recoverable
-  errors/warnings after 5 s, using the monotonic clock and the existing event
-  loop. A new message replaces the old one and restarts the timer; expiry
+- Transient footer messages: normal messages expire after 3 s in v0.6 and
+  1.5 s in v0.7, recoverable errors/warnings after 5 s, using the monotonic
+  clock and the existing event loop. A new message replaces the old one and restarts the timer; expiry
   restores contextual shortcuts. Persistent file-integrity warnings remain
   visible.
 - Adaptive `Review changes` / `External changes` dialogs: wider text/code area,
@@ -173,22 +174,59 @@ binary is built from the `linux` branch.
   resizes. Colors, borders and diff rendering are unchanged; the Myers algorithm
   and the no-Git limitation are unchanged.
 - Modal dialogs draw their own footer, so the editor footer no longer duplicates
-  shortcut text behind Help, Settings, Themes, Recovery, Palette, review or
+  shortcut text behind Help, Options (Settings in v0.6), Themes, Recovery,
+  Palette, review or
   external-change dialogs. Important persistent messages remain visible.
 - Mouse wheel scrolling in the diff dialogs and in modal lists (Commands,
-  Themes, Recovery, Settings, Help), with mouse disabled respected. This uses
+  Themes, Recovery, Options (Settings in v0.6), Help), with mouse disabled
+  respected. This uses
   the official Blood/terminal mouse events; no ANSI parser, FFI or syscall was
   added.
 - Tests for transient expiry/replacement/restoration, settings validation and
   persistence, keybinding conflicts/swap/unbind/restore, adaptive widths and
   low heights, modal mouse and footer duplication. `tests/pty_e2e.py` covers
-  the real binary end to end (416 checks).
+  the real binary end to end (420 checks).
+
+### Implemented (v0.7.0-alpha)
+
+- The editor footer is a fixed five-action bar: `Ctrl+S Save`, `Ctrl+F Find`,
+  `Ctrl+Q Quit`, `Ctrl+P Commands` and `Ctrl+O Options`. It uses the effective
+  shortcuts, omits unbound actions, and never cuts labels or adds a second row
+  at 40, 60, 80 or 120 columns. Modal footers are unchanged.
+- `Settings` is now `Options`; command 26 keeps the `settings` slug for
+  compatibility. `Ctrl+O` opens it from the editor and the palette, and it can
+  be rebound from Keyboard without collisions.
+- `settings.toml` preservation: comments, unknown top-level keys, unknown
+  command slugs and a customized `[keys] save="Ctrl+W"` survive saves. Invalid
+  TOML is not overwritten without confirmation; replacement files are private
+  and symlinks are rejected.
+- Accent color: presets plus `#RRGGBB`, strict validation, Esc cancellation,
+  theme fallback when absent, and startup application of the stored accent.
+  The preference survives theme changes and is written atomically. An absent
+  accent uses the active theme accent (`#FF6E87` in Blood Dark, `#B3264A` in
+  Paper Light); each preset has a dark and a light variant, and a preset
+  follows theme changes. A custom color must reach 4.5:1 WCAG contrast on the
+  active theme background and selection, or it is rejected with a message; a
+  stored custom color that becomes unreadable on another theme falls back to
+  that theme accent while the preference stays stored for the original theme.
+- Transient messages last 1.5 s (errors 5 s); the boundary is tested, new
+  messages reset the deadline, and expiry restores the footer shortcuts.
+- Diff review supports horizontal scrolling (`Left`/`Right`, `Home`/`End`),
+  hidden-text indicators, fixed line numbers and optional wrapping for long
+  lines, including tabs, CJK, emoji and external changes.
+- Keyboard capture accepts `Enter` and `Tab`; printable keys are rejected.
+  Individual defaults and all defaults can be restored.
+- Startup applies the persisted accent; a missing accent falls back to the
+  active theme accent. The Linux PTY suite covers this and passes 420 checks.
+- Saving an unrelated setting never writes an accent override when the user
+  has not chosen one.
 
 ### Planned (not implemented yet)
 
 - Hyprland desktop theme import and bracket closing.
-- Later: validation of TOML/JSON/YAML on save, secret warnings, named
-  checkpoints, and saving files that require root.
+- Later: the full Appearance > Customize colors editor with per-element
+  overrides and `theme-overrides.toml`, TOML/JSON/YAML validation on save,
+  secret warnings, named checkpoints, and saving files that require root.
 
 ## Requirements
 
@@ -251,7 +289,9 @@ Vein reads two optional TOML files from `$VEIN_CONFIG_DIR`, else
   setting changes): `theme` selects a built-in or `Custom` theme; `depth` is
   `auto`, `mono`, `c16`, `c256` or `truecolor`; `mouse` (default `true`),
   `review_before_save` (default `true`) and `wrap` (default `false`) control
-  mouse input, the save-review dialog and visual wrapping. A `[keys]` table
+  mouse input, the save-review dialog and visual wrapping; the optional
+  `accent` is a `#RRGGBB` custom accent (absent or empty uses the active theme
+  accent). A `[keys]` table
   overrides global command shortcuts (for example `save = "Ctrl+G"`); empty
   values unbind an action, defaults are restored with `R`, and all defaults
   with the final Keyboard row. Unknown keys, invalid shortcuts, duplicate
@@ -282,7 +322,8 @@ type = "#8be9fd"
 |-----|--------|
 | `Ctrl+S` | Save; opens Save review when modified, or the save-as prompt without a file name |
 | `Alt+S` | Save as |
-| `Ctrl+P` | Command palette with fuzzy search, themes, reload colors and shortcut hints |
+| `Ctrl+P` | Command palette with fuzzy search, themes, reload colors, Options and shortcut hints |
+| `Ctrl+O` | Options (same command as the Options entry in `Ctrl+P`) |
 | `Ctrl+G` | Theme panel: `↑↓` preview, `Enter` apply and save, `Esc` cancel |
 | `Ctrl+R` | Reload `colors.toml` and `settings.toml` without restarting |
 | `Ctrl+F` | Find: type text, `Enter` next match, `Shift+Enter` previous match, `Alt+C` case toggle, `Esc` close |
@@ -314,7 +355,7 @@ type = "#8be9fd"
 | `Esc` | Close the top prompt or dialog; inside the terminal panel it goes to the shell |
 | Mouse | Click to place the cursor, drag to select, wheel to scroll (when `mouse = true`) |
 
-Shortcuts are configurable from `Ctrl+P` → `Settings` → `Keyboard`. Defaults
+Shortcuts are configurable from `Ctrl+P` → `Options` → `Keyboard`, or from `Ctrl+O` → `Keyboard`. Defaults
 are preserved; a new shortcut is checked against unsupported chords, invalid
 syntax and existing conflicts. On a conflict the dialog offers to unbind the
 other action or swap the two shortcuts, and `Esc` cancels without changing
@@ -367,7 +408,7 @@ theme preview/apply/save, reload colors, invalid configuration, rejected
 symlinked configuration, selection, clipboard and OSC 52, mouse, replace,
 auto-indent, deferred journal and signal flush, 300-case fuzz, save-review and
 external-change diff scrolling and hunks, adaptive widths and narrow footer
-rows, help, find counters and case toggle, line actions, wrap, Settings and
+rows, help, find counters and case toggle, line actions, wrap, Options and
 keybinding persistence/conflicts/restore, temporary footer expiry, modal mouse
 and wheel scrolling, the integrated terminal panel (keys, resize, scrollback,
 escape filtering, confirmations, reaping and disk-change warning), advisory
@@ -408,11 +449,15 @@ See `docs/ARQUITECTURA.md` and `docs/UI.md` for details.
   benchmark (implemented, unreleased).
 - v0.5: diff review, usability, integrated terminal panel and `0.5.0-alpha`
   (implemented, unreleased).
-- v0.6: centralized Settings, persistent customizable keybindings with conflict
-  resolution, transient footer messages, adaptive diff dialogs and modal mouse
-  (implemented, unreleased: `0.6.0-alpha`).
-- Later: TOML/JSON/YAML validation on save, secret warnings, named checkpoints,
-  saving files that require root (planned).
+- v0.6: centralized Settings (renamed Options in v0.7), persistent customizable
+  keybindings with conflict resolution, transient footer messages, adaptive diff
+  dialogs and modal mouse (implemented, unreleased: `0.6.0-alpha`).
+- v0.7: fixed five-action footer, Options/Ctrl+O, preserved settings, configurable
+  accent, 1.5 s messages, long-line diff review and startup accent application
+  (implemented, unreleased: `0.7.0-alpha`).
+- Later: the full Appearance > Customize colors editor with per-element overrides
+  and `theme-overrides.toml`, TOML/JSON/YAML validation on save, secret warnings,
+  named checkpoints and saving files that require root (planned).
 
 See `ROADMAP.md` for details and `docs/IDEAS.md` for evaluated ideas.
 

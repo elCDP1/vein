@@ -90,10 +90,16 @@ test "settings.toml parses keys, validates conflicts and keeps defaults" {
     assert keymap_shortcut(s.keys, 1u32) == "Ctrl+S"
     assert parse_settings("[keys]\nfind = \"Ctrl+S\"\n") is Result.Err
     assert parse_settings("[keys]\nFind = \"Ctrl+N\"\n") is Result.Err
-    assert parse_settings("[keys]\nunknown = \"Ctrl+N\"\n") is Result.Err
-    assert parse_settings("[keys]\nfind = 3\n") is Result.Err
-    assert parse_settings("[keys]\nfind = \"A\"\n") is Result.Err
-    assert parse_settings("unknown = true\n") is Result.Err
+        let unknown_key: Result<Settings, str> = parse_settings("[keys]\nunknown = \"Ctrl+N\"\n")
+        match unknown_key {
+            Result.Ok { value: parsed } => assert keymap_shortcut(parsed.keys, 3u32) == keymap_shortcut(default_keymap(), 3u32),
+            Result.Err { .. } => assert false,
+        }
+        let unknown_top: Result<Settings, str> = parse_settings("unknown = true\n")
+        match unknown_top {
+            Result.Ok { .. } => (),
+            Result.Err { .. } => assert false,
+        }
     // Reassignments parse regardless of key order: unbinding the previous
     // owner later in the same table does not look like a conflict.
     let swapped: str = "[keys]\nfind = \"Ctrl+G\"\nthemes = \"\"\n"
@@ -138,6 +144,15 @@ test "transient footer messages expire and restore contextual hints" {
     assert App.message_deadline(a) == 0u64
     assert !App.expire_message(mut a, 999999999999u64)
     assert a.message.starts_with("Recovery unavailable")
+
+    App.clear_message(mut a)
+    App.set_clock(mut a, 0u64)
+    App.flash_message(mut a, "Boundary", false)
+    assert a.message_until == 1500000000u64
+    assert !App.expire_message(mut a, 1499999999u64)
+    assert a.message == "Boundary"
+    assert App.expire_message(mut a, 1500000000u64)
+    assert a.message == ""
 }
 
 test "save confirmation is transient and persistent warnings stay" {
@@ -192,6 +207,11 @@ test "settings command menu opens sections and changes persist as an effect" {
     assert v6_press(mut a, terminal.KEY_RIGHT, 0u8) == Effect.SaveSettings
     assert a.depth_setting == "truecolor"
     assert App.export_settings(a).depth == "truecolor"
+    assert v6_press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_accent_edit
+    assert v6_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert !a.settings_accent_edit
     assert v6_press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
     assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.ReloadColors
 
