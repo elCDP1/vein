@@ -2146,7 +2146,7 @@ check('v7: default accent session exits clean', code == 0, code)
 
 # CLI flags
 ver_out = subprocess.check_output([BIN, '--version'], text=True).strip()
-check('cli: --version prints 0.6.0-alpha', ver_out == 'vein 0.6.0-alpha', ver_out)
+check('cli: --version prints 0.7.0-alpha', ver_out == 'vein 0.7.0-alpha', ver_out)
 ver_short = subprocess.check_output([BIN, '-V'], text=True).strip()
 check('cli: -V prints the same version', ver_short == ver_out, ver_short)
 help_out = subprocess.check_output([BIN, '--help'], text=True)

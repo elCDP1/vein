@@ -31,9 +31,9 @@ pub enum Mode {
 }
 
 /// Package version reported by `vein --version`.
-pub const VERSION: str = "0.6.0-alpha"
+pub const VERSION: str = "0.7.0-alpha"
 
-/// Footer confirmations stay visible for three seconds.
+/// Footer confirmations stay visible for 1.5 seconds.
 pub const MESSAGE_OK_NS: u64 = 1500000000u64
 /// Recoverable errors and warnings stay visible for five seconds.
 pub const MESSAGE_ERROR_NS: u64 = 5000000000u64

@@ -13,7 +13,7 @@ pub fn main() -> u8 {
                 return 0
             }
             if flag == "--help" || flag == "-h" {
-                let help: str = "Vein ${VERSION} - terminal text editor\nUsage: vein [FILE]\n\nOptions:\n  -h, --help       Show this help and exit\n  -V, --version    Show version and exit\n\nKeys: Ctrl+S save, Ctrl+F find, Ctrl+P commands menu, F1 help,\n      Ctrl+T integrated terminal, Ctrl+Q quit.\nSettings: open the Commands menu (Ctrl+P) and run Settings; Keyboard rebinds
+                let help: str = "Vein ${VERSION} - terminal text editor\nUsage: vein [FILE]\n\nOptions:\n  -h, --help       Show this help and exit\n  -V, --version    Show version and exit\n\nKeys: Ctrl+S save, Ctrl+F find, Ctrl+P commands menu, Ctrl+O options, F1 help,\n      Ctrl+T integrated terminal, Ctrl+Q quit.\nOptions: open the Commands menu (Ctrl+P) or press Ctrl+O and run Options; Keyboard rebinds
       and persists global shortcuts (defaults are kept).\nConfig: $$VEIN_CONFIG_DIR or $$XDG_CONFIG_HOME/vein/settings.toml\n"
                 let hb: [u8] = help
                 let _ = try { std.sys.Stdio.write_out(hb)?; true } catch { std.sys.IoError { .. } => false }
