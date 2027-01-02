@@ -158,7 +158,7 @@ test "save_theme writes atomically with private modes and keeps depth" {
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
     assert entries.len() == 1u64
     // Unknown keys and comments are preserved; only valid TOML is rewritten.
-    cfg_write(path, "# keep this comment\ntheme = \"Blood Dark\"\nunknown = 2\nfuture_option = 1\n\n[keys]\nsave = \"Ctrl+W\"\nunknown_cmd = \"Ctrl+X\"\n")
+    cfg_write(path, "# keep this comment\ntheme = \"Blood Dark\"\naccent = \"#123456\"\nunknown = 2\nfuture_option = 1\n\n[keys]\nsave = \"Ctrl+W\"\nunknown_cmd = \"Ctrl+X\"\n")
     match save_theme_in(dir, "Blood Dark") {
         Result.Ok { .. } => (),
         Result.Err { .. } => assert false,
@@ -167,6 +167,7 @@ test "save_theme writes atomically with private modes and keeps depth" {
     assert preserved.contains("# keep this comment")
     assert preserved.contains("unknown = 2")
     assert preserved.contains("future_option = 1")
+    assert preserved.contains("accent = \"#123456\"")
     assert preserved.contains("save = \"Ctrl+W\"")
     assert preserved.contains("unknown_cmd = \"Ctrl+X\"")
     cfg_write(path, "theme = \"Blood Dark\"\nbroken = \n")
@@ -304,6 +305,7 @@ test "keyboard bindings and legacy settings slug persist" {
         Result.Ok { .. } => (),
         Result.Err { .. } => assert false,
     }
+    a.accent = "#123456"
     let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vein-config-keys")?
     defer td.close_quiet()
     let dir: str = std.path.join(td.path(), "config")
@@ -314,8 +316,17 @@ test "keyboard bindings and legacy settings slug persist" {
     }
     let text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.toml"))?
     assert text.contains("= \"Enter\"")
+    assert text.contains("accent = \"#123456\"")
     match load_config_in(dir) {
-        Result.Ok { value: cfg } => assert keymap_shortcut(cfg.keys, id) == "Enter",
+        Result.Ok { value: cfg } => {
+            assert keymap_shortcut(cfg.keys, id) == "Enter"
+            assert cfg.accent == "#123456"
+        },
+        Result.Err { .. } => assert false,
+    }
+    cfg_write(std.path.join(dir, "settings.toml"), "theme = \"Blood Dark\"\n")
+    match load_config_in(dir) {
+        Result.Ok { value: cfg } => assert cfg.accent == "",
         Result.Err { .. } => assert false,
     }
     cfg_write(std.path.join(dir, "settings.toml"), "[keys]\nsettings = \"Ctrl+Alt+O\"\n")

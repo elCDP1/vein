@@ -64,6 +64,29 @@ fn hex_byte(hi: i32, lo: i32) -> u8 {
     (hi * 16i32 + lo).to_u8()
 }
 
+/// Formats an RGB triple as `#RRGGBB`.
+pub fn rgb_hex(c: Rgb) -> str {
+    let digits: str = "0123456789ABCDEF"
+    let r: u64 = c.r.to_u64()
+    let g: u64 = c.g.to_u64()
+    let b: u64 = c.b.to_u64()
+    let rh: u64 = r / 16u64
+    let rl: u64 = r % 16u64
+    let gh: u64 = g / 16u64
+    let gl: u64 = g % 16u64
+    let bh: u64 = b / 16u64
+    let bl: u64 = b % 16u64
+    let out: str = std.text.with_capacity(7u64)
+    out.push("#")
+    out.push(std.text.from_scalar(digits.byte(rh).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(rl).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(gh).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(gl).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(bh).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(bl).to_u32()))
+    out
+}
+
 /// Parses exactly `#RRGGBB`.
 pub fn parse_hex_color(s: str) -> Option<Rgb> {
     if s.len() != 7u64 {
@@ -351,11 +374,12 @@ pub struct Settings {
     pub mouse: bool,
     pub review_before_save: bool,
     pub wrap: bool,
+    pub accent: str,
     pub keys: Vec<KeyBinding>,
 }
 
 pub fn default_settings() -> Settings {
-    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false, keys: default_keymap() }
+    Settings { theme: THEME_BLOOD_DARK, depth: "auto", mouse: true, review_before_save: true, wrap: false, accent: "#FF6E87", keys: default_keymap() }
 }
 
 pub fn parse_settings(text: str) -> Result<Settings, str> {
@@ -365,6 +389,7 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
         error => return Result.Err { error: "settings.toml: line ${error.line}, column ${error.col}: ${error.msg}" },
     }
     let result: Settings = default_settings()
+    result.accent = ""
     match parsed {
         toml.Value.Table { entries } => {
             for i in 0..entries.len() {
@@ -410,6 +435,22 @@ pub fn parse_settings(text: str) -> Result<Settings, str> {
                         match entries[i].value {
                             toml.Value.Bool { v } => result.wrap = v,
                             _ => return Result.Err { error: "settings.toml: `wrap` must be a boolean" },
+                        }
+                    }
+                    "accent" => {
+                        match entries[i].value {
+                            toml.Value.Str { v } => {
+                                let raw: str = std.text.trim(v)
+                                let parsed_accent: Option<Rgb> = parse_hex_color(raw)
+                                if raw.len() > 0u64 {
+                                    match parsed_accent {
+                                        Option.Some { .. } => (),
+                                        Option.None => return Result.Err { error: "settings.toml: `accent` must be #RRGGBB or empty" },
+                                    }
+                                }
+                                result.accent = raw
+                            },
+                            _ => return Result.Err { error: "settings.toml: `accent` must be a string" },
                         }
                     }
                     "keys" => {

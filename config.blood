@@ -10,6 +10,7 @@ pub struct Config {
     pub mouse: bool,
     pub review_before_save: bool,
     pub wrap: bool,
+    pub accent: str,
     pub keys: Vec<KeyBinding>,
     pub custom: Option<ThemeDef>,
 }
@@ -171,7 +172,7 @@ pub fn load_config_in(dir: str) -> Result<Config, str> needs { std.os.Libc, std.
     if !found {
         return Result.Err { error: "settings.toml: unknown theme `${settings.theme}`" }
     }
-    Result.Ok { value: Config { theme: settings.theme, depth: settings.depth, mouse: settings.mouse, review_before_save: settings.review_before_save, wrap: settings.wrap, keys: settings.keys, custom } }
+    Result.Ok { value: Config { theme: settings.theme, depth: settings.depth, mouse: settings.mouse, review_before_save: settings.review_before_save, wrap: settings.wrap, accent: settings.accent, keys: settings.keys, custom } }
 }
 
 pub fn load_config() -> Result<Config, str> needs { std.sys.Env, std.os.Libc, std.sys.Fs } {
@@ -188,7 +189,7 @@ fn unlink_quiet(dir_fd: std.os.DirFd, rel: [u8]) needs { std.os.Libc } {
     let _ = ok
 }
 
-priv fn settings_text(theme: str, depth: str, mouse: bool, review_before_save: bool, wrap: bool, keys: Vec<KeyBinding>) -> str {
+priv fn settings_text(theme: str, depth: str, mouse: bool, review_before_save: bool, wrap: bool, accent: str, keys: Vec<KeyBinding>) -> str {
     let out: str = std.text.with_capacity(theme.len + depth.len + 1200u64)
     out.push("theme = \"")
     out.push(theme)
@@ -200,7 +201,9 @@ priv fn settings_text(theme: str, depth: str, mouse: bool, review_before_save: b
     out.push(if review_before_save { "true" } else { "false" })
     out.push("\nwrap = ")
     out.push(if wrap { "true" } else { "false" })
-    out.push("\n\n[keys]\n")
+    out.push("\naccent = \"")
+    out.push(accent)
+    out.push("\"\n\n[keys]\n")
     let defs: Vec<CommandDef> = command_defs()
     for i in 0..defs.len() {
         out.push(defs[i].slug)
@@ -306,7 +309,7 @@ fn replace_assignment_value(line: str, value: str) -> str {
 }
 
 fn is_known_top_key(key: str) -> bool {
-    key == "theme" || key == "depth" || key == "mouse" || key == "review_before_save" || key == "wrap"
+    key == "theme" || key == "depth" || key == "mouse" || key == "review_before_save" || key == "wrap" || key == "accent"
 }
 
 fn is_known_slug(slug: str) -> bool {
@@ -340,26 +343,30 @@ fn top_value(snapshot: Settings, key: str) -> str {
         "mouse" => if snapshot.mouse { "true" } else { "false" },
         "review_before_save" => if snapshot.review_before_save { "true" } else { "false" },
         "wrap" => if snapshot.wrap { "true" } else { "false" },
+        "accent" => "\"${snapshot.accent}\"",
         _ => "\"\"",
     }
 }
 
 fn missing_top_lines(snapshot: Settings, present: Vec<bool>) -> Vec<str> {
-    let out: Vec<str> = Vec.with_capacity<str>(5)
-    if present.len() < 5u64 || !present[0] {
+    let out: Vec<str> = Vec.with_capacity<str>(6)
+    if present.len() < 6u64 || !present[0] {
         out.push("theme = \"${snapshot.theme}\"")
     }
-    if present.len() < 5u64 || !present[1] {
+    if present.len() < 6u64 || !present[1] {
         out.push("depth = \"${snapshot.depth}\"")
     }
-    if present.len() < 5u64 || !present[2] {
+    if present.len() < 6u64 || !present[2] {
         out.push(if snapshot.mouse { "mouse = true" } else { "mouse = false" })
     }
-    if present.len() < 5u64 || !present[3] {
+    if present.len() < 6u64 || !present[3] {
         out.push(if snapshot.review_before_save { "review_before_save = true" } else { "review_before_save = false" })
     }
-    if present.len() < 5u64 || !present[4] {
+    if present.len() < 6u64 || !present[4] {
         out.push(if snapshot.wrap { "wrap = true" } else { "wrap = false" })
+    }
+    if present.len() < 6u64 || !present[5] {
+        out.push("accent = \"${snapshot.accent}\"")
     }
     out
 }
@@ -392,8 +399,8 @@ fn merge_settings_text(current: str, snapshot: Settings) -> Result<str, str> {
         }
         idx += 1u64
     }
-    let present: Vec<bool> = Vec.with_capacity<bool>(5)
-    for _ in 0..5u64 {
+    let present: Vec<bool> = Vec.with_capacity<bool>(6)
+    for _ in 0..6u64 {
         present.push(false)
     }
     let scan: u64 = 0u64
@@ -410,6 +417,8 @@ fn merge_settings_text(current: str, snapshot: Settings) -> Result<str, str> {
                     present[3] = true
                 } else if key == "wrap" {
                     present[4] = true
+                } else if key == "accent" {
+                    present[5] = true
                 }
             },
             Option.None => (),
@@ -564,7 +573,7 @@ pub fn save_settings_in(dir: str, snapshot: Settings) -> Result<(), str> needs {
             },
             Result.Err { error } => return Result.Err { error },
         },
-        Option.None => settings_text(snapshot.theme, snapshot.depth, snapshot.mouse, snapshot.review_before_save, snapshot.wrap, snapshot.keys),
+        Option.None => settings_text(snapshot.theme, snapshot.depth, snapshot.mouse, snapshot.review_before_save, snapshot.wrap, snapshot.accent, snapshot.keys),
     }
     match parse_settings(data) {
         Result.Ok { .. } => (),
@@ -699,6 +708,7 @@ pub fn save_theme_in(dir: str, name: str) -> Result<(), str> needs { std.os.Libc
         mouse: current.mouse,
         review_before_save: current.review_before_save,
         wrap: current.wrap,
+        accent: current.accent,
         keys: current.keys,
     })
 }

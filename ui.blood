@@ -1351,9 +1351,10 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
                 let cur_theme: str = App.active_theme_name(a).clone()
                 let depth_text: str = "${a.depth_setting} (${depth_label(a.depth)})"
                 let custom_text: str = if App.has_custom_colors(a) { "colors.toml loaded - reload" } else { "colors.toml not loaded - reload" }
-                let labels0: [str; 3] = ["Theme", "Color depth", "Custom colors"]
-                let values0: [str; 3] = [cur_theme, depth_text, custom_text]
-                for i in 0..3u64 {
+                let accent_text: str = if a.settings_accent_edit { a.settings_accent_buffer.clone() } else { App.accent_value(a) }
+                let labels0: [str; 4] = ["Theme", "Color depth", "Accent", "Custom colors"]
+                let values0: [str; 4] = [cur_theme, depth_text, accent_text, custom_text]
+                for i in 0..4u64 {
                     let selected: bool = i == a.settings_index
                     let bg = if selected { t.selected } else { t.overlay }
                     let mark: str = if selected { "› " } else { "  " }
@@ -1422,7 +1423,11 @@ fn draw_overlays(a: App, mut v: tui.View<Msg>) {
             } else if a.settings_capture != 0u32 {
                 "Press a shortcut   Esc Cancel"
             } else if a.settings_section == 0u8 {
-                "Left/Right Change   Enter Cycle   Tab Section   Esc Close"
+                if a.settings_accent_edit {
+                    "Type #RRGGBB   Enter Apply   Esc Cancel"
+                } else {
+                    "Left/Right Change   Enter Edit/Cycle   Tab Section   Esc Close"
+                }
             } else if a.settings_section == 1u8 {
                 "Left/Right/Enter Toggle   Tab Section   Esc Close"
             } else {

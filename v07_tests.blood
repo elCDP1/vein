@@ -158,3 +158,52 @@ test "Keyboard unbind and restore individual default" {
     assert restored == Effect.SaveSettings || restored == Effect.Redraw
     assert keymap_shortcut(a.keys, first.id) == first.default_shortcut
 }
+
+test "Options accent presets custom validation and theme fallback" {
+    let a: App = App.new("f.txt", "hello", 80u64, 24u64)
+    App.open_settings(mut a)
+    a.settings_section = 0u8
+    a.settings_index = 2u64
+    assert v7_press(mut a, terminal.KEY_RIGHT, 0u8) == Effect.SaveSettings
+    assert a.accent == "#56A8FF"
+    assert App.export_settings(a).accent == "#56A8FF"
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_accent_edit
+    for _ in 0..7u64 {
+        assert v7_press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    }
+    assert a.settings_accent_buffer == ""
+    for ch in "#123456".chars() {
+        let code: u32 = ch
+        assert v7_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert a.settings_accent_buffer == "#123456"
+    let applied: Effect = v7_press(mut a, terminal.KEY_ENTER, 0u8)
+    assert applied == Effect.SaveSettings || applied == Effect.Redraw
+    assert !a.settings_accent_edit
+    assert a.accent == "#123456"
+
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    for _ in 0..7u64 {
+        assert v7_press(mut a, terminal.KEY_BACKSPACE, 0u8) == Effect.Redraw
+    }
+    for ch in "#12345".chars() {
+        let code: u32 = ch
+        assert v7_press(mut a, code, 0u8) == Effect.Redraw
+    }
+    assert v7_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_accent_edit
+    assert std.text.contains(a.settings_note, "must be #RRGGBB")
+    assert v7_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert !a.settings_accent_edit
+    assert a.accent == "#123456"
+
+    a.accent = ""
+    assert App.accent_value(a) == "#FF6E87"
+    a.accent = "#000000"
+    assert App.active_theme_def(a).interface.accent == Rgb.new(0u8, 0u8, 0u8)
+    a.accent = "#123456"
+    a.theme_index = 1u64
+    assert a.accent == "#123456"
+    assert App.active_theme_def(a).interface.accent == Rgb.new(0x12u8, 0x34u8, 0x56u8)
+}

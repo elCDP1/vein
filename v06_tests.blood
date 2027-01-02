@@ -199,6 +199,11 @@ test "settings command menu opens sections and changes persist as an effect" {
     assert a.depth_setting == "truecolor"
     assert App.export_settings(a).depth == "truecolor"
     assert v6_press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
+    assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.Redraw
+    assert a.settings_accent_edit
+    assert v6_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
+    assert !a.settings_accent_edit
+    assert v6_press(mut a, terminal.KEY_DOWN, 0u8) == Effect.Redraw
     assert v6_press(mut a, terminal.KEY_ENTER, 0u8) == Effect.ReloadColors
 
     assert v6_press(mut a, terminal.KEY_TAB, 0u8) == Effect.Redraw
