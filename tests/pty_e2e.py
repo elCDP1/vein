@@ -209,20 +209,27 @@ class Session:
             os.execv(BIN, [BIN] + args)
         self.status = None
         self.exit_code = None
+        os.set_blocking(self.fd, False)
 
     def drain(self, seconds):
-        end = time.time() + seconds
-        while time.time() < end:
-            r, _, _ = select.select([self.fd], [], [], 0.03)
-            if r:
-                try:
-                    data = os.read(self.fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                self.out.extend(data)
-                self.screen.feed(data)
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            r, _, _ = select.select([self.fd], [], [], min(remaining, 0.05))
+            if not r:
+                continue
+            try:
+                data = os.read(self.fd, 65536)
+            except BlockingIOError:
+                continue
+            except OSError:
+                break
+            if not data:
+                break
+            self.out.extend(data)
+            self.screen.feed(data)
         return self.screen
 
     def send(self, data, wait=0.25):
@@ -241,8 +248,8 @@ class Session:
         return self.drain(wait)
 
     def finish(self, timeout=4.0):
-        end = time.time() + timeout
-        while time.time() < end:
+        limit = int(timeout / 0.05) + 100
+        for _ in range(limit):
             self.drain(0.05)
             try:
                 pid, status = os.waitpid(self.pid, os.WNOHANG)
@@ -1317,8 +1324,8 @@ def state_files(state, kind):
     return sorted(glob.glob(os.path.join(state, 'lock-*.lock')))
 
 def wait_journals(state, n, timeout=2.0):
-    end = time.time() + timeout
-    while time.time() < end:
+    limit = int(timeout / 0.05) + 100
+    for _ in range(limit):
         j = state_files(state, 'journal')
         if len(j) >= n:
             time.sleep(0.35)
@@ -1702,7 +1709,7 @@ check('display: palette lists first page of commands at 80x24', all(c in sc.text
 check('display: palette shows descriptions and shortcuts', 'save file' in sc.text() and 'reload colors.toml and settings.toml' in sc.text() and 'Ctrl+S' in sc.text() and 'Ctrl+R' in sc.text(), repr(sc.text()[-800:]))
 check('display: palette reserves rows for scroll indicators', 'more above' not in sc.text() and 'more below' in sc.text(), repr(sc.text()[-500:]))
 sc = s.send(b'\x1b[A', 0.7)
-check('display: palette scrolls to new commands', 'Settings' in sc.text() and 'Commands' in sc.text() and 'Terminal' in sc.text() and 'more below' not in sc.text(), repr(sc.text()[-700:]))
+check('display: palette scrolls to new commands', 'Options' in sc.text() and 'Commands' in sc.text() and 'Terminal' in sc.text() and 'more below' not in sc.text(), repr(sc.text()[-700:]))
 s.send(b'\x1b', 0.3)
 s.send(b'\x11', 0.4)
 code = s.finish()
@@ -1894,6 +1901,12 @@ s.send(b'\x11', 0.3)
 code = s.finish()
 check('usability: session exits clean', code == 0, code)
 
+def _stat_fields(pid):
+    data = open(f'/proc/{pid}/stat').read()
+    rp = data.rfind(')')
+    rest = data[rp + 2:].split()
+    return int(data[:data.index(' ')]), rest[0], int(rest[1])
+
 def _children(pid):
     out = []
     for st in glob.glob('/proc/[0-9]*/stat'):
@@ -1901,7 +1914,11 @@ def _children(pid):
             parts = open(st).read().split()
         except OSError:
             continue
-        if len(parts) > 3 and int(parts[3]) == pid:
+        try:
+            ppid = int(_stat_fields(int(parts[0]))[2])
+        except (ValueError, IndexError, OSError):
+            continue
+        if ppid == pid:
             out.append(int(parts[0]))
     return out
 
@@ -1918,9 +1935,8 @@ def _descendants(pid):
 
 def _is_zombie(pid):
     try:
-        parts = open(f'/proc/{pid}/stat').read().split()
-        return len(parts) > 3 and parts[2] == 'Z'
-    except OSError:
+        return _stat_fields(pid)[1] == 'Z'
+    except (OSError, ValueError, IndexError):
         return False
 
 # Integrated terminal panel on Linux
@@ -1995,9 +2011,9 @@ sc = s.send(b'\x13', 0.4)
 check('v6: Ctrl+S opens Review changes', 'Review changes' in sc.text() and 'Y Save' in sc.text() and 'N Cancel' in sc.text(), repr(sc.text()[-500:]))
 sc = s.send('Y', 0.5)
 check('v6: save shows Saved in the footer', 'Saved' in sc.row(23) and 'Ctrl+S' not in sc.row(23), repr(sc.row(23)))
-sc = s.drain(1.2)
+sc = s.drain(0.7)
 check('v6: Saved stays before its deadline', 'Saved' in sc.row(23), repr(sc.row(23)))
-sc = s.drain(2.2)
+sc = s.drain(1.2)
 check('v6: Saved expires and restores the shortcuts', 'Saved' not in sc.row(23) and 'Ctrl+S' in sc.row(23) and 'Save' in sc.row(23), repr(sc.row(23)))
 sc = s.send('Y', 0.4)
 sc = s.send(b'\x13', 0.4)
@@ -2039,8 +2055,8 @@ v6f = os.path.join(TMP, 'v6-settings.txt')
 open(v6f, 'wb').write(b'hello\n')
 s = Session([v6f], env=v6env)
 sc = s.drain(0.7)
-sc = s.send(b'\x10settings\r', 0.6)
-check('v6: Commands menu opens Settings', 'Settings' in sc.text() and 'Appearance' in sc.text() and 'Behavior' in sc.text() and 'Keyboard' in sc.text(), repr(sc.text()[-700:]))
+sc = s.send(b'\x10options\r', 0.6)
+check('v6: Commands menu opens Options', 'Options' in sc.text() and 'Appearance' in sc.text() and 'Behavior' in sc.text() and 'Keyboard' in sc.text(), repr(sc.text()[-700:]))
 sc = s.send(b'\t', 0.4)
 check('v6: Tab switches Settings section', 'Behavior' in sc.text() and 'Mouse' in sc.text(), repr(sc.text()[-500:]))
 sc = s.send(b'\r', 0.5)
@@ -2071,7 +2087,7 @@ sc = s.drain(0.7)
 sc = s.send(b'\x10', 0.5)
 check('v6: Commands menu shows the configured shortcut', 'Ctrl+G' in sc.text() and 'Save' in sc.text(), repr(sc.text()[-700:]))
 sc = s.send(b'\x1b', 0.3)
-sc = s.send(b'\x10settings\r', 0.5)
+sc = s.send(b'\x10options\r', 0.5)
 sc = s.send(b'\t\t', 0.5)
 sc = s.send(b'\x1b[F', 0.4)
 sc = s.send(b'\r', 0.5)
@@ -2101,9 +2117,36 @@ sc = s.send(b'\x11', 0.4)
 code = s.finish()
 check('v6: modal mouse session exits clean', code == 0, code)
 
+# v0.7: startup applies the persisted accent, and absent accent falls back.
+v7accent_cfg = os.path.join(TMP, 'v7-accent-config')
+os.makedirs(v7accent_cfg, mode=0o700)
+v7accent_file = os.path.join(TMP, 'v7-accent.txt')
+open(v7accent_file, 'wb').write(b'alpha\n')
+with open(os.path.join(v7accent_cfg, 'settings.toml'), 'w') as f:
+    f.write('theme = "Blood Dark"\naccent = "#123456"\n')
+s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7accent_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-accent-state')})
+sc = s.drain(1.0)
+raw = s.raw()
+check('v7: startup applies custom accent from settings', b'38;2;18;52;86' in raw and b'38;2;255;110;135' not in raw, (b'38;2;18;52;86' in raw, b'38;2;255;110;135' in raw))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('v7: accent session exits clean', code == 0, code)
+
+v7default_cfg = os.path.join(TMP, 'v7-default-accent-config')
+os.makedirs(v7default_cfg, mode=0o700)
+with open(os.path.join(v7default_cfg, 'settings.toml'), 'w') as f:
+    f.write('theme = "Blood Dark"\n')
+s = Session([v7accent_file], env={'VEIN_CONFIG_DIR': v7default_cfg, 'VEIN_STATE_DIR': os.path.join(TMP, 'v7-default-accent-state')})
+sc = s.drain(1.0)
+raw = s.raw()
+check('v7: missing accent falls back to the default accent', b'38;2;255;110;135' in raw and b'38;2;18;52;86' not in raw, (b'38;2;255;110;135' in raw, b'38;2;18;52;86' in raw))
+sc = s.send(b'\x11', 0.4)
+code = s.finish()
+check('v7: default accent session exits clean', code == 0, code)
+
 # CLI flags
 ver_out = subprocess.check_output([BIN, '--version'], text=True).strip()
-check('cli: --version prints 0.6.0-alpha', ver_out == 'vein 0.6.0-alpha', ver_out)
+check('cli: --version prints 0.7.0-alpha', ver_out == 'vein 0.7.0-alpha', ver_out)
 ver_short = subprocess.check_output([BIN, '-V'], text=True).strip()
 check('cli: -V prints the same version', ver_short == ver_out, ver_short)
 help_out = subprocess.check_output([BIN, '--help'], text=True)

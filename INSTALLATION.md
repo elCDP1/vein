@@ -1,6 +1,6 @@
 # Installation
 
-This page describes how to build and run Vein `0.6.0-alpha` on Linux
+This page describes how to build and run Vein `0.7.0-alpha` on Linux
 x86_64. It is a tutorial, not a packaging claim: Vein has not been tested on
 other CPU architectures, and this document does not claim compatibility with a
 specific distribution or glibc version beyond what the build and the produced
@@ -88,7 +88,7 @@ Run these from the repository root:
 
 ```sh
 blood --version          # blood 0.0.28 (#de7e0ab5)
-./vein --version         # vein 0.6.0-alpha
+./vein --version         # vein 0.7.0-alpha
 ./vein --help
 
 blood check

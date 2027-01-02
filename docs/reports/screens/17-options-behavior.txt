@@ -9,12 +9,13 @@
 8 print(greet("world"))
     ╭──────────────────────────────────────────────────────────────────────────────────────────╮
     │                                                                                          │
-    │ Settings                                                                                 │
+    │ Options                                                                                  │
     │ Appearance                   Behavior                     Keyboard                       │
     │ › Mouse                    On                                                            │
     │   Wrap long lines          Off                                                           │
     │   Review before save       On                                                            │
-    │                                                                                          │
-    │ Left/Right/Enter Toggle   Tab Section   Esc Close                                        │
+    │   Custom colors            colors.toml not loaded - reload                               │
+    │           /Enter Toggle   Tab Section   Esc Close                                        │
+    │ Left/Right Change   Enter Edit/Cycle   Tab Section   Esc Close                           │
     │                                                                                          │
     ╰──────────────────────────────────────────────────────────────────────────────────────────╯

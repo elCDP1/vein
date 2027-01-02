@@ -3,6 +3,49 @@
 All notable changes to Vein are recorded here. The format follows Keep a
 Changelog and the project uses semantic versions.
 
+## [0.7.0-alpha] - 2027-01-02
+
+Editor footer, Options, settings preservation, configurable accent, message
+timing, long-line diff review and startup accent application. No tag or
+release has been published for this version.
+
+### Added
+
+- Fixed five-action editor footer: `Ctrl+S Save`, `Ctrl+F Find`, `Ctrl+Q Quit`,
+  `Ctrl+P Commands` and `Ctrl+O Options`, using effective shortcuts and
+  omitting unbound actions. It fits at 40, 60, 80 and 120 columns without
+  cutting labels or adding an unnecessary second row.
+- `Options` replaces `Settings` (command 26 keeps the `settings` slug for
+  compatibility). `Ctrl+O` opens it from the editor and the palette, and it can
+  be rebound from Keyboard without collisions.
+- Accent color with presets and strict `#RRGGBB` validation, Esc cancellation,
+  theme fallback when unset, atomic persistence and startup application. A
+  missing accent falls back to the active theme accent; changing the theme does
+  not clear the preference.
+- Diff review horizontal scrolling (`Left`/`Right`, `Home`/`End`), hidden-text
+  indicators, fixed line numbers and optional wrapping for long lines, tested
+  with tabs, CJK, emoji and external changes.
+- Keyboard capture accepts `Enter` and `Tab` while rejecting printable keys;
+  individual and all default shortcuts can be restored.
+- Startup applies the persisted accent; an old config without `accent` uses
+  the theme accent. The Linux PTY suite covers this end to end.
+
+### Changed
+
+- Transient messages last 1.5 s (errors 5 s); the expiry boundary is tested,
+  new messages reset the deadline and expiry restores footer shortcuts.
+- `settings.toml` saves preserve comments, unknown top-level keys, unknown
+  command slugs and customized shortcuts. Invalid TOML is not overwritten
+  without confirmation; replacement files are private and symlinks rejected.
+- The editor footer no longer shows false combinations for unbound shortcuts
+  and keeps modal footers intact.
+
+### Fixed
+
+- PTY harness drained with a non-blocking descriptor and a monotonic deadline,
+  eliminating the multi-second waits that hid transient messages and stalled
+  the suite.
+
 ## [0.6.0-alpha] - 2027-01-01
 
 First alpha with centralized settings, persistent customizable shortcuts,

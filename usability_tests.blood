@@ -51,7 +51,7 @@ test "help lists every palette command shortcut and scrolls" {
     assert a.mode is Mode.Help
     let lines: Vec<str> = App.help_lines(a)
     let joined: str = std.text.join(lines, "\n")
-    let cmds: Vec<tui.CommandSpec> = App.commands()
+    let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
     for i in 0..cmds.len() {
         assert std.text.contains(joined, cmds[i].title)
         if cmds[i].shortcut.len() > 0u64 {
@@ -191,16 +191,17 @@ test "visual wrap draws long lines on continuation rows and toggles with Alt+Z" 
     assert a.wrap
 }
 
-test "version constant matches the 0.6.0-alpha package" {
-    assert VERSION == "0.6.0-alpha"
+test "version constant matches the 0.7.0-alpha package" {
+    assert VERSION == "0.7.0-alpha"
 }
 
 test "terminal panel command, focus, resize and confirmations stay in core" {
     let a: App = App.new("f.txt", "hello", 80u64, 24u64)
-    assert App.commands().len() == 26u64
-    assert App.commands()[23].title == "Terminal"
-    assert App.commands()[24].title == "Commands"
-    assert App.commands()[25].title == "Settings"
+    let cmds: Vec<tui.CommandSpec> = App.command_specs(a)
+    assert cmds.len() == 26u64
+    assert cmds[23].title == "Terminal"
+    assert cmds[24].title == "Commands"
+    assert cmds[25].title == "Options"
     assert u_press(mut a, 'p', terminal.MOD_CTRL) == Effect.Redraw
     assert a.palette_matches.len() == 26u64
     assert u_press(mut a, terminal.KEY_ESCAPE, 0u8) == Effect.Redraw
